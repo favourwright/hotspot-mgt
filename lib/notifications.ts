@@ -32,6 +32,7 @@ import {
   formatNaira,
 } from "@/lib/utils";
 import { missingLoginList } from "@/lib/missing-logins";
+import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
 
 /**
  * A date as an email should say it: long month, Lagos time.
@@ -65,12 +66,6 @@ function describeGraceDays(days: number): string {
 }
 
 export type PlanLimitType = "maxCustomers" | "maxLocations" | "maxRouters";
-
-const LIMIT_LABELS: Record<PlanLimitType, string> = {
-  maxCustomers: "active customers",
-  maxLocations: "locations",
-  maxRouters: "routers",
-};
 
 interface TenantSummary {
   id: string;
@@ -528,7 +523,8 @@ export async function notifyLimitApproaching(
     variables: {
       owner_email: tenant.ownerEmail ?? "",
       business_name: tenant.businessName,
-      limit_type: LIMIT_LABELS[limitType],
+      // "your customer limit": lib/plan-limit-catalog.ts.
+      limit_type: PLAN_LIMIT_CATALOG[limitType].limitName,
       current_count: String(currentCount),
       limit_value: String(limitValue),
       subscription_plan: tenant.planName,
@@ -551,7 +547,7 @@ export async function notifyLimitReached(
     variables: {
       owner_email: tenant.ownerEmail ?? "",
       business_name: tenant.businessName,
-      limit_type: LIMIT_LABELS[limitType],
+      limit_type: PLAN_LIMIT_CATALOG[limitType].limitName,
       limit_value: limitValue !== undefined ? String(limitValue) : "",
       subscription_plan: tenant.planName,
       billing_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),

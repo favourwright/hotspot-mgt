@@ -7,11 +7,19 @@
  */
 import { BillingPlanLimitsSchema } from "../types/schemas";
 import {
+  PLAN_CARD_LIMITS,
   PLAN_LIMIT_CATALOG,
   PLAN_LIMIT_KEYS,
+  allowanceText,
+  limitLabel,
   planUsageState,
 } from "../lib/plan-limit-catalog";
+import { planBullets } from "../lib/billing-plan-display";
+import { describePlanDowngrade } from "../lib/plan-change";
 import { customerLimitLevel } from "../lib/customer-limit-notice";
+
+// Built from char codes so this file holds no dash itself.
+const DASH = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
 
 let failures = 0;
 let passed = 0;
@@ -34,11 +42,63 @@ check(
 for (const key of PLAN_LIMIT_KEYS) {
   const entry = PLAN_LIMIT_CATALOG[key];
   check(`${key}: entry is keyed by itself`, entry.key === key);
-  for (const field of ["label", "counts", "atLimit", "frees"] as const) {
-    check(`${key}: has ${field}`, entry[field].trim().length > 0);
-    check(`${key}: ${field} has no dash`, !/[–—]/.test(entry[field]));
+  const texts = {
+    label: entry.label,
+    counts: entry.counts,
+    atLimit: entry.atLimit,
+    frees: entry.frees,
+    limitName: entry.limitName,
+    whileOver: entry.whileOver(7),
+    nounOne: entry.nouns.one,
+    nounMany: entry.nouns.many,
+    allowanceOne: entry.allowanceNouns.one,
+    allowanceMany: entry.allowanceNouns.many,
+  };
+  for (const [field, text] of Object.entries(texts)) {
+    check(`${key}: has ${field}`, text.trim().length > 0);
+    check(`${key}: ${field} has no dash`, !DASH.test(text));
   }
 }
+
+// The wording each reader used to hold itself, now read from the catalog.
+// Pinned, because a plan card or a downgrade warning that quietly changes
+// is the drift this file exists to stop.
+check("label with its period", limitLabel("maxCustomers", { qualified: true }) === "Active customers (last 30 days)");
+check("label without a period", limitLabel("maxRouters", { qualified: true }) === "Routers");
+check("plan card: one", allowanceText("maxLocations", 1) === "Up to 1 location");
+check("plan card: unlimited", allowanceText("maxRouters", null) === "Unlimited routers");
+check("plan card: customers", allowanceText("maxCustomers", 50) === "Up to 50 active customers a month");
+check("plan card: one customer", allowanceText("maxCustomers", 1) === "Up to 1 active customer a month");
+check("plan cards list locations, routers, customers", PLAN_CARD_LIMITS.join() === "maxLocations,maxRouters,maxCustomers");
+{
+  const bullets = planBullets({
+    limits: { maxLocations: 3, maxRouters: null, maxCustomers: 50 },
+    features: { customBranding: false, prioritySupport: false },
+    featureList: ["Extra"],
+  });
+  check(
+    "plan card bullets: limits first, from the catalog",
+    bullets.join("|") === "Up to 3 locations|Unlimited routers|Up to 50 active customers a month|Extra",
+    bullets.join("|")
+  );
+}
+{
+  const breaches = describePlanDowngrade(
+    { routers: 3, locations: 2, customers: 40 },
+    { limits: { maxLocations: 1, maxRouters: 1, maxCustomers: 10, maxGeneratedVouchers: 0 } } as never
+  );
+  check("downgrade: one breach per limit over", breaches.length === 3);
+  check(
+    "downgrade: the warning is the catalog's while-over sentence",
+    breaches.every((b) => b.consequence === PLAN_LIMIT_CATALOG[b.limit].whileOver(b.allowed))
+  );
+  check(
+    "downgrade: customers wording unchanged",
+    breaches.find((b) => b.limit === "maxCustomers")?.consequence ===
+      "Customers you already have keep buying as normal. New customers won't be able to buy until fewer than 10 have bought in the last 30 days."
+  );
+}
+check('emails say "customer limit"', PLAN_LIMIT_CATALOG.maxCustomers.limitName === "customer");
 check(
   "only the customer limit stops sales",
   PLAN_LIMIT_KEYS.filter((k) => PLAN_LIMIT_CATALOG[k].stops === "sales").join() === "maxCustomers"

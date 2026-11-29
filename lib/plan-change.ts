@@ -36,7 +36,7 @@
  * naming explicitly rather than lumping in with the others.
  */
 
-import { ACTIVE_CUSTOMER_WINDOW_DAYS } from "@/lib/active-customers";
+import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
 import type { BillingPlan } from "@/types/schemas";
 
 export interface TenantUsage {
@@ -75,28 +75,23 @@ export function describePlanDowngrade(
     limit: PlanLimitBreach["limit"];
     current: number;
     allowed: number | null;
-    consequence: (allowed: number) => string;
   }> = [
+    // What each one stops while over, in lib/plan-limit-catalog.ts, so the
+    // usage panel's "over" row says the same as this warning did.
     {
       limit: "maxRouters",
       current: usage.routers,
       allowed: target.limits.maxRouters,
-      consequence: (allowed) =>
-        `Your routers keep running. You won't be able to register another until you're down to ${allowed}.`,
     },
     {
       limit: "maxLocations",
       current: usage.locations,
       allowed: target.limits.maxLocations,
-      consequence: (allowed) =>
-        `Your locations keep running. You won't be able to add another until you're down to ${allowed}.`,
     },
     {
       limit: "maxCustomers",
       current: usage.customers,
       allowed: target.limits.maxCustomers,
-      consequence: (allowed) =>
-        `Customers you already have keep buying as normal. New customers won't be able to buy until fewer than ${allowed} have bought in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days.`,
     },
   ];
 
@@ -109,7 +104,7 @@ export function describePlanDowngrade(
       limit: check.limit,
       current: check.current,
       allowed: check.allowed,
-      consequence: check.consequence(check.allowed),
+      consequence: PLAN_LIMIT_CATALOG[check.limit].whileOver(check.allowed),
     });
   }
 

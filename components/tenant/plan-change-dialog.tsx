@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/system/dialog";
 import { Panel } from "@/components/system/surface-card";
+import { limitLabel } from "@/lib/plan-limit-catalog";
 import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/providers/auth-provider";
 import { Step2ChoosePlan } from "@/components/onboarding/step-choose-plan";
@@ -227,11 +228,7 @@ export function PlanChangeDialog({
                     <div key={breach.limit} className="space-y-1">
                       <div className="flex justify-between gap-3">
                         <span className="text-muted-foreground">
-                          {breach.limit === "maxRouters"
-                            ? "Routers"
-                            : breach.limit === "maxLocations"
-                              ? "Locations"
-                              : "Active customers (30 days)"}
+                          {limitLabel(breach.limit, { qualified: true })}
                         </span>
                         <span className="font-medium">
                           {breach.current} now, {breach.allowed} allowed

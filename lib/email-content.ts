@@ -24,6 +24,12 @@
  * catalog entry declares, the dash rule, and the escaping.
  */
 import type { EmailKey } from "@/lib/email-catalog";
+import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
+
+// The limit emails are only ever sent for the customer limit (routers and
+// locations are met by the refusal itself), so their "what happens" lines
+// are that limit's, from the catalog the usage panel and notice also read.
+const CUSTOMER_LIMIT = PLAN_LIMIT_CATALOG.maxCustomers;
 
 const C = {
   canvas: "#f3f4f6",
@@ -580,7 +586,7 @@ const DEFS: Def[] = [
       {
         kind: "callout",
         tone: "normal",
-        text: "Once you reach the limit, brand new customers are turned away before they can pay. Existing customers can always keep buying.",
+        text: `Once you reach it, ${CUSTOMER_LIMIT.atLimit.charAt(0).toLowerCase()}${CUSTOMER_LIMIT.atLimit.slice(1)}`,
       },
     ],
     button: { label: "Review your plan", url: "{{billing_url}}" },
@@ -595,7 +601,7 @@ const DEFS: Def[] = [
       {
         kind: "callout",
         tone: "alert",
-        text: "Brand new customers are now turned away before they can pay. Existing customers can still buy as normal.",
+        text: CUSTOMER_LIMIT.atLimit,
       },
       { kind: "rows", title: "Your limit", rows: [["Limit", "{{limit_value}}"], ["Plan", "{{subscription_plan}}"]] },
     ],
@@ -606,7 +612,7 @@ const DEFS: Def[] = [
     subject: "{{business_name}} is still turning new customers away",
     preheader: "You are still at your customer limit. Upgrade to start selling to new customers again.",
     heading: "Still at your limit",
-    lead: `${EM("business_name")} has been at the customer limit on the ${EM("subscription_plan")} plan since {{reached_since}}.`,
+    lead: `${EM("business_name")} has been at the ${CUSTOMER_LIMIT.limitName} limit on the ${EM("subscription_plan")} plan since {{reached_since}}.`,
     blocks: [
       {
         kind: "callout",
@@ -617,7 +623,7 @@ const DEFS: Def[] = [
       {
         kind: "callout",
         tone: "normal",
-        text: "A seat frees up when a customer goes 30 days without buying. This is the last reminder about this.",
+        text: `${CUSTOMER_LIMIT.frees} This is the last reminder about this.`,
       },
     ],
     button: { label: "Upgrade your plan", url: "{{billing_url}}" },

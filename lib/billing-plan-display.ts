@@ -1,6 +1,6 @@
 import { formatNaira } from "@/lib/utils";
 import { API_ACCESS_ADDON } from "@/lib/addon-catalog";
-import { ACTIVE_CUSTOMER_LIMIT_NOUN } from "@/lib/active-customers";
+import { PLAN_CARD_LIMITS, allowanceText } from "@/lib/plan-limit-catalog";
 
 /**
  * How a billing plan is described to someone who has not bought it yet.
@@ -53,20 +53,6 @@ export function formatPlanFee(kobo: number): string {
   return formatNaira(kobo).replace(/\.00$/, "");
 }
 
-const LIMIT_LABELS: {
-  key: keyof PlanLimitsShape;
-  singular: string;
-  plural: string;
-}[] = [
-  { key: "maxLocations", singular: "location", plural: "locations" },
-  { key: "maxRouters", singular: "router", plural: "routers" },
-  {
-    key: "maxCustomers",
-    singular: "active customer a month",
-    plural: ACTIVE_CUSTOMER_LIMIT_NOUN,
-  },
-];
-
 /**
  * Everything a plan card lists under "what's included".
  *
@@ -85,12 +71,8 @@ export function planBullets(plan: {
   featureList: readonly string[];
   includedAddons?: readonly string[];
 }): string[] {
-  const limits = LIMIT_LABELS.map(({ key, singular, plural }) => {
-    const cap = plan.limits?.[key];
-    return cap === null || cap === undefined
-      ? `Unlimited ${plural}`
-      : `Up to ${cap} ${cap === 1 ? singular : plural}`;
-  });
+  // Which limits, in what order and in what words: lib/plan-limit-catalog.ts.
+  const limits = PLAN_CARD_LIMITS.map((key) => allowanceText(key, plan.limits?.[key]));
 
   const flags = FEATURE_LABELS.filter(({ key }) => plan.features?.[key]).map(
     ({ label }) => label

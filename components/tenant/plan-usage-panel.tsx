@@ -156,7 +156,7 @@ function resourceStatus(line: PlanUsageLine): string {
 
   if (allowed === null) return "Unlimited on your plan.";
   if (state === "at") return "No room for another.";
-  if (state === "over") return `Over your plan's limit. ${def.atLimit}`;
+  if (state === "over") return `Over your plan's limit. ${def.whileOver(allowed)}`;
   return `Room for ${allowed - used} more.`;
 }
 

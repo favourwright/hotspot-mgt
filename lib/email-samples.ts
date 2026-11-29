@@ -52,6 +52,7 @@ const SAMPLES: Record<string, unknown> = {
   item: "Voucher generation credits",
   last_error: "Timed out after 3 seconds",
   last_seen: "27 November, 9:14 am",
+  // What notifications.ts passes: PLAN_LIMIT_CATALOG.maxCustomers.limitName.
   limit_type: "customer",
   limit_value: "100",
   location_breakdown: [

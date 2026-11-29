@@ -9,7 +9,7 @@ import {
   Router,
   Users,
 } from "lucide-react";
-import { ACTIVE_CUSTOMER_LIMIT_NOUN } from "@/lib/active-customers";
+import { PLAN_CARD_LIMITS, allowanceNoun, type PlanCardLimitKey } from "@/lib/plan-limit-catalog";
 
 import { Alert } from "@/components/ui/alert";
 import { Amount } from "@/components/system/amount";
@@ -47,6 +47,12 @@ const FEATURE_LABELS: {
  * `null` means no cap, which is a selling point rather than a missing
  * value, so it renders as an explicit glyph instead of being hidden.
  */
+const LIMIT_ICONS: Record<PlanCardLimitKey, typeof MapPin> = {
+  maxLocations: MapPin,
+  maxRouters: Router,
+  maxCustomers: Users,
+};
+
 function PlanLimits({
   limits,
   selected,
@@ -54,11 +60,11 @@ function PlanLimits({
   limits: OnboardingPlan["limits"];
   selected: boolean;
 }) {
-  const rows = [
-    { icon: MapPin, value: limits.maxLocations, noun: "locations" },
-    { icon: Router, value: limits.maxRouters, noun: "routers" },
-    { icon: Users, value: limits.maxCustomers, noun: ACTIVE_CUSTOMER_LIMIT_NOUN },
-  ];
+  const rows = PLAN_CARD_LIMITS.map((key) => ({
+    icon: LIMIT_ICONS[key],
+    value: limits[key],
+    noun: allowanceNoun(key, limits[key]),
+  }));
 
   return (
     <ul

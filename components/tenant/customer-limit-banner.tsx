@@ -4,7 +4,7 @@ import { Ban, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { tenantHref } from "@/lib/tenant-url";
 import { formatDay } from "@/lib/utils";
-import { needsAttention } from "@/lib/plan-limit-catalog";
+import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
 import type { PlanUsageLine } from "@/lib/plan-usage";
 
 /**
@@ -32,6 +32,7 @@ export function CustomerLimitBanner({
   if (!line || line.allowed === null || !needsAttention(line.state)) return null;
 
   const usageHref = `${tenantHref(tenantSlug, "/admin/settings")}#usage`;
+  const noun = PLAN_LIMIT_CATALOG.maxCustomers.nouns.many;
   const plan = planName ? ` on the ${planName} plan` : "";
   const frees = line.nextSeatFreesAt
     ? ` The next seat frees on ${formatDay(line.nextSeatFreesAt)}.`
@@ -43,7 +44,7 @@ export function CustomerLimitBanner({
       <Alert>
         <TriangleAlert className="h-4 w-4" />
         <AlertDescription>
-          You have {line.used} of {line.allowed} active customers{plan}. After {left} more new{" "}
+          You have {line.used} of {line.allowed} {noun}{plan}. After {left} more new{" "}
           {left === 1 ? "customer" : "customers"}, new ones will be turned away before they can
           pay.{" "}
           <Link href={usageHref} className="underline">
@@ -59,8 +60,8 @@ export function CustomerLimitBanner({
       <Ban className="h-4 w-4" />
       <AlertDescription>
         {line.state === "over"
-          ? `You are over your limit of ${line.allowed} active customers${plan}.`
-          : `You are at your limit of ${line.allowed} active customers${plan}.`}{" "}
+          ? `You are over your limit of ${line.allowed} ${noun}${plan}.`
+          : `You are at your limit of ${line.allowed} ${noun}${plan}.`}{" "}
         New customers are being turned away. Returning customers can still buy.{frees}{" "}
         <Link href={usageHref} className="underline">
           Upgrade or view usage

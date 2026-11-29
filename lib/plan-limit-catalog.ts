@@ -35,9 +35,16 @@ export type PlanLimitKey = (typeof PLAN_LIMIT_KEYS)[number];
 
 export interface PlanLimitDefinition {
   key: PlanLimitKey;
-  /** The usage panel's row name. */
+  /** The row name, wherever limits are listed: usage panel, downgrade warning, plan editor. */
   label: string;
+  /** Said after the label where the period matters, as "Active customers (last 30 days)". */
+  qualifier: string | null;
+  /** What is counted now: "43 of 50 active customers". */
   nouns: { one: string; many: string };
+  /** What a plan allows, on plan cards: "Up to 50 active customers a month". */
+  allowanceNouns: { one: string; many: string };
+  /** In "your customer limit", in the limit emails' subject and lead. */
+  limitName: string;
   /** What is counted, in the owner's terms. Shown under the row. */
   counts: string;
   /**
@@ -50,6 +57,8 @@ export interface PlanLimitDefinition {
   atLimit: string;
   /** How a seat comes back. */
   frees: string;
+  /** Over the limit after a downgrade: what still works and what stops, and until when. */
+  whileOver: (allowed: number) => string;
   /** The share at which the row turns to a warning; null for none. */
   warnAt: number | null;
   /** Where in the tenant admin the owner manages what is counted. */
@@ -60,49 +69,96 @@ export const PLAN_LIMIT_CATALOG: Record<PlanLimitKey, PlanLimitDefinition> = {
   maxCustomers: {
     key: "maxCustomers",
     label: "Active customers",
-    nouns: { one: "active customer", many: ACTIVE_CUSTOMER_LIMIT_NOUN },
+    qualifier: `last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days`,
+    nouns: { one: "active customer", many: "active customers" },
+    allowanceNouns: { one: "active customer a month", many: ACTIVE_CUSTOMER_LIMIT_NOUN },
+    limitName: "customer",
     counts: `Customers who paid in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days.`,
     stops: "sales",
     atLimit:
       "Brand-new customers are turned away before they can pay. Returning customers can always buy.",
     frees: `A seat frees when a customer goes ${ACTIVE_CUSTOMER_WINDOW_DAYS} days without buying.`,
+    whileOver: (allowed) =>
+      `Customers you already have keep buying as normal. New customers won't be able to buy until fewer than ${allowed} have bought in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days.`,
     warnAt: CUSTOMER_LIMIT_WARNING_SHARE,
     managePath: "/admin/users",
   },
   maxRouters: {
     key: "maxRouters",
     label: "Routers",
+    qualifier: null,
     nouns: { one: "router", many: "routers" },
+    allowanceNouns: { one: "router", many: "routers" },
+    limitName: "router",
     counts: "Every router you have registered, switched on or off.",
     stops: "adding",
     atLimit: "Your routers keep running. You can't register another.",
     frees: "Deleting a router you no longer use frees its seat.",
+    whileOver: (allowed) =>
+      `Your routers keep running. You won't be able to register another until you're down to ${allowed}.`,
     warnAt: null,
     managePath: "/admin/routers",
   },
   maxLocations: {
     key: "maxLocations",
     label: "Locations",
+    qualifier: null,
     nouns: { one: "location", many: "locations" },
+    allowanceNouns: { one: "location", many: "locations" },
+    limitName: "location",
     counts: "Every location you have added, switched on or off.",
     stops: "adding",
     atLimit: "Your locations keep running. You can't add another.",
     frees: "Deleting a location you no longer use frees its seat.",
+    whileOver: (allowed) =>
+      `Your locations keep running. You won't be able to add another until you're down to ${allowed}.`,
     warnAt: null,
     managePath: "/admin/locations",
   },
   maxGeneratedVouchers: {
     key: "maxGeneratedVouchers",
     label: "Generated codes",
+    qualifier: "per billing cycle",
     nouns: { one: "generated code", many: "generated codes" },
+    allowanceNouns: { one: "generated code a cycle", many: "generated codes a cycle" },
+    limitName: "generated code",
     counts: "Codes you generate to print and sell yourself, this billing cycle.",
     stops: "adding",
     atLimit: "Codes already printed keep working. Generating more uses your credits.",
     frees: "Your allowance resets at the start of each billing cycle.",
+    whileOver: () =>
+      "Codes already printed keep working. New codes come from your credits until the next cycle.",
     warnAt: null,
     managePath: "/admin/generate",
   },
 };
+
+/**
+ * The limits a plan card lists, in its order: the ones somebody choosing a
+ * plan is most likely to be disqualified by. Generated codes are left off
+ * because generation is an addon, sold on its own page.
+ */
+export const PLAN_CARD_LIMITS = ["maxLocations", "maxRouters", "maxCustomers"] as const;
+export type PlanCardLimitKey = (typeof PLAN_CARD_LIMITS)[number];
+
+/** "Active customers (last 30 days)", or the bare label. */
+export function limitLabel(key: PlanLimitKey, { qualified = false } = {}): string {
+  const { label, qualifier } = PLAN_LIMIT_CATALOG[key];
+  return qualified && qualifier ? `${label} (${qualifier})` : label;
+}
+
+/** The plan-card noun for an allowance, singular only for exactly one. */
+export function allowanceNoun(key: PlanLimitKey, cap: number | null): string {
+  const { one, many } = PLAN_LIMIT_CATALOG[key].allowanceNouns;
+  return cap === 1 ? one : many;
+}
+
+/** "Up to 50 active customers a month", or "Unlimited routers". */
+export function allowanceText(key: PlanLimitKey, cap: number | null | undefined): string {
+  return cap === null || cap === undefined
+    ? `Unlimited ${allowanceNoun(key, null)}`
+    : `Up to ${cap} ${allowanceNoun(key, cap)}`;
+}
 
 /**
  * Where a count stands against its limit.
