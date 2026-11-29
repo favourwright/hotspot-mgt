@@ -444,7 +444,7 @@ export function overflowCardLine(plan: {
 }): string | null {
   if (plan.billingModel === "free" || plan.limits.maxCustomers === null) return null;
   if (plan.overflowFeePercent === null || plan.overflowFeePercent === undefined) return null;
-  return `Past ${plan.limits.maxCustomers} customers, keep selling: ${plan.overflowFeePercent}% of those sales`;
+  return `Exceeding your ${plan.limits.maxCustomers} customer limit, means you keep selling at ${plan.overflowFeePercent}% per transaction`;
 }
 
 /**
