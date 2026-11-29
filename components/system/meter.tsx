@@ -16,6 +16,59 @@ interface MeterProps {
 }
 
 /**
+ * The bar alone: every ratio-against-a-limit bar in the app draws through
+ * this, so they share one hue, one track and one shape. `Meter` below wraps
+ * it with a label and a percentage; the plan usage panel uses it bare.
+ *
+ * The track is the fill hue at low alpha - a lighter step of the same ramp -
+ * so the bar reads as one object in both themes rather than a coloured bar
+ * sitting in a grey slot. `critical` switches the hue; the caller must also
+ * say so in words, since colour alone does not survive colourblindness,
+ * greyscale or forced-colors mode.
+ */
+export function MeterBar({
+  ratio,
+  critical = false,
+  className,
+  ...aria
+}: {
+  /** 0 to 1; clamped. */
+  ratio: number
+  critical?: boolean
+  className?: string
+  role?: "progressbar" | "meter"
+  "aria-label": string
+  "aria-valuenow": number
+  "aria-valuemin"?: number
+  "aria-valuemax": number
+}) {
+  const clamped = Math.min(Math.max(ratio, 0), 1)
+  const hue = critical ? "var(--destructive)" : "var(--chart-4)"
+  return (
+    <div
+      // 8px track: thin marks. The fill keeps a square baseline edge and a
+      // 4px rounded data-end.
+      className={cn("h-2 w-full overflow-hidden rounded-[4px]", className)}
+      style={{ background: `color-mix(in oklch, ${hue} 16%, transparent)` }}
+      role={aria.role ?? "progressbar"}
+      aria-valuenow={aria["aria-valuenow"]}
+      aria-valuemin={aria["aria-valuemin"] ?? 0}
+      aria-valuemax={aria["aria-valuemax"]}
+      aria-label={aria["aria-label"]}
+    >
+      <div
+        className="h-full rounded-r-[4px]"
+        style={{
+          background: hue,
+          // A non-zero amount should never render as nothing.
+          width: clamped > 0 ? `max(${clamped * 100}%, 2px)` : 0,
+        }}
+      />
+    </div>
+  )
+}
+
+/**
  * A single ratio against a limit.
  *
  * Deliberately a meter and not a chart: one value against one limit is the
@@ -41,10 +94,6 @@ export function Meter({
   const critical = !unlimited && ratio >= criticalAt
   const percent = Math.round(ratio * 100)
 
-  // The fill and its track come from one hue so state reads across the whole
-  // bar; only the hue changes at the threshold.
-  const hue = critical ? "var(--destructive)" : "var(--chart-4)"
-
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
       <div className="flex items-baseline justify-between gap-3">
@@ -62,28 +111,13 @@ export function Meter({
         <p className="text-xs text-muted-foreground">No limit set</p>
       ) : (
         <>
-          <div
-            // 8px track: thin marks. The fill keeps a square baseline edge
-            // and a 4px rounded data-end.
-            className="h-2 w-full overflow-hidden rounded-[4px]"
-            style={{
-              background: `color-mix(in oklch, ${hue} 16%, transparent)`,
-            }}
-            role="progressbar"
+          <MeterBar
+            ratio={ratio}
+            critical={critical}
             aria-valuenow={percent}
-            aria-valuemin={0}
             aria-valuemax={100}
             aria-label={`${label}: ${percent}% used`}
-          >
-            <div
-              className="h-full rounded-r-[4px]"
-              style={{
-                background: hue,
-                // A non-zero amount should never render as nothing.
-                width: ratio > 0 ? `max(${ratio * 100}%, 2px)` : 0,
-              }}
-            />
-          </div>
+          />
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">

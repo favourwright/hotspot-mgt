@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Ban, TriangleAlert } from "lucide-react";
 
 import { cn, formatDay } from "@/lib/utils";
+import { MeterBar } from "@/components/system/meter";
 import { tenantHref } from "@/lib/tenant-url";
 import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
 import type { PlanUsage, PlanUsageLine } from "@/lib/plan-usage";
@@ -16,23 +17,23 @@ import type { PlanUsage, PlanUsageLine } from "@/lib/plan-usage";
  * themselves (a rolling 30 days, not everyone who ever bought). The others
  * are a line each.
  *
- * Severity is carried by the fill, never by it alone: past the warning an
- * icon and words appear, in the same terms as the limit emails, so an owner
- * arriving from one reads the same thing here. Red is kept for a limit that
- * is turning customers away. Running out of routers or codes is amber:
+ * The bars are the app's own (`MeterBar`). Past the warning an icon and
+ * words appear, in the same terms as the limit emails, so an owner arriving
+ * from one reads the same thing here. Red is kept for a limit that is
+ * turning customers away. Running out of routers or codes is a warning:
  * nothing is lost, the owner just cannot add more.
  *
  * Counts, not percentages: "3 more new customers" is something an owner can
  * act on, "94%" is not.
  */
 
-const FILL = {
-  calm: "var(--series-2)",
-  warn: "var(--color-amber-500)",
-  danger: "var(--destructive)",
-} as const;
-
-type Tone = keyof typeof FILL;
+/**
+ * Three states, two bar colours: the bar is the app's own (`MeterBar`, the
+ * same hue every data meter uses), and only a limit turning customers away
+ * goes red. "Close to" is said by the icon and words under the bar, not by a
+ * third hue the rest of the app never uses.
+ */
+type Tone = "calm" | "warn" | "danger";
 
 function toneFor(line: PlanUsageLine): Tone {
   if (!needsAttention(line.state)) return "calm";
@@ -42,30 +43,17 @@ function toneFor(line: PlanUsageLine): Tone {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function Bar({ line, tone, className }: { line: PlanUsageLine; tone: Tone; className?: string }) {
+function Bar({ line, tone }: { line: PlanUsageLine; tone: Tone }) {
   if (line.allowed === null || line.allowed === 0) return null;
-  const ratio = Math.min(line.used / line.allowed, 1);
-  const label = PLAN_LIMIT_CATALOG[line.key].label;
   return (
-    <div
-      className={cn("h-2 w-full overflow-hidden rounded-[4px]", className)}
-      // The track is the fill's own hue, faint, so the bar reads as one
-      // object in both themes.
-      style={{ background: `color-mix(in oklch, ${FILL[tone]} 16%, transparent)` }}
+    <MeterBar
       role="meter"
+      ratio={line.used / line.allowed}
+      critical={tone === "danger"}
       aria-valuenow={line.used}
-      aria-valuemin={0}
       aria-valuemax={line.allowed}
-      aria-label={`${label}: ${line.used} of ${line.allowed}`}
-    >
-      <div
-        className="h-full rounded-r-[4px]"
-        style={{
-          background: FILL[tone],
-          width: ratio > 0 ? `max(${ratio * 100}%, 2px)` : 0,
-        }}
-      />
-    </div>
+      aria-label={`${PLAN_LIMIT_CATALOG[line.key].label}: ${line.used} of ${line.allowed}`}
+    />
   );
 }
 
@@ -88,14 +76,20 @@ function Figure({ line }: { line: PlanUsageLine }) {
 function StatusLine({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   if (tone === "calm") return <p className="text-xs text-muted-foreground">{children}</p>;
   const Icon = tone === "danger" ? Ban : TriangleAlert;
+  // Words in text inks, as the data meters do: red only for the danger
+  // state, and a warning in the foreground with its icon in the bar's hue.
   return (
     <p
       className={cn(
         "flex items-start gap-1.5 text-xs font-medium",
-        tone === "danger" ? "text-destructive" : "text-amber-700 dark:text-amber-400"
+        tone === "danger" ? "text-destructive" : "text-foreground"
       )}
     >
-      <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
+      <Icon
+        className="mt-px size-3.5 shrink-0"
+        style={tone === "warn" ? { color: "var(--chart-4)" } : undefined}
+        aria-hidden
+      />
       <span>{children}</span>
     </p>
   );
@@ -176,7 +170,7 @@ function ResourceRow({ line, tenantSlug }: { line: PlanUsageLine; tenantSlug: st
       </div>
       <Bar line={line} tone={tone} />
       <StatusLine tone={tone}>{resourceStatus(line)}</StatusLine>
-      {/* How to get room back, quietly, once there is none: the amber line
+      {/* How to get room back, quietly, once there is none: the warning line
           says what is wrong, this says what to do about it. */}
       {line.key !== "maxGeneratedVouchers" && (line.state === "at" || line.state === "over") && (
         <p className="text-xs text-muted-foreground">{def.frees}</p>
