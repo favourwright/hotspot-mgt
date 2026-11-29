@@ -27,7 +27,6 @@ import {
   OVERFLOW_TERMS_VERSION,
   parseOverflowTerms,
   shadowSummaryNote,
-  startsAtIfAhead,
   tenantOverflowState,
   termsAfterPlanChange,
   upgradeNote,
@@ -171,8 +170,6 @@ check("plan change: today's terms version", moved.termsVersion, OVERFLOW_TERMS_V
 check("plan change to a free plan: no overflow fee",
   termsAfterPlanChange(started!, { overflowFeePercent: 15, billingModel: "free", limits: { maxCustomers: 50 } }).feePercent, null);
 
-check("starts ahead: shown", startsAtIfAhead(terms(), NOW)?.toISOString(), ago(-5).toISOString());
-check("started: not shown", startsAtIfAhead(started, NOW), null);
 
 /* ------------------------------------------------------------ what tenants are told */
 

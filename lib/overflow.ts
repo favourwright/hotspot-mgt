@@ -333,11 +333,6 @@ export function generatedCodesNote(option: GenerationOption): string {
   return "Generated codes, sold for cash, do not count against this limit. The Voucher Generation addon lets you print them for new customers.";
 }
 
-/** When charging begins, only while that is still ahead; null once it has begun or when unset. */
-export function startsAtIfAhead(terms: TenantOverflowTerms | null, now: Date = new Date()): Date | null {
-  return terms?.startsAt && terms.startsAt.getTime() > now.getTime() ? terms.startsAt : null;
-}
-
 /* ------------------------------------------------------------ what tenants are told */
 
 function naira(kobo: number): string {

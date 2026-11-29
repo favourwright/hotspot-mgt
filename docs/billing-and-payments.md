@@ -791,8 +791,10 @@ when they were told (a plan edit does not reach them), their choice at the limit
 
 Moving plan takes on the new plan's rate and limit, keeping the choice and start date,
 logged as `plan_change` (`writePlanChange`); the change-plan dialog states them. With
-terms, the settings card shows the choice (`PATCH /api/admin/billing/overflow`, open while
-billing-locked so declining a charge is always possible). Before terms, nothing about
+terms, Settings shows a "Customer limit" card, shaped like Renewals, with one switch,
+"Keep selling past the limit", saved behind a button (`OverflowChoice`,
+`PATCH /api/admin/billing/overflow`, open while billing-locked so declining a charge is
+always possible). Before terms, nothing about
 overflow is shown.
 
 **How a sale is decided.**

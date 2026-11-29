@@ -25,7 +25,7 @@ import { PlanChangeDialog } from "@/components/tenant/plan-change-dialog";
 import { ScheduledPlanChangeNotice } from "@/components/tenant/scheduled-plan-change";
 import { OverflowChoice } from "@/components/tenant/overflow-choice";
 import { getTenantDocById } from "@/lib/tenant-cache";
-import { parseOverflowTerms, startsAtIfAhead } from "@/lib/overflow";
+import { parseOverflowTerms } from "@/lib/overflow";
 import { getOverflowMonthSummary } from "@/lib/overflow-statement";
 import { PlanUsagePanel } from "@/components/tenant/plan-usage-panel";
 import { getPlanUsage } from "@/lib/plan-usage";
@@ -224,15 +224,6 @@ export default async function TenantSettingsPage({
             )}
           </Field>
           <Field label="Platform fee">{tenant.platformFeePercent}%</Field>
-          {overflowTerms && overflowTerms.feePercent !== null && overflowTerms.maxCustomers !== null && (
-            <OverflowChoice
-              mode={overflowTerms.mode}
-              feePercent={overflowTerms.feePercent}
-              maxCustomers={overflowTerms.maxCustomers}
-              startsAt={startsAtIfAhead(overflowTerms)?.toISOString() ?? null}
-              canManage={isOwner}
-            />
-          )}
           {overflowMonth && (
             <p className="text-xs text-muted-foreground sm:col-span-3">
               This month, {overflowMonth.sales} {overflowMonth.sales === 1 ? "sale" : "sales"} came from
@@ -255,6 +246,18 @@ export default async function TenantSettingsPage({
           </SurfaceCardContent>
         )}
       </SurfaceCard>
+
+      {/* Its own card, shaped like Renewals: a setting, not a fact about the
+          plan. Only once overflow has started for this tenant, with the
+          rate and limit they were given, never the plan's live values. */}
+      {overflowTerms && overflowTerms.feePercent !== null && overflowTerms.maxCustomers !== null && (
+        <OverflowChoice
+          initialMode={overflowTerms.mode}
+          feePercent={overflowTerms.feePercent}
+          maxCustomers={overflowTerms.maxCustomers}
+          canEdit={isOwner}
+        />
+      )}
 
       <PayoutAccountCard
         bankName={tenant.bankName ?? null}
