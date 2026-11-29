@@ -144,7 +144,7 @@ export function Step2ChoosePlan({
         <p className="text-sm text-muted-foreground">{description}</p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         {plans.map((plan) => {
           const isCustom = plan.billingModel === "custom";
           const selected = !isCustom && state.planId === plan.id;
