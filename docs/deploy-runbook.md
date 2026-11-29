@@ -403,15 +403,16 @@ upgrades, book downgrades" at `/superadmin/config`: new requests move at once as
    is on by default after it). Settle VAT and invoicing with an accountant. Then switch on
    `owner.overflow_notice`, `owner.overflow_statement`, `owner.overflow_approaching` and
    `owner.overflow_reached`.
-7. **Your own business first.** Send the notice to an internal tenant from
-   `/superadmin/overflow`, and buy past its limit with real money: check the split, the ledger, the
-   "Beyond limit" badge and `npm run overflow:reconcile`.
-8. **Charging.** Set Overflow billing to **Charging**. It charges nobody yet: no business
-   has terms until it is sent the notice.
-9. **The notice.** Preview it for every eligible business at `/superadmin/overflow`, read
-   what each will be told, and send. Overflow starts for each business the moment its
-   notice goes, and the email says so. From then, run `npm run overflow:reconcile` daily
-   (it exits 1 on any disagreement), and check `/superadmin/overflow`.
+7. **Charging.** Set Overflow billing to **Charging**. From then, overflow starts for a
+   business by itself the first time it is full and a new customer tries to buy: that
+   customer is let in as its first sale beyond the limit, and the owner is emailed
+   (`owner.overflow_notice`), so the emails in step 6 have to be on first. Nothing is sent
+   by hand.
+8. **Your own business first, if you can.** Fill an internal tenant to its limit and buy
+   past it with real money: check the split, the ledger, the "Beyond limit" badge and
+   `npm run overflow:reconcile`.
+9. **From then,** run `npm run overflow:reconcile` daily (it exits 1 on any disagreement),
+   and check `/superadmin/overflow`, a read-only view of who is being charged.
 
 To stop charging at any point: **Suspended**, never Off. Suspended keeps everyone who was
 selling beyond their limit selling, at their usual rate; Off would turn them back into a

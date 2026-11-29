@@ -2,7 +2,8 @@
  * The superadmin's view of overflow billing (/superadmin/overflow): every
  * tenant on a plan with a customer limit, where their overflow stands, their
  * seats against their active customers (the check that seats were given out right), and this
- * month's tallies. Superadmin only, so a read per tenant is acceptable here.
+ * month's tallies. Read-only, and superadmin only, so a read per tenant is
+ * acceptable here.
  */
 
 import { adminDb } from "@/lib/firebase-admin";
@@ -33,7 +34,7 @@ export interface OverflowTenantRow {
     refusals: number;
     freshSales: number;
   };
-  /** A notice can be sent: a paid plan with an overflow fee, and no terms yet. */
+  /** No terms yet, on a plan that offers overflow: it starts by itself at the limit while charging. */
   noticeable: boolean;
 }
 

@@ -23,7 +23,8 @@ import {
 } from "@/lib/overflow";
 
 /** Who or what changed a tenant's terms. */
-export type TermsSource = "notice" | "owner" | "plan_change" | "signup" | "superadmin";
+/** "auto": started at the limit by the purchase check (lib/overflow-notice.ts). "notice" is from before that. */
+export type TermsSource = "auto" | "notice" | "owner" | "plan_change" | "signup" | "superadmin";
 
 export interface TermsLogEntry {
   terms: TenantOverflowTerms;

@@ -11,7 +11,7 @@
  */
 
 import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import {
   getTenantCustomer,
   getActiveCustomerCount,
@@ -25,7 +25,9 @@ import {
   isTenantBillingLocked,
 } from "@/lib/billing-lock";
 import { countShadowRefusal, resolveOverflowContext, type OverflowContext } from "@/lib/customer-seats";
-import { sellsBeyondLimit } from "@/lib/overflow";
+import { overflowCardLine, parseOverflowTerms, sellsBeyondLimit } from "@/lib/overflow";
+import { startOverflowWithNotice } from "@/lib/overflow-notice";
+import { getPlatformConfig } from "@/lib/platform-config";
 import type { BillingPlan, Location, Plan, Tenant, TenantCustomer } from "@/types/schemas";
 
 const UNAVAILABLE = "This plan isn't available right now. Please try another, or check back later.";
@@ -53,6 +55,32 @@ export type Eligibility =
  * callers that ask only "is this network full for me", exactly as before.
  * The initiate route always passes both.
  */
+/**
+ * Starts overflow for a full tenant who has never had terms, when overflow is
+ * charging and their plan offers it, and returns the context it now sells
+ * under. Null in every other case, a tenant who chose the hard cap included,
+ * and on any failure: the caller then refuses, as it always did.
+ */
+async function startOverflowAtLimit(
+  tenant: { id: string; overflow?: unknown; scheduledPlanChange?: unknown; platformFeePercent?: number },
+  billingPlan: BillingPlan | null
+): Promise<OverflowContext | null> {
+  try {
+    if (!billingPlan || parseOverflowTerms(tenant.overflow) || !overflowCardLine(billingPlan)) return null;
+    if ((await getPlatformConfig()).overflowBilling !== "live") return null;
+    const outcome = await startOverflowWithNotice({ tenantId: tenant.id });
+    if (outcome.status !== "sent" && outcome.status !== "already") return null;
+    // Read back what was written, by this call or a buyer a moment before.
+    const fresh = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenant.id).get()).data();
+    if (!fresh) return null;
+    const context = await resolveOverflowContext({ tenant: fresh, billingPlan });
+    return context && sellsBeyondLimit(context.state) ? context : null;
+  } catch (error) {
+    console.error(`[eligibility] overflow not started for ${tenant.id}; refusing as before:`, error);
+    return null;
+  }
+}
+
 export async function checkPurchaseEligibility(args: {
   tenant: Pick<Tenant, "id" | "planId"> & { overflow?: unknown; scheduledPlanChange?: unknown; platformFeePercent?: number };
   uid: string;
@@ -111,7 +139,7 @@ export async function checkPurchaseEligibility(args: {
   ]);
   // Never fails the check: an overflow problem is a sale at the plan rate,
   // decided later, not a refusal (lib/customer-seats.ts).
-  const overflow = await resolveOverflowContext({ tenant, billingPlan: billingPlan ?? null }).catch((error) => {
+  let overflow = await resolveOverflowContext({ tenant, billingPlan: billingPlan ?? null }).catch((error) => {
     console.error(`[eligibility] overflow context for ${tenant.id} not resolved:`, error);
     return null;
   });
@@ -123,12 +151,22 @@ export async function checkPurchaseEligibility(args: {
     if (maxCustomers !== null) {
       const currentCount = await getActiveCustomerCount(tenant.id);
       if (currentCount >= maxCustomers) {
-        // Not awaited: the refusal is the answer, and the owner's email is
-        // housekeeping that must never slow or fail it. Throttled inside.
-        void noteCustomerLimitRefusal(tenant.id, maxCustomers, currentCount);
-        // Overflow billing's shadow tally of turned-away buyers. Same deal.
-        void countShadowRefusal(tenant.id);
-        return { ok: false, status: 403, reason: FULL };
+        // The first time a tenant with no overflow terms is full while overflow
+        // is charging, overflow starts for them here and they are told
+        // (lib/overflow-notice.ts), and this customer is let in as the first
+        // sale beyond the limit. Once per tenant; anything else refuses as
+        // before, so a failure to start never charges anyone.
+        const started = await startOverflowAtLimit(tenant, billingPlan ?? null);
+        if (started) {
+          overflow = started;
+        } else {
+          // Not awaited: the refusal is the answer, and the owner's email is
+          // housekeeping that must never slow or fail it. Throttled inside.
+          void noteCustomerLimitRefusal(tenant.id, maxCustomers, currentCount);
+          // Overflow billing's tally of turned-away buyers. Same deal.
+          void countShadowRefusal(tenant.id);
+          return { ok: false, status: 403, reason: FULL };
+        }
       }
     }
   }

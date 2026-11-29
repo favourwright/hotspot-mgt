@@ -1,16 +1,18 @@
 /**
- * The overflow notice: telling one tenant that, from now, customers beyond
- * their limit can buy instead
- * of being turned away (docs/billing-and-payments.md, "Overflow billing").
+ * Starting overflow billing for one tenant, and telling them
+ * (docs/billing-and-payments.md, "Overflow billing").
  *
- * Sending it is what gives a tenant terms (`Tenant.overflow`): their plan's
- * overflow rate and customer limit as of today, "keep selling" as the default
- * (overflow decision D2: on from the notice, with an opt-out at any time), and a
- * start date of now. Logged as source "notice". The email carries their own numbers from
- * the shadow phase (`overflowMonths`), so the choice is made on their data.
+ * Automatic: called by the purchase check the first time a tenant with no
+ * terms is at their customer limit while overflow billing is charging
+ * (lib/purchase-eligibility.ts). It gives them terms (`Tenant.overflow`):
+ * their plan's overflow rate and limit as of now, "keep selling", in force at
+ * once (overflow decision D2: the notice informs, with an opt-out at any time).
+ * Logged as source "auto". Then `owner.overflow_notice` tells them it has
+ * started, with their own numbers from the tally and how to keep the hard cap.
  *
- * Once only: a tenant who already has terms is left alone. A dry run returns
- * exactly what would be written and said, and writes nothing.
+ * Once only: the transaction re-reads the terms, so two buyers at the limit
+ * together start it once and send one email. A tenant who already has terms,
+ * hard cap included, is left alone.
  */
 
 import { adminDb } from "@/lib/firebase-admin";
@@ -30,15 +32,12 @@ import {
 } from "@/lib/overflow";
 
 export type NoticeOutcome =
-  | { status: "sent" | "preview"; terms: TenantOverflowTerms; shadowSummary: string; upgradeNote: string }
+  | { status: "sent"; terms: TenantOverflowTerms; shadowSummary: string; upgradeNote: string }
   | { status: "already"; startsAt: Date | null }
   | { status: "skipped"; reason: "no_tenant" | "no_limit" | "free_plan" | "no_overflow_fee" };
 
-export async function sendOverflowNotice(input: {
+export async function startOverflowWithNotice(input: {
   tenantId: string;
-  /** The superadmin's uid. */
-  by: string;
-  dryRun: boolean;
   now?: Date;
 }): Promise<NoticeOutcome> {
   const now = input.now ?? new Date();
@@ -86,12 +85,10 @@ export async function sendOverflowNotice(input: {
     next: next ? { name: next.name, monthlyFee: next.monthlyFee, extraFeeKobo: next.monthlyFee - plan.monthlyFee } : null,
   });
 
-  if (input.dryRun) return { status: "preview", terms, shadowSummary, upgradeNote: upgrade };
-
   const written = await adminDb.runTransaction(async (tx) => {
-    // Re-read: another notice may have landed since.
+    // Re-read: another buyer at the limit may have started it a moment ago.
     if (parseOverflowTerms((await tx.get(tenantRef)).data()?.overflow)) return false;
-    writeOverflowTerms(tx, input.tenantId, { terms, source: "notice", by: input.by, at: now });
+    writeOverflowTerms(tx, input.tenantId, { terms, source: "auto", by: "system", at: now });
     return true;
   });
   if (!written) return { status: "already", startsAt: null };

@@ -36,7 +36,7 @@ const { DEFAULT_PLATFORM_CONFIG, setPlatformConfig } = await import("../lib/plat
 const { checkPurchaseEligibility } = await import("../lib/purchase-eligibility");
 const { decideOverflow, chargedCommission, overflowMonthRef, shadowMonth } = await import("../lib/customer-seats");
 const { applyCustomerBookkeeping } = await import("../lib/voucher-fulfilment");
-const { sendOverflowNotice } = await import("../lib/overflow-notice");
+const { startOverflowWithNotice } = await import("../lib/overflow-notice");
 const { sendDueOverflowStatements } = await import("../lib/overflow-statement");
 const { getCustomerUsage } = await import("../lib/plan-usage");
 const { checkCustomerLimitNotice } = await import("../lib/customer-limit-notice");
@@ -163,11 +163,13 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   check("before the start date: turned away as before", e.ok === false && e.status === 403);
 }
 
-// 4. Never told: turned away.
+// 4. A plan with no overflow fee is a hard cap: nothing starts, turned away.
 {
-  await fullTenant("untold");
+  await plan("hardcap", { overflowFeePercent: null });
+  await fullTenant("untold", { planId: "hardcap", planName: "hardcap" });
   const e = await eligible("untold");
-  check("never told: turned away", e.ok === false);
+  check("plan with no overflow fee: turned away", e.ok === false);
+  check("plan with no overflow fee: nothing started", (await tenantDoc("untold")).overflow === undefined);
 }
 
 // 5. A booked PAYE move caps the rate at PAYE's.
@@ -207,27 +209,46 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   check("limit email: reached, counted in seats against their limit", email === "reached" && sent[0] === `reached:${LIMIT}/${LIMIT}`, JSON.stringify(sent));
 }
 
-// 9. The notice: a preview writes nothing, sending gives terms once, a hard-cap plan is skipped.
+// 9. Overflow starts by itself: the first new customer at a full tenant with
+// no terms, while charging, starts it, is let in, and the owner is told once.
 {
-  await fullTenant("to-tell");
-  await overflowMonthRef("to-tell", lagosMonths(now).previous).set({ shadowSales: 4, shadowCommissionKobo: 30_000, refusals: 2 });
-  const preview = await sendOverflowNotice({ tenantId: "to-tell", by: "admin", dryRun: true, now });
-  check("notice preview: what they would be told", preview.status === "preview" && preview.shadowSummary.includes("4 sales"), JSON.stringify(preview));
-  check("notice preview: nothing written", (await tenantDoc("to-tell")).overflow === undefined);
-
-  const sent = await sendOverflowNotice({ tenantId: "to-tell", by: "admin", dryRun: false, now });
-  const t = await tenantDoc("to-tell");
+  await fullTenant("auto");
+  const first = await eligible("auto", "first-beyond");
+  const t = await tenantDoc("auto");
   const startsAt = t.overflow?.startsAt?.toDate?.() as Date | undefined;
-  check("notice: sent", sent.status === "sent");
-  check("notice: on by default, at the plan's rate", t.overflow?.mode === "overflow" && t.overflow?.feePercent === 15);
-  check("notice: starts at once", startsAt !== undefined && startsAt.getTime() === now.getTime());
-  const log = (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog("to-tell")).get()).docs.map((d) => d.data());
-  check("notice: logged as the notice, by the admin", log.length === 1 && log[0].source === "notice" && log[0].by === "admin");
-  check("notice again: already told", (await sendOverflowNotice({ tenantId: "to-tell", by: "admin", dryRun: false, now })).status === "already");
+  check("at the limit: the new customer is let in", first.ok === true, JSON.stringify(first));
+  check("at the limit: overflow is now live for them", first.ok && first.overflow?.state === "live");
+  check("at the limit: their plan's rate and limit", t.overflow?.mode === "overflow" && t.overflow?.feePercent === 15 && t.overflow?.maxCustomers === LIMIT);
+  check("at the limit: in force at once", startsAt !== undefined && Math.abs(startsAt.getTime() - Date.now()) < 60_000);
+  const log = async () => (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog("auto")).get()).docs.map((d) => d.data());
+  const after = await log();
+  check("at the limit: logged as automatic", after.length === 1 && after[0].source === "auto" && after[0].by === "system");
+
+  await Promise.all([eligible("auto", "second"), eligible("auto", "third")]);
+  check("at the limit again: started once, logged once", (await log()).length === 1);
+
+  // Two buyers arriving together at a tenant never started: one start.
+  await fullTenant("auto-race");
+  const both = await Promise.all([eligible("auto-race", "x"), eligible("auto-race", "y")]);
+  const raceLog = (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog("auto-race")).get()).size;
+  check("two at once: both let in", both.every((e) => e.ok));
+  check("two at once: started once", raceLog === 1, String(raceLog));
+}
+
+// Not while only recording, and not for a tenant who chose the hard cap.
+{
+  await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "shadow" });
+  await fullTenant("recording");
+  const e = await eligible("recording");
+  check("recording only: still turned away", e.ok === false);
+  check("recording only: nothing started", (await tenantDoc("recording")).overflow === undefined);
+  await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" });
+
+  const capped = await eligible("capped");
+  check("chose the hard cap: still turned away, nothing restarted", capped.ok === false && (await tenantDoc("capped")).overflow?.mode === "hard_cap");
 
   await adminDb.collection(COLLECTIONS.TENANTS).doc("on-paye").set({ slug: "on-paye", planId: "paye", businessName: "P" });
-  const skipped = await sendOverflowNotice({ tenantId: "on-paye", by: "admin", dryRun: false, now });
-  check("notice: a plan with no customer limit is skipped", skipped.status === "skipped");
+  check("no customer limit: nothing to start", (await startOverflowWithNotice({ tenantId: "on-paye" })).status === "skipped");
 }
 
 // 10. The statement: last month's, once.

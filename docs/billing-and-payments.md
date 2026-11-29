@@ -774,10 +774,15 @@ when they were told (a plan edit does not reach them), their choice at the limit
 (`overflow` or `hard_cap`), and `startsAt`. Every change appends to `billingTermsLog`
 (`lib/overflow-terms.ts`), never deleted. A tenant gets terms in one of two ways:
 
-- **The notice** (`lib/overflow-notice.ts`, from `/superadmin/overflow`, always previewed
-  first): their plan's rate and limit today, "keep selling" by default (D2), `startsAt`
-  now, so overflow starts with it, and `owner.overflow_notice` with their own numbers
-  from the tally. Once only.
+- **At their limit, automatically** (`startOverflowWithNotice`, `lib/overflow-notice.ts`,
+  called by `checkPurchaseEligibility`): the first time a tenant with no terms is full
+  while the switch is `live`, on a plan with an overflow fee, they get their plan's rate
+  and limit as of now, "keep selling" (D2), in force at once, logged as `auto`. The new
+  customer is let in as the first sale beyond the limit, and `owner.overflow_notice`
+  tells the owner it has started and how to keep the hard cap. Once only: the
+  transaction re-reads the terms, so two buyers at once start it once. Any failure
+  refuses the customer as before, so a failed start never charges. Nothing is sent by
+  hand; `/superadmin/overflow` is a read-only view.
 - **Signing up** while overflow is offered (`live` or `suspended`) on a plan that has an
   overflow fee: the plan card says so (`overflowCardLine`, on the pricing page, at signup
   and in the change-plan dialog), the confirm step says it again, and create-tenant writes

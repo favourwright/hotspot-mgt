@@ -259,8 +259,9 @@ sent when it is booked, and `owner.plan_changed` says it has happened, sent once
 whichever call applied it.
 
 Overflow billing (`docs/billing-and-payments.md`) has four. `owner.overflow_notice`
-gives a tenant the date, the rate, their own numbers and how to keep the hard cap, sent
-from `/superadmin/overflow`. `owner.overflow_statement` is last month's summary, from the
+tells a tenant overflow has started, with the rate, their own numbers and how to keep
+the hard cap, sent by itself the first time they are full while overflow is charging
+(`lib/overflow-notice.ts`). `owner.overflow_statement` is last month's summary, from the
 `plan-fee-due` cron. `owner.overflow_approaching` and `owner.overflow_reached` replace the
 hard-cap limit emails for a tenant who sells beyond the limit, because those say new
 customers are turned away. All four ship off. Their sentences about money (`shadow_summary`, `upgrade_note`) are
