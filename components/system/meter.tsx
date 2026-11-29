@@ -6,7 +6,10 @@ interface MeterProps {
   label: string
   /** Consumed amount, in the same unit as `total`. */
   used: number
-  /** The allowance. null or 0 means unlimited - then there is no ratio to draw. */
+  /**
+   * The allowance. null or 0 means unlimited (a router's data cap of 0 is no
+   * cap): then there is no ratio, and `MeterOpenTrack` stands in for the bar.
+   */
   total: number | null
   /** Renders a raw number as text, e.g. bytes -> "4.2 GB". */
   format: (value: number) => string
@@ -121,15 +124,17 @@ export function Meter({
         <span className="text-sm text-muted-foreground">{label}</span>
         <span className="text-sm">
           {format(used)}
-          {!unlimited && (
-            <span className="text-muted-foreground"> of {format(total)}</span>
-          )}
-          {unlimited && <span className="text-muted-foreground"> used</span>}
+          <span className="text-muted-foreground">
+            {unlimited ? " · Unlimited" : ` of ${format(total)}`}
+          </span>
         </span>
       </div>
 
+      {/* The same treatment as an unlimited plan limit on the usage panel:
+          the dashed line keeps the bar's place, and the figure above says
+          "Unlimited" in words, so there is no "No limit set" line. */}
       {unlimited ? (
-        <p className="text-xs text-muted-foreground">No limit set</p>
+        <MeterOpenTrack />
       ) : (
         <>
           <MeterBar
