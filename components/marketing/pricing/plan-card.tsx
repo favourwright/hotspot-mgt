@@ -35,12 +35,15 @@ export function PlanCard({
   plan,
   featured,
   wide,
+  overflowLine = null,
 }: {
   plan: BillingPlan;
   featured: boolean;
   wide: boolean;
+  /** What happens past the customer limit, set only while overflow is offered (lib/overflow.ts). */
+  overflowLine?: string | null;
 }) {
-  const bullets = planBullets(plan);
+  const bullets = planBullets(plan, overflowLine);
   const interval = plan.billingInterval === "yearly" ? "year" : "month";
   const isCustom = plan.billingModel === "custom";
   const isFree = plan.billingModel === "free";

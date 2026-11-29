@@ -26,6 +26,9 @@ export interface OnboardingPlan {
   sortOrder: number
   // Only meaningful when billingModel is "custom" - see BillingPlanSchema.
   contactUrl: string | null
+  overflowFeePercent?: number | null
+  /** The card's overflow line, set by the server only while overflow is offered (lib/overflow.ts). */
+  overflowLine?: string | null
 }
 
 /** The wizard's shared store slice, threaded through every step. */

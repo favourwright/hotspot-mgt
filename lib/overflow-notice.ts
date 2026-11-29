@@ -1,11 +1,11 @@
 /**
  * The overflow notice: telling one tenant that, from a date
  * `OVERFLOW_NOTICE_DAYS` ahead, customers beyond their limit can buy instead
- * of being turned away (phase 4 of docs/plans/overflow-billing.md).
+ * of being turned away (docs/billing-and-payments.md, "Overflow billing").
  *
  * Sending it is what gives a tenant terms (`Tenant.overflow`): their plan's
  * overflow rate and customer limit as of today, "keep selling" as the default
- * (decision 2: on by default after notice, with an opt-out), and the start
+ * (overflow decision D2: on by default after notice, with an opt-out), and the start
  * date. Logged as source "notice". The email carries their own numbers from
  * the shadow phase (`overflowMonths`), so the choice is made on their data.
  *

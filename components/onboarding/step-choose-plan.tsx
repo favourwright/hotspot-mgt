@@ -154,6 +154,9 @@ export function Step2ChoosePlan({
           // them into two lists on the card would be a distinction only the
           // schema cares about.
           const bullets = [
+            // What happens past the customer limit, when overflow is offered:
+            // first, beside the limits it qualifies.
+            ...(plan.overflowLine ? [plan.overflowLine] : []),
             ...plan.featureList,
             ...FEATURE_LABELS.filter(({ key }) => plan.features?.[key]).map(
               ({ label }) => label

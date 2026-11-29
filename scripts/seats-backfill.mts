@@ -1,6 +1,6 @@
 /**
- * Gives out customer-limit seats for the first time (overflow billing, phase 2
- * of docs/plans/overflow-billing.md). Run before switching overflow billing to
+ * Gives out customer-limit seats for the first time (docs/billing-and-payments.md, "Overflow billing").
+ * Run before switching overflow billing to
  * "shadow" at /superadmin/config: until then nobody holds a seat, so every
  * active customer would read as beyond the limit.
  *

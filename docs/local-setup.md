@@ -135,3 +135,19 @@ npm run lint          # currently broken - a pre-existing eslint-plugin-react/ES
 - **Registering doesn't make you superadmin** → double check `SUPERADMIN_EMAIL` in `.env.development.local` *exactly* matches the email you registered with (case doesn't matter, but typos do), and that you restarted `npm run dev` after editing `.env.development.local` - Next.js only reads env files at process start, a running dev server won't pick up a mid-session edit.
 - **"This business can't take payments just yet"** → the tenant has no payee at Knomad Pay staging: run `KNOMAD_PAY_URL=… KNOMAD_PAY_API_KEY=… npm run knomad-pay:payees -- --tenant <slug> --apply` with the staging values (scripts read `.env.production` first otherwise).
 - **Checkout** leaves for Monnify's sandbox page and comes back to `http://localhost:3000/<slug>/payment-return/<voucher|billing>/<reference>`; pay with Monnify's sandbox test card.
+
+## Emulator tests need Java 21
+
+The tests that run against the Firestore emulator (`test:seat-race`,
+`test:overflow-live`, `test:plan-change-apply`, `test:customer-limit`,
+`test:capacity-race`, `test:billing-review`, `test:display-order`) start it with
+`firebase emulators:exec`, and `firebase-tools` refuses any Java before 21 with
+"firebase-tools no longer supports Java version before 21". If your default Java is
+older, point the shell at 21 first, for example with Homebrew's:
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
+export PATH="$JAVA_HOME/bin:$PATH"
+```
+
+Each refuses to run without the emulator, so none of them can touch the live project.

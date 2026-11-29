@@ -745,9 +745,13 @@ as a breach of everything.
 
 ### Overflow billing
 
-The plan is `docs/plans/overflow-billing.md`: a capped-plan tenant who is full keeps
-selling, and only the customers beyond `maxCustomers` are charged a commission.
-`PlatformConfig.overflowBilling`, at `/superadmin/config`, is the platform's switch:
+A tenant on a plan with a customer limit who is full keeps selling instead of turning
+new customers away, and only the sales of the customers beyond the limit carry a
+commission, until active customers drop back under it or the tenant upgrades. Customers
+within the limit are untouched. The commission is taken in the sale's split, never
+invoiced afterwards, so it cannot become unpaid debt.
+
+**The switch.** `PlatformConfig.overflowBilling`, at `/superadmin/config`:
 
 | Value | What happens |
 | --- | --- |
@@ -756,89 +760,104 @@ selling, and only the customers beyond `maxCustomers` are charged a commission.
 | `live` ("Charging") | A tenant past their `startsAt` who did not choose the hard cap sells to customers beyond the limit at their own overflow rate; everyone else is recorded only |
 | `suspended` | Those tenants keep selling beyond the limit, at their plan rate; nobody is turned back into a hard cap |
 
-Per tenant, `tenantOverflowState` (`lib/overflow.ts`) is the answer, and only its `live`
-charges: never before the date the tenant was told, never at a hard cap.
+Per tenant, `tenantOverflowState` (`lib/overflow.ts`) is the one answer, and only its
+`live` charges: never before the date the tenant was told, never at a hard cap, never
+with no rate.
 
-**Live.** `checkPurchaseEligibility` does not refuse a brand-new customer for a tenant who
-sells beyond the limit; the checkout decides (`decideOverflow`), and a sale beyond it is
-split at the overflow rate (`chargedCommission`), recorded as `commissionBasis:
-"overflow"` on the pending purchase and the payment, and on the revenue ledger as
-`commission / overflow`. The rate and limit are the tenant's snapshot (`Tenant.overflow`),
-never the plan's live values; while a move to PAYE is booked, the lower of the two rates
-(`overflowRate`). The overflow rate replaces the plan rate on that sale; it is not added.
+**Terms.** What a tenant is held to is `Tenant.overflow`: the rate and limit as they were
+when they were told (a plan edit does not reach them), their choice at the limit
+(`overflow` or `hard_cap`), and `startsAt`. Every change appends to `billingTermsLog`
+(`lib/overflow-terms.ts`), never deleted. A tenant gets terms in one of two ways:
+
+- **The notice** (`lib/overflow-notice.ts`, from `/superadmin/overflow`, always previewed
+  first): their plan's rate and limit today, "keep selling" by default (D2), `startsAt`
+  `OVERFLOW_NOTICE_DAYS` (30) away, and `owner.overflow_notice` with their own numbers
+  from the tally. Once only.
+- **Signing up** while overflow is offered (`live` or `suspended`) on a plan that has an
+  overflow fee: the plan card says so (`overflowCardLine`, on the pricing page, at signup
+  and in the change-plan dialog), the confirm step says it again, and create-tenant writes
+  the terms, in force from then, with a `signup` log entry, in the batch that creates the
+  tenant.
+
+Moving plan takes on the new plan's rate and limit, keeping the choice and start date,
+logged as `plan_change` (`writePlanChange`); the change-plan dialog states them. With
+terms, the settings card shows the choice (`PATCH /api/admin/billing/overflow`, open while
+billing-locked so declining a charge is always possible). Before terms, nothing about
+overflow is shown.
+
+**How a sale is decided.**
+
+- **Seats.** A tenant's first `maxCustomers` customers in the 30-day window hold a seat
+  (`TenantCustomer.seatHeld`), which frees itself when its holder lapses.
+  `decideOverflow` (`lib/customer-seats.ts`) runs in `/api/purchase/initiate` after the
+  hook and the payee check and before the split: a buyer with a live seat is within the
+  limit at no extra read; one without takes a free seat, held in `seatHolds/{uid}` for the
+  checkout window; with none free the sale is beyond the limit. A free plan never
+  overflows (D6). The rules are `lib/overflow.ts`.
+- **Eligibility** does not refuse a brand-new customer for a tenant who sells beyond the
+  limit; for everyone else the customer limit refuses as above.
+- **The split.** A live tenant's sale beyond the limit is split at the overflow rate
+  (`chargedCommission`), which replaces the plan rate rather than adding to it, recorded
+  as `commissionBasis: "overflow"` on the pending purchase, the payment and the public
+  API, and on the ledger as `commission / overflow`. The rate and limit are the tenant's
+  terms; while a move to PAYE is booked, the lower of the two rates (D7).
+- **The hold, not the customer document.** Writing the customer document before payment
+  would exempt the buyer from the limit, so fulfilment's bookkeeping writes `seatHeld` in
+  the same transaction as `lastPurchaseAt` (`applyCustomerBookkeeping`). A sale beyond
+  the limit writes `false`, so a lapsed seat is not counted again. A charge that never
+  starts gives its hold back.
+- **The lock only near the limit.** Within `SEAT_LOCK_MARGIN` (20), the count and the hold
+  run under the per-tenant lock (`createWithinCapacity`, resource `customerSeats`);
+  further away the hold is written straight off, because a lock document takes about one
+  write a second and would queue a busy tenant's buyers.
+- **Never refuses, never overcharges.** Any failure is logged and recorded as `failed`,
+  at the plan rate, with the seat left alone.
 
 **One count.** For a tenant selling beyond the limit, the usage panel, the banner, the
 limit emails and the downgrade warning count seats against their limit and say what
 happens instead of "turned away": `CUSTOMER_OVERFLOW` (`lib/plan-limit-catalog.ts`),
 `owner.overflow_approaching` and `owner.overflow_reached`, and no three-day reminder.
 Reading their state costs a tenant document only while the switch is `live` or
-`suspended`.
-
-**The notice** (`lib/overflow-notice.ts`, sent from `/superadmin/overflow`, always
-previewed first) gives a tenant terms: their plan's overflow rate and limit today,
-"keep selling" by default (decision 2), and `startsAt` `OVERFLOW_NOTICE_DAYS` (30) away,
-logged as source `notice`, with `owner.overflow_notice` carrying their own numbers from
-the tally. Once only.
+`suspended`. At a hard cap, the limit-reached email, its reminder and the banner say that
+generated codes still reach new customers, worded by what the tenant has
+(`lib/generation-option.ts`).
 
 **Tallies and the statement.** Fulfilment's bookkeeping transaction, which runs once per
 sale, adds each sale beyond the limit to `overflowMonths/{YYYY-MM}` (charged or recorded,
-and "fresh" codes). The notice, the monthly statement (`owner.overflow_statement`, from
-the daily `plan-fee-due` cron for last month, claimed by `statementSentAt`), the settings
-card and the superadmin view read the tally, never a month of payments.
-`npm run overflow:reconcile` checks payments, ledger and tally agree for a month.
+and "fresh" codes); refusals are counted there too. The notice, the monthly statement
+(`owner.overflow_statement`, from the daily `plan-fee-due` cron for last month, claimed by
+`statementSentAt`), the settings card and `/superadmin/overflow` read the tally, never a
+month of payments. `npm run overflow:reconcile` checks payments, ledger and tally agree.
+Transactions mark overflow sales "Beyond limit".
+
+**Rates.** A plan's `overflowFeePercent` (null: a hard cap) is refused below the highest
+active PAYE rate, and on a free plan, checked across every plan on each save
+(`assertOverflowRates`), so raising PAYE's rate cannot leave another plan under it.
 
 **Refunds** of an overflow sale are the ordinary negative ledger entry; the seat is not
 given back.
 
-The rest of this section is the recording half, built first.
+**Decisions** (labels used in code comments):
 
-- **Seats.** A tenant's first `maxCustomers` customers in the 30-day window hold a seat
-  (`TenantCustomer.seatHeld`), which frees itself when its holder lapses.
-  `decideOverflow` (`lib/customer-seats.ts`) runs in `/api/purchase/initiate`, last before
-  the pending record: a buyer with a live seat is within the limit at no extra read; one
-  without takes a free seat, held in `seatHolds/{uid}` for the checkout window; with none
-  free the sale is beyond the limit, at the plan's `overflowFeePercent` (null: a hard cap,
-  recorded with no rate). A free plan never overflows. The rules are `lib/overflow.ts`.
-- **The hold, not the customer document.** Writing the customer document before payment
-  would exempt the buyer from the limit, so a seat is held separately and fulfilment's
-  bookkeeping writes `seatHeld` in the same transaction as `lastPurchaseAt`
-  (`applyCustomerBookkeeping`). A sale beyond the limit writes `false`, so a seat the
-  buyer let lapse is not counted again. A charge that never starts gives its hold back.
-- **The lock only near the limit.** Within `SEAT_LOCK_MARGIN` (20) of it, the count and the
-  hold run under the per-tenant lock (`createWithinCapacity`, resource `customerSeats`);
-  further away the hold is written straight off, because a lock document takes about one
-  write a second and would queue a busy tenant's buyers.
-- **Never refuses, never overcharges.** Any failure is logged and recorded as `failed`, at
-  the plan rate, with the seat left alone.
-- **What is recorded.** The decision rides `pendingPurchases.overflowDecision` and the
-  ledger onto `Payment.overflowDecision`, with `wouldBeCommissionKobo` and the purchase
-  `intent` (an account buying many "fresh" codes is one seat for many people, decision 1
-  in the plan). Turned-away buyers are tallied per Lagos month in `overflowMonths`.
-- **Rates.** A plan's `overflowFeePercent` is refused below the highest active PAYE rate,
-  and on a free plan, checked across every plan on each save (`assertOverflowRates`), so
-  raising PAYE's rate cannot leave another plan under it.
-- **Before switching to shadow,** run `npm run seats:backfill` (dry run, then `-- --apply`):
-  it seats the active customers, earliest to join first, up to the limit. Without it
-  every active customer reads as beyond the limit. Its dry run is also the phase's exit
-  check.
+- **D1** Overflow is measured on customers (accounts), not sales. One account buying
+  "fresh" codes for others is one seat, so those are tallied (`freshSales`); if that is
+  abused, count every N of them as an extra seat.
+- **D2** Existing tenants are on by default after the 30-day notice, with an opt-out at
+  any time. This needs the terms of service to allow fee changes with notice.
+- **D3** Each plan has its own overflow rate, never below PAYE's.
+- **D4** A lapsed customer returning while the tenant is full is overflow.
+- **D5** Overflow applies during trials and fee waivers: the commission ignores waivers.
+- **D6** A free plan keeps its hard cap.
+- **D7** While a move to PAYE is booked, an overflow sale is at the lower of the two rates.
 
-**Terms (phase 3).** What a tenant is held to is `Tenant.overflow`: the rate and limit
-as they were when they were told, their choice at the limit (`overflow` or `hard_cap`),
-and `startsAt`. Nothing gives a tenant terms yet; the notice will (phase 4), and until
-it has, nothing about overflow is shown to them. Once they have terms, the settings card
-shows the choice (`PATCH /api/admin/billing/overflow`, open while billing-locked so
-declining a charge is always possible) and the change-plan dialog says what each plan's
-overflow terms would be, because moving plan takes them on (`writePlanChange`).
-`tenantOverflowState` (`lib/overflow.ts`) is the one answer to "does overflow apply to
-this tenant now": never before their `startsAt`, never for a hard cap, never with no
-rate.
+**Not code, and open:** whether VAT applies to platform commission, and whether the
+monthly statement must be a formal invoice. Ask an accountant.
 
-At a hard cap, the "limit reached" email, its reminder, and the banner on every admin
-page say that generated codes still work for new customers, worded by what the tenant
-has: codes left, none left (buy credits), or no addon (`lib/generation-option.ts`).
+**Rolling it out** is a sequence of switches after one deploy: `docs/deploy-runbook.md`,
+"Overflow billing rollout".
 
-`npm run test:overflow-classify`, `npm run test:seat-race` and
-`npm run test:plan-change-apply` (emulator).
+`npm run test:overflow-classify`; on the emulator `npm run test:seat-race`,
+`npm run test:overflow-live`, `npm run test:plan-change-apply`.
 
 ### No cancelling
 

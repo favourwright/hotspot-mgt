@@ -491,8 +491,8 @@ export const EMAIL_CATALOG = [
     name: "Overflow billing is coming",
     audience: "owner",
     description:
-      "The notice that, from a set date, customers beyond the tenant's customer limit can buy instead of being turned away, with a share of their sales going to the platform (docs/plans/overflow-billing.md). On by default after the notice period, so this email is what makes that fair: it gives the date, the rate, the tenant's own recent numbers, and how to keep the hard cap instead.",
-    trigger: "Sending the overflow notice to a tenant (phase 4), which also sets their terms and start date",
+      "The notice that, from a set date, customers beyond the tenant's customer limit can buy instead of being turned away, with a share of their sales going to the platform (docs/billing-and-payments.md). On by default after the notice period, so this email is what makes that fair: it gives the date, the rate, the tenant's own recent numbers, and how to keep the hard cap instead.",
+    trigger: "Sending the overflow notice from /superadmin/overflow (lib/overflow-notice.ts), which also sets their terms and start date",
     status: "wired",
     variables: [
       "owner_email",
@@ -532,7 +532,7 @@ export const EMAIL_CATALOG = [
     audience: "owner",
     description:
       "Once a month, for a tenant who sold to customers beyond their limit: how many sales, what went to the platform, and how that compares with the next plan up. The answer to \"why was I charged\" before anyone has to ask.",
-    trigger: "The monthly overflow statement (phase 4), for each tenant with overflow sales in the month",
+    trigger: "Cron job plan-fee-due, for last month, for each tenant with overflow sales in it (lib/overflow-statement.ts)",
     status: "wired",
     variables: [
       "owner_email",

@@ -14,7 +14,7 @@ import type { OverflowMode } from "@/lib/overflow";
 /**
  * The owner's choice at their customer limit, on the Billing plan card: keep
  * selling, with a share of each sale by a customer beyond the limit going to
- * the platform, or turn new customers away (docs/plans/overflow-billing.md).
+ * the platform, or turn new customers away (docs/billing-and-payments.md).
  *
  * Rendered only for a tenant who has been given terms, with the rate and
  * limit they were told (`Tenant.overflow`), never the plan's live values.

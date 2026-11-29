@@ -525,7 +525,7 @@ export function BillingPlanDialog({
               </div>
             ))}
             {/* Only meaningful with a customer limit on a plan that charges:
-                a free plan keeps its hard cap (overflow plan, decision 6). */}
+                a free plan keeps its hard cap (overflow decision D6). */}
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <Label className="shrink-0">Overflow fee (%)</Label>

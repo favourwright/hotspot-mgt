@@ -58,7 +58,7 @@ check("credit grant: recorded by hand", grant.method, "manual");
 
 const sale = { reference: "hs_1", tenantId: "t1", amountKobo: 50750, paidAt };
 // A sale beyond the customer limit at the overflow rate is its own kind, so it
-// can be reported and reconciled on its own (docs/plans/overflow-billing.md).
+// can be reported and reconciled on its own (docs/billing-and-payments.md).
 const overflowSale = commissionRevenue({ ...sale, hasSplit: true, platformShareKobo: 6000, commissionBasis: "overflow" });
 check("overflow sale: commission source", overflowSale?.source, "commission");
 check("overflow sale: its own kind", overflowSale?.kind, "overflow");

@@ -373,6 +373,50 @@ The handler must keep covering `verifyEmail`, `verifyAndChangeEmail`,
 email still sends and the link still resolves, it just lands on a page that
 cannot finish the job. → `docs/auth-and-security.md`
 
+## 5e. Overflow billing rollout - once, after the deploy that ships it
+
+Overflow billing (`docs/billing-and-payments.md`, "Overflow billing") ships in one
+deploy and is rolled out afterwards by switches, in this order. **Each step waits for the
+one before it to look right.** Nothing here charges anyone until step 9, and even then
+only tenants whose own start date has passed.
+
+What changes on deploy day with no switch: plan changes charge an upgrade the
+difference for paid time left and book a cheaper plan for when it runs out, and each sale
+stores the commission rate it was split at. If plan changes misbehave, switch off "Charge
+upgrades, book downgrades" at `/superadmin/config`: new requests move at once as before.
+
+1. **Indexes.** Step 5 above: `npm run check:indexes`, then
+   `firebase deploy --only firestore:rules,firestore:indexes`, then `check:indexes` again
+   until the seat index (`customers`: `seatHeld`, `lastPurchaseAt`) and the reconcile
+   index (`payments`: `commissionBasis`, `createdAt`) have finished building.
+2. **Emails.** At `/superadmin/emails`, switch on `owner.plan_change_scheduled` and
+   `owner.plan_changed` now. Leave the four `owner.overflow_*` emails off until step 6.
+3. **Watch a week.** No split-mismatch alerts. A plan change or two behaves as the
+   settings dialog said it would.
+4. **Overflow fees on plans.** At `/superadmin/billing-plans`, give each capped plan its
+   overflow fee. The editor refuses one below the PAYE rate.
+5. **Seats, then recording.** `npm run seats:backfill`, read its report, then
+   `npm run seats:backfill -- --apply`. Only then set Overflow billing to **Recording** at
+   `/superadmin/config`. Leave it two to four weeks; `/superadmin/overflow` should show
+   seats matching active customers for every business within its limit.
+6. **Terms of service and tax.** The terms must allow a fee change with notice (overflow
+   is on by default after it). Settle VAT and invoicing with an accountant. Then switch on
+   `owner.overflow_notice`, `owner.overflow_statement`, `owner.overflow_approaching` and
+   `owner.overflow_reached`.
+7. **Your own business first.** Send the notice to an internal tenant from
+   `/superadmin/overflow`, set its start date to now in Firestore if you do not want to
+   wait 30 days, and buy past its limit with real money: check the split, the ledger, the
+   "Beyond limit" badge and `npm run overflow:reconcile`.
+8. **The notice.** Preview it for every eligible business at `/superadmin/overflow`, read
+   what each will be told, and send. Their start dates are 30 days away.
+9. **Charging.** Set Overflow billing to **Charging**. It charges nobody before their own
+   start date. Run `npm run overflow:reconcile` daily (it exits 1 on any disagreement),
+   and check `/superadmin/overflow`.
+
+To stop charging at any point: **Suspended**, never Off. Suspended keeps everyone who was
+selling beyond their limit selling, at their usual rate; Off would turn them back into a
+hard cap overnight.
+
 ## 6. WireGuard manager - separate from everything above, only when `vps/wg-manager/app.py` changed
 
 ```bash

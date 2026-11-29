@@ -8,7 +8,7 @@
  * states its terms.
  *
  * `billingTermsLog` gets an entry for every change, in the same transaction:
- * the notice that gave them (phase 4 of docs/plans/overflow-billing.md), the
+ * the notice that gave them (lib/overflow-notice.ts), the
  * owner's own choice, and plan changes. Append-only and never deleted, because
  * a dispute is about the terms in force that month, not today's.
  */

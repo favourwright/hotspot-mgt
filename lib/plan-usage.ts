@@ -104,7 +104,7 @@ async function nextSeatFreesAt(tenantId: string, now: Date): Promise<string | nu
 /**
  * Overflow billing for this tenant now, when they sell beyond the limit;
  * otherwise null and the customer limit reads as it always has. One count,
- * everywhere (gotcha 5 in the plan): the panel, the banner and the limit
+ * everywhere: the panel, the banner and the limit
  * emails all come through here or `checkCustomerLimitNotice`.
  */
 async function sellingBeyondLimit(tenantId: string, planId: string): Promise<OverflowContext | null> {

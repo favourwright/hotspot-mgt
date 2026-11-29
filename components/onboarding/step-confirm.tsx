@@ -213,6 +213,14 @@ export function Step4Confirm({
             <div className="text-muted-foreground">Billing Plan</div>
             <div className="font-medium">{selectedPlan?.name}</div>
             <div className="text-sm text-muted-foreground">{selectedPlan?.description}</div>
+            {/* Choosing this plan accepts its overflow terms (create-tenant), so
+                they are said once more where the choice is confirmed. */}
+            {selectedPlan?.overflowLine && (
+              <div className="mt-1 text-sm text-muted-foreground">
+                {selectedPlan.overflowLine}. You can choose to stop taking new customers at your
+                limit instead, any time, from Settings.
+              </div>
+            )}
           </div>
 
           {/* Only shown when there is a fee to waive. On a commission-only

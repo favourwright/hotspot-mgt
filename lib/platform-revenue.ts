@@ -124,7 +124,7 @@ export function commissionRevenue(sale: {
   paidAt: Date;
   /**
    * "overflow": a sale to a customer beyond the customer limit, charged at the
-   * overflow rate (docs/plans/overflow-billing.md), so it can be reported and
+   * overflow rate (docs/billing-and-payments.md), so it can be reported and
    * reconciled on its own. Absent or "plan" for everything else.
    */
   commissionBasis?: "plan" | "overflow" | null;

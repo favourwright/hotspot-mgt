@@ -1,7 +1,7 @@
 /**
  * PATCH /api/admin/billing/overflow: the owner's choice at their customer
  * limit, keep selling with overflow billing or turn new customers away
- * (docs/plans/overflow-billing.md). Only once they have been given terms;
+ * (docs/billing-and-payments.md). Only once they have been given terms;
  * before that there is nothing to choose (lib/overflow-terms.ts).
  *
  * Owner-only, from their own claims. Deliberately not behind the billing

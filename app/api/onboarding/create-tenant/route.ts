@@ -18,6 +18,8 @@ import { ensureTenantPayee } from "@/lib/knomad-pay-payees";
 import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { rateLimit } from "@/lib/rate-limit";
 import { COUPON_CHECK_LIMIT } from "@/lib/coupons";
+import { getPlatformConfig } from "@/lib/platform-config";
+import { overflowOffered, signupOverflowTerms } from "@/lib/overflow";
 
 export async function POST(request: NextRequest) {
   try {
@@ -187,6 +189,23 @@ export async function POST(request: NextRequest) {
     // recording why. The two have to land together or not at all.
     const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc();
     const batch = adminDb.batch();
+
+    // Overflow terms, accepted by choosing a plan whose card offered them
+    // (lib/overflow.ts): in force from now, "keep selling" by default, and
+    // logged in the same batch as the tenant. None while overflow is not
+    // offered, or on a plan with nothing to offer: a hard cap, as before.
+    const signupAt = new Date();
+    const signupTerms = overflowOffered((await getPlatformConfig()).overflowBilling)
+      ? signupOverflowTerms(plan, signupAt)
+      : null;
+    if (signupTerms) {
+      batch.create(adminDb.collection(TENANT_COLLECTIONS.billingTermsLog(tenantRef.id)).doc(), {
+        terms: signupTerms,
+        source: "signup",
+        by: verifiedUser.uid,
+        at: signupAt,
+      });
+    }
     // Both fail the whole batch if they already exist: one tenant per
     // account, one tenant per slug, whatever arrived at the same moment.
     // The checks above stay as the readable refusal, and cover tenants made
@@ -222,6 +241,7 @@ export async function POST(request: NextRequest) {
       accountName,
       wireguardPublicKey: null,
       wireguardTunnelIp: null,
+      ...(signupTerms ? { overflow: signupTerms } : {}),
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });

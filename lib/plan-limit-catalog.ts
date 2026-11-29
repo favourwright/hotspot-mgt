@@ -188,7 +188,7 @@ export function needsAttention(state: PlanUsageState): boolean {
 
 /**
  * The customer limit's wording for a tenant who sells beyond it (overflow
- * billing live for them, or suspended: docs/plans/overflow-billing.md). The
+ * billing live for them, or suspended: docs/billing-and-payments.md). The
  * hard-cap wording above ("turned away") would be false for them. `charging`
  * false is the platform's suspension: they still sell, at the plan rate.
  */

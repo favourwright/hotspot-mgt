@@ -914,7 +914,7 @@ export async function notifyPlanChanged(params: {
 }
 
 /**
- * The overflow notice (phase 4 of docs/plans/overflow-billing.md): from
+ * The overflow notice (lib/overflow-notice.ts): from
  * `startsAt`, customers beyond the limit can buy, at the rate the tenant was
  * given. The sentences are worked out by the caller from the tenant's own
  * shadow numbers (`shadowSummaryNote`, `upgradeNote` in lib/overflow.ts),

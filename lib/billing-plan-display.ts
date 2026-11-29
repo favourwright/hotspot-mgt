@@ -65,12 +65,16 @@ export function formatPlanFee(kobo: number): string {
  * opposite: the absence of a selling point, not a line that reads "no
  * API access", so only the enabled ones appear.
  */
-export function planBullets(plan: {
-  limits: PlanLimitsShape;
-  features: PlanFeaturesShape;
-  featureList: readonly string[];
-  includedAddons?: readonly string[];
-}): string[] {
+export function planBullets(
+  plan: {
+    limits: PlanLimitsShape;
+    features: PlanFeaturesShape;
+    featureList: readonly string[];
+    includedAddons?: readonly string[];
+  },
+  /** What happens past the customer limit (`overflowCardLine`), right after the limits it qualifies. */
+  overflowLine: string | null = null
+): string[] {
   // Which limits, in what order and in what words: lib/plan-limit-catalog.ts.
   const limits = PLAN_CARD_LIMITS.map((key) => allowanceText(key, plan.limits?.[key]));
 
@@ -78,5 +82,11 @@ export function planBullets(plan: {
     ({ label }) => label
   );
 
-  return [...limits, ...plan.featureList, ...flags, ...addonBullets(plan.includedAddons)];
+  return [
+    ...limits,
+    ...(overflowLine ? [overflowLine] : []),
+    ...plan.featureList,
+    ...flags,
+    ...addonBullets(plan.includedAddons),
+  ];
 }

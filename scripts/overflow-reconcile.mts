@@ -1,6 +1,6 @@
 /**
  * Checks overflow billing's three records agree, for one Lagos month
- * (docs/plans/overflow-billing.md, phase 4): every payment charged at the
+ * (docs/billing-and-payments.md, "Overflow billing"): every payment charged at the
  * overflow rate has its revenue ledger entry, of kind "overflow", for the
  * platform's share; and the month's tally (`overflowMonths`) counts the same
  * number of sales. Read-only. Exits 1 if anything disagrees, so it can run

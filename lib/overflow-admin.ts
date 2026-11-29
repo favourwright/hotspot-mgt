@@ -1,7 +1,7 @@
 /**
  * The superadmin's view of overflow billing (/superadmin/overflow): every
  * tenant on a plan with a customer limit, where their overflow stands, their
- * seats against their active customers (phase 2's exit check, kept), and this
+ * seats against their active customers (the check that seats were given out right), and this
  * month's tallies. Superadmin only, so a read per tenant is acceptable here.
  */
 

@@ -1,7 +1,7 @@
 /**
  * Overflow billing's rules, pure, so `npm run test:overflow-classify` covers
  * every edge without Firestore. The plan and its reasons are in
- * docs/plans/overflow-billing.md; the reads and writes are in
+ * docs/billing-and-payments.md, "Overflow billing"; the reads and writes are in
  * lib/customer-seats.ts.
  *
  * ## Seats
@@ -22,7 +22,7 @@
  *
  * The plan's `overflowFeePercent`. Null is a hard cap: the sale is still
  * recorded as beyond the limit, with no rate. A free plan never has overflow
- * (decision 6 in the plan): its sales are always at the plan rate.
+ * (overflow decision D6): its sales are always at the plan rate.
  */
 
 import { isActiveCustomer } from "@/lib/active-customers";
@@ -166,8 +166,8 @@ export type OverflowMode = "overflow" | "hard_cap";
 /**
  * What one tenant is held to (`Tenant.overflow`), snapshotted when they were
  * told: the rate and the limit, so a later edit of their plan cannot change
- * what they pay (gotcha 1 in the plan). Null until the tenant is given terms,
- * by the notice (phase 4) or by changing to a plan once overflow is offered.
+ * what they pay. Null until the tenant is given terms: by the notice
+ * (lib/overflow-notice.ts), or by signing up on a plan that offers overflow.
  */
 export interface TenantOverflowTerms {
   mode: OverflowMode;
@@ -255,7 +255,7 @@ export const OVERFLOW_NOTICE_DAYS = 30;
 /**
  * The rate an overflow sale is charged at: the tenant's own, unless they have
  * booked a move to a plan with a lower commission (PAYE, usually), in which
- * case that one while they wait (decision 7 in the plan). Never more than
+ * case that one while they wait (overflow decision D7). Never more than
  * they would pay on the plan they chose to move to.
  */
 export function overflowRate(input: { termsRate: number; bookedPlanRate: number | null }): number {
@@ -414,3 +414,46 @@ export function chargedCommission(
   return { platformFeePercent: planRate, commissionBasis: "plan" };
 }
 
+
+/* ------------------------------------------------------------ new signups */
+
+/** Whether overflow is offered to someone choosing a plan now: only once it charges, or is suspended. */
+export function overflowOffered(platform: PlatformOverflowMode): boolean {
+  return platform === "live" || platform === "suspended";
+}
+
+/**
+ * A plan card's one line about overflow, or null when the plan has none to
+ * offer: it needs a customer limit, a fee, and an overflow rate. The same
+ * sentence on the pricing page, at signup and in the change-plan dialog, so
+ * a plan reads the same wherever it is chosen.
+ */
+export function overflowCardLine(plan: {
+  billingModel: string;
+  overflowFeePercent?: number | null;
+  limits: { maxCustomers: number | null };
+}): string | null {
+  if (plan.billingModel === "free" || plan.limits.maxCustomers === null) return null;
+  if (plan.overflowFeePercent === null || plan.overflowFeePercent === undefined) return null;
+  return `Past ${plan.limits.maxCustomers} customers, keep selling: ${plan.overflowFeePercent}% of those sales`;
+}
+
+/**
+ * The terms a new tenant accepts by signing up on a plan that offers
+ * overflow: its rate and limit, "keep selling" (overflow decision D2), in force from
+ * now, because the plan card said so before they chose it. Null when the
+ * plan offers none, which leaves them a hard cap until told otherwise.
+ */
+export function signupOverflowTerms(
+  plan: { billingModel: string; overflowFeePercent?: number | null; limits: { maxCustomers: number | null } },
+  now: Date
+): TenantOverflowTerms | null {
+  if (!overflowCardLine(plan)) return null;
+  return {
+    mode: "overflow",
+    feePercent: plan.overflowFeePercent!,
+    maxCustomers: plan.limits.maxCustomers,
+    termsVersion: OVERFLOW_TERMS_VERSION,
+    startsAt: now,
+  };
+}

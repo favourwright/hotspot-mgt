@@ -10,7 +10,11 @@
  *
  * Run: npm run test:overflow-classify
  */
+import { planBullets } from "../lib/billing-plan-display";
 import {
+  overflowCardLine,
+  overflowOffered,
+  signupOverflowTerms,
   chargedCommission,
   lagosMonths,
   monthLabel,
@@ -230,6 +234,35 @@ check("months: November in Lagos", lagosMonths(new Date("2026-11-29T12:00:00Z"))
 check("months: January wraps to December", lagosMonths(new Date("2027-01-05T12:00:00Z")).previous, "2026-12");
 check("months: 23:30 UTC on the 31st is already the 1st in Lagos", lagosMonths(new Date("2026-12-31T23:30:00Z")).current, "2027-01");
 check("month label", monthLabel("2026-11"), "November 2026");
+
+/* ------------------------------------------------------------ new signups */
+
+check("offered: not while off", overflowOffered("off"), false);
+check("offered: not while only recording", overflowOffered("shadow"), false);
+check("offered: once charging", overflowOffered("live"), true);
+check("offered: while suspended", overflowOffered("suspended"), true);
+
+const growthPlan = { billingModel: "flat", overflowFeePercent: 12, limits: { maxCustomers: 300 } };
+check("card line: says the limit and the rate", overflowCardLine(growthPlan), "Past 300 customers, keep selling: 12% of those sales");
+check("card line: none on a hard-cap plan", overflowCardLine({ ...growthPlan, overflowFeePercent: null }), null);
+check("card line: none with no customer limit", overflowCardLine({ ...growthPlan, limits: { maxCustomers: null } }), null);
+check("card line: none on a free plan", overflowCardLine({ ...growthPlan, billingModel: "free" }), null);
+
+const signed = signupOverflowTerms(growthPlan, NOW);
+check("signup: keep selling, at the plan's terms, from now",
+  [signed?.mode, signed?.feePercent, signed?.maxCustomers, signed?.startsAt?.toISOString()],
+  ["overflow", 12, 300, NOW.toISOString()]);
+check("signup: no terms on a hard-cap plan", signupOverflowTerms({ ...growthPlan, overflowFeePercent: null }, NOW), null);
+
+const cardPlan = {
+  limits: { maxLocations: 2, maxRouters: 2, maxCustomers: 300, maxGeneratedVouchers: 0 },
+  features: { customBranding: false, prioritySupport: false },
+  featureList: ["Marketing bullet"],
+};
+const withLine = planBullets(cardPlan, "OVERFLOW");
+check("pricing card: the overflow line sits after the limits, before the marketing bullets",
+  withLine.indexOf("OVERFLOW") === withLine.indexOf("Marketing bullet") - 1 && withLine.indexOf("OVERFLOW") > 0, true);
+check("pricing card: without it, nothing changes", planBullets(cardPlan).includes("OVERFLOW"), false);
 
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

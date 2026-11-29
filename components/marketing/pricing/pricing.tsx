@@ -2,6 +2,8 @@ import { cn } from "@/lib/utils";
 import { PRICING } from "@/lib/landing-content";
 import { getPublicBillingPlans } from "@/lib/billing-plans";
 import { PlanCard } from "@/components/marketing/pricing/plan-card";
+import { getPlatformConfig } from "@/lib/platform-config";
+import { overflowCardLine, overflowOffered } from "@/lib/overflow";
 import { PricingMotion } from "@/components/marketing/pricing/pricing-motion";
 
 /**
@@ -40,6 +42,13 @@ export async function Pricing() {
   }
 
   if (plans.length === 0) return null;
+
+  // The card's overflow line, only once overflow is offered (lib/overflow.ts).
+  // A failed config read shows none: a card that promises less is the safe one.
+  const offered = await getPlatformConfig()
+    .then((config) => overflowOffered(config.overflowBilling))
+    .catch(() => false);
+  const overflowLine = (plan: (typeof plans)[number]) => (offered ? overflowCardLine(plan) : null);
 
   // The badge is what nominates a plan, so the page holds no opinion of
   // its own about which to push. First in sort order wins if more than
@@ -161,6 +170,7 @@ export async function Pricing() {
                 plan={plan}
                 featured={plan.id === featuredId}
                 wide={span >= 4}
+                overflowLine={overflowLine(plan)}
               />
             </div>
           );

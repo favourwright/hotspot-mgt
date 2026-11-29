@@ -2,7 +2,7 @@
  * The monthly overflow statement (`owner.overflow_statement`): last month's
  * sales beyond the customer limit, what went to the platform, and how that
  * compares with the next plan up. The answer to "why was I charged" before
- * anyone asks (docs/plans/overflow-billing.md, phase 4).
+ * anyone asks (docs/billing-and-payments.md, "Overflow billing").
  *
  * Run from the daily `plan-fee-due` cron, not a job of its own: a missed day
  * costs nothing, because it sends for last month whenever it has not yet, and

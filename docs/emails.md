@@ -258,7 +258,7 @@ A move to a cheaper plan with paid time ahead is booked rather than made
 sent when it is booked, and `owner.plan_changed` says it has happened, sent once by
 whichever call applied it.
 
-Overflow billing (`docs/plans/overflow-billing.md`) has four. `owner.overflow_notice`
+Overflow billing (`docs/billing-and-payments.md`) has four. `owner.overflow_notice`
 gives a tenant the date, the rate, their own numbers and how to keep the hard cap, sent
 from `/superadmin/overflow`. `owner.overflow_statement` is last month's summary, from the
 `plan-fee-due` cron. `owner.overflow_approaching` and `owner.overflow_reached` replace the

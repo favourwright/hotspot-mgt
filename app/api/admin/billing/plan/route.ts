@@ -59,7 +59,7 @@ import { startBillingCharge } from "@/lib/billing-charges";
 import { notifyPlanChangeScheduled } from "@/lib/notifications";
 import { formatDay } from "@/lib/utils";
 import { getPlatformConfig } from "@/lib/platform-config";
-import { parseOverflowTerms, sellsBeyondLimit } from "@/lib/overflow";
+import { overflowCardLine, overflowOffered, parseOverflowTerms, sellsBeyondLimit } from "@/lib/overflow";
 import { resolveOverflowContext } from "@/lib/customer-seats";
 import type { BillingPlan } from "@/types/schemas";
 
@@ -179,6 +179,8 @@ export async function GET(request: NextRequest) {
           // dialog shows are the ones the move happens at.
           change:
             plan.id === tenant.planId ? null : serializeTiming(timingFor(state, plan, now, config.fairPlanChanges)),
+          // The same card line as at signup, so a plan reads the same wherever it is chosen.
+          overflowLine: overflowOffered(config.overflowBilling) ? overflowCardLine(plan) : null,
         })),
       },
     });

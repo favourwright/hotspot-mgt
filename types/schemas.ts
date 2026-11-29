@@ -489,7 +489,7 @@ export const BillingPlanSchema = z.object({
   /**
    * What a sale by a customer beyond `limits.maxCustomers` would be charged,
    * instead of the customer being turned away. Null is a hard cap, as every
-   * plan was before (docs/plans/overflow-billing.md). Never below the PAYE
+   * plan was before (docs/billing-and-payments.md). Never below the PAYE
    * plan's rate, or this plan plus overflow undercuts PAYE; never on a free
    * plan. Recorded only while `PlatformConfig.overflowBilling` is "shadow":
    * nothing is charged at it yet.
@@ -936,7 +936,7 @@ export const PlatformConfigSchema = z.object({
    */
   serverCheckoutRequiredSince: z.date().nullable().default(null),
   /**
-   * Overflow billing (docs/plans/overflow-billing.md). "off": nothing about
+   * Overflow billing (docs/billing-and-payments.md). "off": nothing about
    * seats is read or written. "shadow": every sale is classified and recorded,
    * the split is never changed, and the customer limit refuses as before.
    * "live": a tenant past the start date they were given, who did not choose

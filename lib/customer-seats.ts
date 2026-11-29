@@ -5,7 +5,7 @@
  *
  * ## Recorded always, charged only when live
  *
- * docs/plans/overflow-billing.md. With `PlatformConfig.overflowBilling` on,
+ * docs/billing-and-payments.md, "Overflow billing". With `PlatformConfig.overflowBilling` on,
  * every checkout is decided and the decision recorded (`pendingPurchases`,
  * then the `Payment`) and seats are claimed. Only a tenant whose state is
  * "live" (`tenantOverflowState`) has a sale beyond the limit charged at the
@@ -115,8 +115,9 @@ export function seatHoldRef(tenantId: string, uid: string) {
  *
  * Once a tenant sells beyond the limit (live, or suspended), the limit and
  * rate are their own terms, as they were told, never the plan's live values
- * (gotcha 1 in the plan). While a cheaper move is booked, the rate is the
- * lower of theirs and the booked plan's commission (decision 7). Before that,
+ * (a plan edit must not reprice them). While a cheaper move is booked, the
+ * rate is the lower of theirs and the booked plan's commission (overflow
+ * decision D7). Before that,
  * in shadow or at a hard cap, the plan's live values are used: nothing is
  * charged at them, and the limit is the one eligibility enforces.
  */
@@ -272,7 +273,7 @@ export function shadowMonth(now: Date): string {
  *  - `overflowSales`, `overflowCommissionKobo`: sales beyond the limit
  *    charged at the overflow rate;
  *  - `freshSales`: codes bought for somebody else, watched because one
- *    account can buy for many (decision 1);
+ *    account can buy for many (overflow decision D1);
  *  - `statementSentAt`: the monthly statement was sent for it.
  *
  * Written by fulfilment's bookkeeping transaction, which runs exactly once per
