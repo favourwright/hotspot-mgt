@@ -22,6 +22,8 @@ import { getServerUser } from "@/lib/server-auth";
 import { PlanPayment } from "@/components/tenant/plan-payment";
 import { PayoutAccountCard } from "@/components/tenant/payout-account-card";
 import { PlanChangeDialog } from "@/components/tenant/plan-change-dialog";
+import { PlanUsagePanel } from "@/components/tenant/plan-usage-panel";
+import { getPlanUsage } from "@/lib/plan-usage";
 
 /** A label over its value - the unit every panel on this page is built from. */
 function Field({
@@ -65,6 +67,11 @@ export default async function TenantSettingsPage({
   // Decides whether the branding controls are live or point at changing
   // plan. The route refuses a save without it regardless.
   const brandingIncluded = await planIncludesBranding(tenant.planId);
+
+  // Counted live, the way the limits are enforced (lib/plan-usage.ts). Shown
+  // to a superadmin too: what a tenant is using is how a support question
+  // about being "full" gets answered.
+  const usage = await getPlanUsage(tenant.id, tenant.planId);
 
   // A superadmin viewing this page sees the state and no buttons. The API
   // behind them is owner-only regardless; this just stops offering an action
@@ -209,6 +216,11 @@ export default async function TenantSettingsPage({
           </Field>
           <Field label="Platform fee">{tenant.platformFeePercent}%</Field>
         </SurfaceCardContent>
+        {usage.lines.length > 0 && (
+          <SurfaceCardContent>
+            <PlanUsagePanel usage={usage} tenantSlug={tenantSlug} />
+          </SurfaceCardContent>
+        )}
       </SurfaceCard>
 
       <PayoutAccountCard

@@ -40,6 +40,8 @@
  */
 
 import { FieldValue } from "firebase-admin/firestore";
+import { CUSTOMER_LIMIT_WARNING_SHARE } from "@/lib/active-customers";
+import { planUsageState } from "@/lib/plan-limit-catalog";
 
 export type CustomerLimitLevel = "approaching" | "reached";
 export type CustomerLimitEmail = CustomerLimitLevel | "reminder";
@@ -54,16 +56,15 @@ export interface CustomerLimitNotice {
   reminded: boolean;
 }
 
-/** The share of the limit at which Approaching is sent. */
-export const CUSTOMER_LIMIT_WARNING_SHARE = 0.8;
-
 /** How long at the limit before the one reminder. */
 export const CUSTOMER_LIMIT_REMINDER_DAYS = 3;
 const REMINDER_MS = CUSTOMER_LIMIT_REMINDER_DAYS * 24 * 60 * 60 * 1000;
 
+/** The same rule the usage panel colours by (lib/plan-limit-catalog.ts), so the two agree. */
 export function customerLimitLevel(count: number, limit: number): CustomerLimitLevel | null {
-  if (count >= limit) return "reached";
-  if (count >= Math.ceil(limit * CUSTOMER_LIMIT_WARNING_SHARE)) return "approaching";
+  const state = planUsageState(count, limit, CUSTOMER_LIMIT_WARNING_SHARE);
+  if (state === "at" || state === "over") return "reached";
+  if (state === "approaching") return "approaching";
   return null;
 }
 

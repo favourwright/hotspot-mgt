@@ -6,6 +6,8 @@ import { PlanFeeNotice } from "@/components/tenant/plan-fee-notice";
 import { RouterOfflineNotice } from "@/components/tenant/router-offline-notice";
 import { getTenantFleet } from "@/lib/tenant-fleet";
 import { EmailVerificationNotice } from "@/components/auth/email-verification-notice";
+import { CustomerLimitBanner } from "@/components/tenant/customer-limit-banner";
+import { getCustomerUsage } from "@/lib/plan-usage";
 
 /**
  * Everything standing between a tenant owner and a clean page, resolved once
@@ -47,20 +49,29 @@ export async function AdminNotices({ tenantSlug }: { tenantSlug: string }) {
   if (user.role !== "owner" || user.tenantId !== tenant.id) return null;
 
   // The fleet read is shared with the layout's nav (same cache entry), so
-  // this costs nothing extra on a hit.
-  const [planFee, fleet] = await Promise.all([
+  // this costs nothing extra on a hit. The customer count is cached for a
+  // minute (lib/plan-usage.ts), and a failure to count shows no notice
+  // rather than breaking every admin page.
+  const [planFee, fleet, customers] = await Promise.all([
     getPlanFeeState(tenant.id),
     getTenantFleet(tenant.id),
+    getCustomerUsage(tenant.id, tenant.planId).catch((error) => {
+      console.error(`[admin-notices] customer usage failed for ${tenant.id}:`, error);
+      return null;
+    }),
   ]);
 
   // Order is severity, and it is decided here rather than in NoticeStack so
   // that the stack stays a layout primitive. Money first: an overdue fee can
   // stop the business trading. A router down has stopped it at one
-  // location, which is next. An unconfirmed address stops nothing.
+  // location, which is next. Then the customer limit, which turns away new
+  // customers but leaves every existing one buying. An unconfirmed address
+  // stops nothing.
   return (
     <NoticeStack>
       <PlanFeeNotice state={planFee} tenantSlug={tenantSlug} />
       <RouterOfflineNotice routers={fleet.offlineRouters} tenantSlug={tenantSlug} />
+      <CustomerLimitBanner line={customers} planName={tenant.planName} tenantSlug={tenantSlug} />
       <EmailVerificationNotice audience="owner" />
     </NoticeStack>
   );

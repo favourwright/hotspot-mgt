@@ -31,6 +31,8 @@ await fetch(
 const { adminDb } = await import("../lib/firebase-admin");
 const { COLLECTIONS, TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
 const { checkPurchaseEligibility } = await import("../lib/purchase-eligibility");
+const { getPlanUsage, getCustomerUsage, countTenantUsage } = await import("../lib/plan-usage");
+const { assertWithinPlanLimit } = await import("../lib/plan-resource-limit-check");
 const { checkCustomerLimitNotice, noteCustomerLimitRefusal, resetRefusalThrottle } = await import(
   "../lib/customer-limit-notice"
 );
@@ -49,7 +51,11 @@ const DAY = 24 * 60 * 60 * 1000;
 const now = new Date();
 const daysAgo = (n: number) => new Date(now.getTime() - n * DAY);
 
-async function makeTenant(id: string, maxCustomers: number) {
+async function makeTenant(
+  id: string,
+  maxCustomers: number,
+  other: { maxRouters?: number | null; maxLocations?: number | null } = {}
+) {
   await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(`plan-${id}`).set({
     name: "Growth",
     description: "",
@@ -59,7 +65,12 @@ async function makeTenant(id: string, maxCustomers: number) {
     transactionFeeFlat: 0,
     billingInterval: "monthly",
     trialDays: 0,
-    limits: { maxLocations: 5, maxRouters: 5, maxCustomers, maxGeneratedVouchers: null },
+    limits: {
+      maxLocations: other.maxLocations === undefined ? 5 : other.maxLocations,
+      maxRouters: other.maxRouters === undefined ? 5 : other.maxRouters,
+      maxCustomers,
+      maxGeneratedVouchers: null,
+    },
     features: { customBranding: false, prioritySupport: false },
     includedAddons: [],
     featureList: [],
@@ -258,6 +269,62 @@ const noticeOf = async (id: string) => (await tenantDoc(id).get()).data()?.custo
   }
   check("a real refusal still answers 403", !r.ok && r.status === 403);
   check("and sets off the reminder check", reminded);
+}
+
+/* ---------------------------------------------------- what the panel shows */
+{
+  // The usage panel must show the number enforcement refuses on, not a
+  // near copy of it.
+  const tenant = await makeTenant("panel", 4, { maxRouters: 2, maxLocations: null });
+  for (let i = 0; i < 4; i++) await addCustomer(tenant.id, `c-${i}`, daysAgo(10 - i));
+  await addCustomer(tenant.id, "lapsed", daysAgo(45));
+  const routers = adminDb.collection(TENANT_COLLECTIONS.routers(tenant.id));
+  await routers.doc("on").set({ name: "on", active: true });
+  await routers.doc("off").set({ name: "off", active: false });
+  await adminDb.collection(TENANT_COLLECTIONS.locations(tenant.id)).doc("l").set({ name: "l", active: true });
+
+  const usage = await getPlanUsage(tenant.id, tenant.planId);
+  const line = (key: string) => usage.lines.find((l) => l.key === key);
+  const customers = line("maxCustomers");
+  check("panel: names the plan", usage.planName === "Growth");
+  check("panel: counts active customers only", customers?.used === 4 && customers?.allowed === 4, JSON.stringify(customers));
+  check("panel: at the limit reads as at", customers?.state === "at");
+  const refused = await checkPurchaseEligibility({ tenant, uid: "stranger" });
+  check("panel: at is exactly when a new customer is refused", !refused.ok && refused.status === 403);
+  const freesAt = customers?.nextSeatFreesAt ? new Date(customers.nextSeatFreesAt) : null;
+  check(
+    "panel: the next seat frees 30 days after the oldest active purchase",
+    freesAt !== null && Math.abs(freesAt.getTime() - (daysAgo(10).getTime() + 30 * DAY)) < 1000,
+    String(freesAt)
+  );
+
+  const r = line("maxRouters");
+  check("panel: routers count switched-off ones too", r?.used === 2 && r?.state === "at", JSON.stringify(r));
+  let routerRefused = false;
+  try {
+    await assertWithinPlanLimit(tenant.id, "maxRouters");
+  } catch {
+    routerRefused = true;
+  }
+  check("panel: routers at is exactly when a new router is refused", routerRefused);
+  check("panel: an unlimited limit reads as unlimited", line("maxLocations")?.state === "unlimited");
+  check("panel: no generated-codes row without the addon", !line("maxGeneratedVouchers"));
+
+  const counts = await countTenantUsage(tenant.id);
+  check(
+    "panel: the downgrade check counts the same",
+    counts.customers === 4 && counts.routers === 2 && counts.locations === 1,
+    JSON.stringify(counts)
+  );
+
+  // One customer ages out: the cached line the notices use catches up when
+  // the settings page counts live.
+  await addCustomer(tenant.id, "c-0", daysAgo(31));
+  const cached = await getCustomerUsage(tenant.id, tenant.planId);
+  check("notice: shares the line the panel last counted", cached?.used === 4);
+  await getPlanUsage(tenant.id, tenant.planId);
+  const fresh = await getCustomerUsage(tenant.id, tenant.planId);
+  check("notice: and catches up once the panel counts again", fresh?.used === 3 && fresh?.state === "ok" && fresh?.nextSeatFreesAt === null, JSON.stringify(fresh));
 }
 
 console.log(failed === 0 ? `All ${passed} cases passed.` : `\n${failed} failure(s), ${passed} passed`);

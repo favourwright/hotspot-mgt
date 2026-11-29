@@ -17,6 +17,15 @@ const COUNTED_COLLECTION: Record<
   maxLocations: TENANT_COLLECTIONS.locations,
 };
 
+/**
+ * The collection a router or location limit counts. The usage panel
+ * (lib/plan-usage.ts) counts through this too, so the number an owner is
+ * shown is the one a create is refused on.
+ */
+export function planLimitCounted(tenantId: string, limit: PlanResourceLimit) {
+  return adminDb.collection(COUNTED_COLLECTION[limit](tenantId));
+}
+
 /** What one plan limit allows this tenant, and the query it is counted with. */
 export async function planLimitCheck(
   tenantId: string,
@@ -32,7 +41,7 @@ export async function planLimitCheck(
   const allowed = plan?.limits[limit] ?? null;
 
   return {
-    counted: adminDb.collection(COUNTED_COLLECTION[limit](tenantId)),
+    counted: planLimitCounted(tenantId, limit),
     allowed,
     fullMessage: allowed === null ? "" : planLimitMessage(limit, allowed, plan?.name),
     fullStatus: 403,

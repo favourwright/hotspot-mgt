@@ -1,0 +1,208 @@
+import Link from "next/link";
+import { Ban, TriangleAlert } from "lucide-react";
+
+import { cn, formatDay } from "@/lib/utils";
+import { tenantHref } from "@/lib/tenant-url";
+import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
+import type { PlanUsage, PlanUsageLine } from "@/lib/plan-usage";
+
+/**
+ * How much of each plan limit the tenant is using, inside the Billing plan
+ * card, next to the control that changes the plan.
+ *
+ * A meter list: a name, a figure and a bar per limit, bars aligned. Active
+ * customers leads and is explained, because it is the only limit that stops
+ * sales and the only one whose number an owner cannot work out for
+ * themselves (a rolling 30 days, not everyone who ever bought). The others
+ * are a line each.
+ *
+ * Severity is carried by the fill, never by it alone: past the warning an
+ * icon and words appear, in the same terms as the limit emails, so an owner
+ * arriving from one reads the same thing here. Red is kept for a limit that
+ * is turning customers away. Running out of routers or codes is amber:
+ * nothing is lost, the owner just cannot add more.
+ *
+ * Counts, not percentages: "3 more new customers" is something an owner can
+ * act on, "94%" is not.
+ */
+
+const FILL = {
+  calm: "var(--series-2)",
+  warn: "var(--color-amber-500)",
+  danger: "var(--destructive)",
+} as const;
+
+type Tone = keyof typeof FILL;
+
+function toneFor(line: PlanUsageLine): Tone {
+  if (!needsAttention(line.state)) return "calm";
+  const stopsSales = PLAN_LIMIT_CATALOG[line.key].stops === "sales";
+  return stopsSales && line.state !== "approaching" ? "danger" : "warn";
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function Bar({ line, tone, className }: { line: PlanUsageLine; tone: Tone; className?: string }) {
+  if (line.allowed === null || line.allowed === 0) return null;
+  const ratio = Math.min(line.used / line.allowed, 1);
+  const label = PLAN_LIMIT_CATALOG[line.key].label;
+  return (
+    <div
+      className={cn("h-2 w-full overflow-hidden rounded-[4px]", className)}
+      // The track is the fill's own hue, faint, so the bar reads as one
+      // object in both themes.
+      style={{ background: `color-mix(in oklch, ${FILL[tone]} 16%, transparent)` }}
+      role="meter"
+      aria-valuenow={line.used}
+      aria-valuemin={0}
+      aria-valuemax={line.allowed}
+      aria-label={`${label}: ${line.used} of ${line.allowed}`}
+    >
+      <div
+        className="h-full rounded-r-[4px]"
+        style={{
+          background: FILL[tone],
+          width: ratio > 0 ? `max(${ratio * 100}%, 2px)` : 0,
+        }}
+      />
+    </div>
+  );
+}
+
+function Figure({ line }: { line: PlanUsageLine }) {
+  if (line.allowed === null) {
+    return (
+      <span className="text-sm">
+        {line.used} <span className="text-muted-foreground">· Unlimited</span>
+      </span>
+    );
+  }
+  return (
+    <span className="text-sm tabular-nums">
+      <span className="font-medium">{line.used}</span>
+      <span className="text-muted-foreground"> of {line.allowed}</span>
+    </span>
+  );
+}
+
+function StatusLine({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  if (tone === "calm") return <p className="text-xs text-muted-foreground">{children}</p>;
+  const Icon = tone === "danger" ? Ban : TriangleAlert;
+  return (
+    <p
+      className={cn(
+        "flex items-start gap-1.5 text-xs font-medium",
+        tone === "danger" ? "text-destructive" : "text-amber-700 dark:text-amber-400"
+      )}
+    >
+      <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+function customerStatus(line: PlanUsageLine): string {
+  const { allowed, used, state } = line;
+  if (allowed === null) return "Your plan has no customer limit.";
+  const left = Math.max(allowed - used, 0);
+  const room = `${plural(left, "more new customer", "more new customers")} before new ones are turned away.`;
+  if (state === "approaching") return `Close to your limit. ${room}`;
+  if (state === "at") return "At your limit. New customers are being turned away.";
+  if (state === "over")
+    return `Over your limit after a plan change. New customers are turned away until you are under ${allowed}.`;
+  return room.charAt(0).toUpperCase() + room.slice(1);
+}
+
+function CustomersRow({ line, tenantSlug }: { line: PlanUsageLine; tenantSlug: string }) {
+  const def = PLAN_LIMIT_CATALOG.maxCustomers;
+  const tone = toneFor(line);
+  return (
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <Link
+          href={tenantHref(tenantSlug, def.managePath ?? "/admin")}
+          className="text-sm font-medium hover:underline"
+        >
+          {def.label}
+        </Link>
+        <Figure line={line} />
+      </div>
+      <Bar line={line} tone={tone} />
+      <StatusLine tone={tone}>{customerStatus(line)}</StatusLine>
+      <p className="text-xs text-muted-foreground">
+        {def.counts} Returning customers can always buy
+        {line.nextSeatFreesAt
+          ? `, and the next seat frees on ${formatDay(line.nextSeatFreesAt)}.`
+          : "."}
+      </p>
+    </div>
+  );
+}
+
+function resourceStatus(line: PlanUsageLine): string {
+  const def = PLAN_LIMIT_CATALOG[line.key];
+  const { allowed, used, state } = line;
+
+  if (line.key === "maxGeneratedVouchers") {
+    const credits = line.credits ?? 0;
+    const creditText = credits > 0 ? plural(credits, "credit", "credits") : "no credits";
+    const resets = line.cycleEnd ? ` Resets ${formatDay(line.cycleEnd)}.` : "";
+    if (state === "unlimited") return "Unlimited on your plan.";
+    if (state === "none") return `None included in your plan. You have ${creditText}.`;
+    if (state === "at" || state === "over")
+      return `Allowance used. You have ${creditText} to generate more.${resets}`;
+    return `This billing cycle, plus ${creditText}.${resets}`;
+  }
+
+  if (allowed === null) return "Unlimited on your plan.";
+  if (state === "at") return "No room for another.";
+  if (state === "over") return `Over your plan's limit. ${def.atLimit}`;
+  return `Room for ${allowed - used} more.`;
+}
+
+function ResourceRow({ line, tenantSlug }: { line: PlanUsageLine; tenantSlug: string }) {
+  const def = PLAN_LIMIT_CATALOG[line.key];
+  const tone = toneFor(line);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <Link
+          href={tenantHref(tenantSlug, def.managePath ?? "/admin")}
+          className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+        >
+          {def.label}
+        </Link>
+        <Figure line={line} />
+      </div>
+      <Bar line={line} tone={tone} />
+      <StatusLine tone={tone}>{resourceStatus(line)}</StatusLine>
+      {/* How to get room back, quietly, once there is none: the amber line
+          says what is wrong, this says what to do about it. */}
+      {line.key !== "maxGeneratedVouchers" && (line.state === "at" || line.state === "over") && (
+        <p className="text-xs text-muted-foreground">{def.frees}</p>
+      )}
+    </div>
+  );
+}
+
+export function PlanUsagePanel({ usage, tenantSlug }: { usage: PlanUsage; tenantSlug: string }) {
+  if (usage.lines.length === 0) return null;
+  const customers = usage.lines.find((l) => l.key === "maxCustomers");
+  const rest = usage.lines.filter((l) => l.key !== "maxCustomers");
+
+  return (
+    <section id="usage" aria-labelledby="usage-heading" className="scroll-mt-24 space-y-5">
+      <h3 id="usage-heading" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        Usage
+      </h3>
+      {customers && <CustomersRow line={customers} tenantSlug={tenantSlug} />}
+      {rest.length > 0 && (
+        <div className="grid gap-5 sm:grid-cols-3">
+          {rest.map((line) => (
+            <ResourceRow key={line.key} line={line} tenantSlug={tenantSlug} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

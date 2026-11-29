@@ -12,12 +12,9 @@
  * frees the seat.
  */
 
-export type PlanResourceLimit = "maxRouters" | "maxLocations";
+import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
 
-const NOUNS: Record<PlanResourceLimit, { one: string; many: string }> = {
-  maxRouters: { one: "router", many: "routers" },
-  maxLocations: { one: "location", many: "locations" },
-};
+export type PlanResourceLimit = "maxRouters" | "maxLocations";
 
 /** `null` is unlimited, never zero. */
 export function isAtPlanLimit(current: number, allowed: number | null): boolean {
@@ -30,7 +27,7 @@ export function planLimitMessage(
   allowed: number,
   planName?: string | null
 ): string {
-  const { one, many } = NOUNS[limit];
+  const { one, many } = PLAN_LIMIT_CATALOG[limit].nouns;
   const plan = planName ? `The ${planName} plan` : "Your plan";
   const noun = allowed === 1 ? one : many;
   return `${plan} allows up to ${allowed} ${noun}. Delete a ${one} you no longer use, or move to a larger plan in Settings.`;

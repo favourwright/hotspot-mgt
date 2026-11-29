@@ -80,6 +80,7 @@ jobs:
           npm run test:plan-limits
           npm run test:active-customers
           npm run test:customer-limit-notice
+          npm run test:plan-usage
           npm run test:coupons
           npm run test:entitlements
           npm run test:public-api

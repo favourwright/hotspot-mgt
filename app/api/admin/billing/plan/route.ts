@@ -38,8 +38,7 @@ import {
   getBillingPlanById,
   toPublicBillingPlan,
 } from "@/lib/billing-plans";
-import { getActiveCustomerCount } from "@/lib/firestore-helpers";
-import { getCachedTenantStats } from "@/lib/stats-cache";
+import { countTenantUsage } from "@/lib/plan-usage";
 import {
   describePlanDowngrade,
   paidThroughAfterPlanChange,
@@ -59,17 +58,14 @@ const patchSchema = z.object({
   acceptFrozenLimits: z.boolean().default(false),
 });
 
-/** The three counts any plan limit is measured against. */
-async function readUsage(tenantId: string): Promise<TenantUsage> {
-  const [stats, customers] = await Promise.all([
-    getCachedTenantStats(tenantId),
-    getActiveCustomerCount(tenantId),
-  ]);
-  return {
-    routers: stats.routerCount,
-    locations: stats.locationCount,
-    customers,
-  };
+/**
+ * The three counts any plan limit is measured against. Live, and the same
+ * counts the usage panel shows (lib/plan-usage.ts). This used to take
+ * routers and locations from the dashboard's stats cache, so the re-check
+ * below could miss a router added in the last few minutes.
+ */
+function readUsage(tenantId: string): Promise<TenantUsage> {
+  return countTenantUsage(tenantId);
 }
 
 export async function GET(request: NextRequest) {

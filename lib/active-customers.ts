@@ -18,6 +18,13 @@ export const ACTIVE_CUSTOMER_WINDOW_DAYS = 30;
 
 const WINDOW_MS = ACTIVE_CUSTOMER_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
+/**
+ * The share of `maxCustomers` at which the owner is warned: the
+ * `owner.limit_approaching` email, the usage panel turning amber and the
+ * notice on every admin page. One number, so the three agree.
+ */
+export const CUSTOMER_LIMIT_WARNING_SHARE = 0.8;
+
 /** How a customer limit reads on a plan card, after the number. */
 export const ACTIVE_CUSTOMER_LIMIT_NOUN = "active customers a month";
 
