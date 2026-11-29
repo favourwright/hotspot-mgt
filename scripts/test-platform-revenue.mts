@@ -34,6 +34,12 @@ const signup = chargeRevenue({ ...base, kind: "signup" });
 check("signup: counted as a plan payment", signup.source, "plan");
 check("signup: still told apart by kind", signup.kind, "signup");
 
+// An upgrade's top-up is plan money, told apart from a period by its kind.
+const topUp = chargeRevenue({ ...base, kind: "plan_change", priceKobo: 300000 });
+check("plan change top-up: counted as plan revenue", topUp.source, "plan");
+check("plan change top-up: told apart by kind", topUp.kind, "plan_change");
+check("plan change top-up: the top-up price", topUp.amountKobo, 300000);
+
 const addon = chargeRevenue({ ...base, kind: "addon", addonKey: "voucher-generation" });
 check("addon: source", addon.source, "addon");
 check("addon: kind is the addon key", addon.kind, "voucher-generation");

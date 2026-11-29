@@ -62,6 +62,15 @@ interface Case {
 }
 
 const CASES: Case[] = [
+  // --- billing ----------------------------------------------------------
+  {
+    where: "applyDueScheduledPlanChanges - plan-fee-due cron",
+    build: () =>
+      adminDb
+        .collection(COLLECTIONS.TENANTS)
+        .where("scheduledPlanChange.effectiveAt", "<=", SOME_DATE)
+        .limit(1),
+  },
   // --- fulfilment ledgers (top-level; the tenant path is unused) ----------
   {
     where: "listPaymentReviews - /superadmin/payment-reviews",

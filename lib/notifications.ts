@@ -840,6 +840,76 @@ export async function notifyPlanFeeDue(
 }
 
 /**
+ * The plan's fee as one true sentence, for the plan-change emails: emails
+ * cannot branch (docs/emails.md), and "a fee of N0.00 a month" is not how a
+ * PAYE or free plan should be described.
+ */
+function planFeeSentence(plan: { name: string; monthlyFee: number; platformFeePercent: number }, from: Date): string {
+  if (plan.monthlyFee > 0) {
+    return `Its plan fee is ${formatNaira(plan.monthlyFee)} a month, due from ${emailDay(from)}, and you pay it from your settings.`;
+  }
+  if (plan.platformFeePercent > 0) {
+    return `It has no monthly fee. Instead, ${plan.platformFeePercent}% of each voucher sale goes to OgaWiFi, from ${emailDay(from)}.`;
+  }
+  return "It has no monthly fee.";
+}
+
+/**
+ * An owner asked to move to a cheaper plan while their current one is paid
+ * ahead (lib/plan-change.ts, `scheduled`): the record of what they chose and
+ * when it happens, so nobody is surprised on the day.
+ */
+export async function notifyPlanChangeScheduled(params: {
+  tenantId: string;
+  plan: { name: string; monthlyFee: number; platformFeePercent: number };
+  effectiveAt: Date;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+
+  await sendEmail("owner.plan_change_scheduled", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      subscription_plan: tenant.planName,
+      new_plan: params.plan.name,
+      effective_on: emailDay(params.effectiveAt),
+      fee_note: planFeeSentence(params.plan, params.effectiveAt),
+      settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
+    },
+  });
+}
+
+/**
+ * A scheduled move has happened (lib/plan-change-apply.ts). Only for those:
+ * an owner who moved at once saw it happen, and an upgrade's payment has its
+ * own receipt.
+ */
+export async function notifyPlanChanged(params: {
+  tenantId: string;
+  previousPlanName: string;
+  plan: { name: string; monthlyFee: number; platformFeePercent: number };
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+
+  await sendEmail("owner.plan_changed", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      previous_plan: params.previousPlanName || "your previous plan",
+      subscription_plan: params.plan.name,
+      fee_note: planFeeSentence(params.plan, new Date()),
+      settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
+    },
+  });
+}
+
+/**
  * The grace window has run out and new sales have stopped.
  *
  * The only one of the three that reports something already done, which is

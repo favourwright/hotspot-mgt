@@ -23,6 +23,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { Step2ChoosePlan } from "@/components/onboarding/step-choose-plan";
 import type { OnboardingPlan } from "@/components/onboarding/types";
 import { formatDay, formatNaira } from "@/lib/utils";
+import { leaveForCheckout } from "@/lib/checkout-return";
 
 /**
  * An owner moving themselves between billing tiers.
@@ -53,7 +54,19 @@ import { formatDay, formatNaira } from "@/lib/utils";
  * function decides whether the tick is required. A warning phrased in the
  * browser and a rule enforced on the server drift, and the direction they
  * drift in is "warned about the wrong thing".
+ *
+ * ## When the move happens
+ *
+ * Also the server's (`planChangeTiming`, lib/plan-change.ts), sent with each
+ * plan as `change`, so the price and date shown are the ones PATCH acts on:
+ * at once; after paying the difference for the paid time left (an upgrade);
+ * or when the paid time runs out (a cheaper plan).
  */
+type PlanChange =
+  | { kind: "now" }
+  | { kind: "top-up"; amountKobo: number; paidThrough: string }
+  | { kind: "scheduled"; effectiveAt: string };
+
 interface PlanOption extends OnboardingPlan {
   breaches: {
     limit: "maxRouters" | "maxLocations" | "maxCustomers";
@@ -61,17 +74,23 @@ interface PlanOption extends OnboardingPlan {
     allowed: number;
     consequence: string;
   }[];
+  /** Null for the plan they are on. */
+  change: PlanChange | null;
+}
+
+/** What a plan costs from now on, as one phrase. */
+function feePhrase(plan: OnboardingPlan): string {
+  if (plan.monthlyFee > 0) return `${formatNaira(plan.monthlyFee)} a month`;
+  if (plan.platformFeePercent > 0) return `no monthly fee, with ${plan.platformFeePercent}% of each sale`;
+  return "no monthly fee";
 }
 
 export function PlanChangeDialog({
   currentPlanId,
   currentPlanName,
-  paidThrough,
 }: {
   currentPlanId: string;
   currentPlanName: string;
-  /** How far their plan is paid, when that is still ahead. */
-  paidThrough: string | null;
 }) {
   const router = useRouter();
   const { user } = useAuth();
@@ -81,6 +100,7 @@ export function PlanChangeDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plans, setPlans] = useState<PlanOption[]>([]);
+  const [scheduled, setScheduled] = useState<{ planId: string; planName: string; effectiveAt: string } | null>(null);
   const [selectedId, setSelectedId] = useState(currentPlanId);
   const [accepted, setAccepted] = useState(false);
 
@@ -109,6 +129,7 @@ export function PlanChangeDialog({
       const json = await response.json();
       if (!json.success) throw new Error(json.error || "Couldn't load plans");
       setPlans(json.data.plans);
+      setScheduled(json.data.scheduled ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load plans");
     } finally {
@@ -120,6 +141,8 @@ export function PlanChangeDialog({
   const breaches = selected && selected.id !== currentPlanId ? selected.breaches : [];
   const needsAcknowledgement = breaches.length > 0;
   const unchanged = selectedId === currentPlanId;
+  const alreadyBooked = scheduled !== null && selectedId === scheduled.planId;
+  const change = selected && !unchanged ? selected.change : null;
 
   const submit = async () => {
     if (!selected) return;
@@ -141,6 +164,25 @@ export function PlanChangeDialog({
       const json = await response.json();
       if (!json.success) throw new Error(json.error || "Couldn't change plan");
 
+      if (json.data.action === "checkout") {
+        // The difference for the paid time left. The move happens when the
+        // payment is applied, back on /payment-return. `saving` stays on: the
+        // page is leaving.
+        leaveForCheckout(json.data.checkoutUrl, json.data.reference, { kind: "billing", back: "settings" });
+        return;
+      }
+      if (json.data.action === "scheduled") {
+        toast.add({
+          title: `Moving to ${selected.name} on ${formatDay(new Date(json.data.effectiveAt as string))}`,
+          description: `You keep ${currentPlanName} until then, because you've paid for it. You can change your mind from Settings.`,
+          type: "success",
+        });
+        setSaving(false);
+        setOpen(false);
+        router.refresh();
+        return;
+      }
+
       const paidUntil =
         json.data.paidAhead && json.data.paidThrough ? new Date(json.data.paidThrough as string) : null;
       const fee = formatNaira(selected.monthlyFee);
@@ -154,11 +196,11 @@ export function PlanChangeDialog({
               : `Your plan fee is now ${fee} a month. Please pay it from Settings to keep selling.`,
         type: "success",
       });
+      setSaving(false);
       setOpen(false);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't change plan");
-    } finally {
       setSaving(false);
     }
   };
@@ -186,11 +228,10 @@ export function PlanChangeDialog({
           <DialogHeader>
             <DialogTitle>Change your plan</DialogTitle>
             <DialogDescription>
-              You&apos;re on {currentPlanName}. Moving takes effect
-              immediately, and your vouchers, customers and routers are not
-              deleted by any change here.
-              {paidThrough
-                ? ` You've paid until ${formatDay(new Date(paidThrough))}, with no refund or extra charge for that period. The new fee applies from then.`
+              You&apos;re on {currentPlanName}. Your vouchers, customers and
+              routers are not deleted by any change here.
+              {scheduled
+                ? ` You're moving to ${scheduled.planName} on ${formatDay(new Date(scheduled.effectiveAt))}.`
                 : ""}
             </DialogDescription>
           </DialogHeader>
@@ -211,6 +252,37 @@ export function PlanChangeDialog({
               heading="Pick a plan"
               description="Your current plan is selected"
             />
+
+            {selected && change?.kind === "top-up" && (
+              <Panel className="space-y-1 text-sm">
+                <p>
+                  You&apos;ve paid for {currentPlanName} until{" "}
+                  {formatDay(new Date(change.paidThrough))}. Moving now costs{" "}
+                  <span className="font-medium">{formatNaira(change.amountKobo)}</span>, the
+                  difference between the two plans for the days left.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Your billing date stays the same. From{" "}
+                  {formatDay(new Date(change.paidThrough))}, {selected.name} is{" "}
+                  {feePhrase(selected)}.
+                </p>
+              </Panel>
+            )}
+
+            {selected && change?.kind === "scheduled" && (
+              <Panel className="space-y-1 text-sm">
+                <p>
+                  You&apos;ve paid for {currentPlanName} until{" "}
+                  {formatDay(new Date(change.effectiveAt))}, so you keep it until
+                  then and move to {selected.name} on that day.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  From then, {selected.name} is {feePhrase(selected)}. Nothing is
+                  refunded or charged for the time you&apos;ve paid for, and you can
+                  change your mind before then.
+                </p>
+              </Panel>
+            )}
 
             {needsAcknowledgement && (
               <div className="space-y-3">
@@ -278,15 +350,24 @@ export function PlanChangeDialog({
                 saving ||
                 loading ||
                 unchanged ||
+                alreadyBooked ||
                 (needsAcknowledgement && !accepted)
               }
               className="flex-1"
             >
               {saving
-                ? "Changing..."
+                ? change?.kind === "top-up"
+                  ? "Opening payment..."
+                  : "Changing..."
                 : unchanged
                   ? "Pick a different plan"
-                  : `Move to ${selected?.name ?? "this plan"}`}
+                  : alreadyBooked
+                    ? "Already booked"
+                    : change?.kind === "top-up"
+                      ? `Pay ${formatNaira(change.amountKobo)} and move`
+                      : change?.kind === "scheduled"
+                        ? `Move on ${formatDay(new Date(change.effectiveAt))}`
+                        : `Move to ${selected?.name ?? "this plan"}`}
             </Button>
           </DialogFooter>
         </DialogContent>

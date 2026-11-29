@@ -7,24 +7,28 @@
  * `/api/superadmin/tenants/[id]/billing`; they cannot use this one, because
  * `verifyOwnerWithTenant` gives them no tenant.
  *
- * GET lists what they could move to, with the cost of each move.
- * PATCH performs it.
+ * GET lists what they could move to, with the cost of each move and when it
+ * would happen. PATCH asks for the move. DELETE cancels a booked one.
  *
  * ## Deliberately not behind the billing lock
  *
  * This is one of the three ways out of it. A tenant who cannot afford their
  * current tier has to be able to reach a cheaper one, or the only remaining
  * option is to abandon the account - which collects nothing and loses the
- * customer. See `lib/billing-lock.ts`.
+ * customer. See `lib/billing-lock.ts`. Cancelling a booked move only keeps
+ * the plan they are on, so it is open too.
  *
- * ## Paid time and commission
+ * ## Paid time
  *
- * Nothing is prorated: time already paid for stands, and the new fee applies from the
- * next payment (`paidThroughAfterPlanChange`, lib/plan-change.ts). Nothing renews by
- * itself, so there is no subscription to move.
+ * When a move happens is `planChangeTiming` (lib/plan-change.ts): at once
+ * with no paid time ahead; an upgrade with paid time ahead pays the
+ * difference for it first and moves when that payment is applied
+ * (lib/billing-charges.ts, `plan_change`); a cheaper plan with paid time
+ * ahead is booked for when it runs out (lib/plan-change-apply.ts).
  *
- * The commission is the tenant's `platformFeePercent`, which Knomad Pay sales read on
- * every charge (app/api/purchase/initiate), so changing it here is the whole change.
+ * The commission is the tenant's `platformFeePercent`, which Knomad Pay sales
+ * read on every charge (app/api/purchase/initiate), so writing it is the
+ * whole change.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -41,11 +45,20 @@ import {
 import { countTenantUsage } from "@/lib/plan-usage";
 import {
   describePlanDowngrade,
-  paidThroughAfterPlanChange,
+  planChangeTiming,
+  type PlanChangeTiming,
   type TenantUsage,
 } from "@/lib/plan-change";
-import { invalidateTenant } from "@/lib/tenant-cache";
-import { invalidateBillingLock } from "@/lib/billing-lock";
+import {
+  applyPlanChangeNow,
+  cancelScheduledPlanChange,
+  schedulePlanChange,
+} from "@/lib/plan-change-apply";
+import { getPlanFeeState, type PlanFeeState } from "@/lib/fee-waivers";
+import { startBillingCharge } from "@/lib/billing-charges";
+import { notifyPlanChangeScheduled } from "@/lib/notifications";
+import { formatDay } from "@/lib/utils";
+import type { BillingPlan } from "@/types/schemas";
 
 const patchSchema = z.object({
   planId: z.string().min(1, "Plan is required"),
@@ -68,18 +81,54 @@ function readUsage(tenantId: string): Promise<TenantUsage> {
   return countTenantUsage(tenantId);
 }
 
+/** When moving to `plan` would happen for this tenant, and what it costs now. */
+function timingFor(state: PlanFeeState, plan: BillingPlan, now: Date): PlanChangeTiming {
+  return planChangeTiming({
+    currentMonthlyFee: state.monthlyFee,
+    newMonthlyFee: plan.monthlyFee,
+    paidThrough: state.paidThrough,
+    // A waiver of the whole fee: its days are free on any plan, so only the
+    // paid time after it is topped up.
+    freeUntil: state.status === "waived" ? state.waiverEndsAt : null,
+    now,
+  });
+}
+
+/** The timing as JSON: dates as ISO strings. */
+function serializeTiming(timing: PlanChangeTiming) {
+  if (timing.kind === "top-up") {
+    return { kind: timing.kind, amountKobo: timing.amountKobo, paidThrough: timing.paidThrough.toISOString() };
+  }
+  if (timing.kind === "scheduled") {
+    return { kind: timing.kind, effectiveAt: timing.effectiveAt.toISOString() };
+  }
+  return { kind: timing.kind };
+}
+
+function serializeScheduled(state: PlanFeeState) {
+  const change = state.scheduledChange;
+  return change
+    ? { planId: change.planId, planName: change.planName, effectiveAt: change.effectiveAt.toISOString() }
+    : null;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { tenantId } = await verifyOwnerWithTenant(
       request.headers.get("authorization")
     );
 
+    // First: it applies a booked move that has come due, so the tenant read
+    // below is already on the plan it moved to.
+    const now = new Date();
+    const state = await getPlanFeeState(tenantId, now);
+
     const tenantDoc = await adminDb
       .collection(COLLECTIONS.TENANTS)
       .doc(tenantId)
       .get();
     const tenant = tenantDoc.data();
-    if (!tenant) {
+    if (!tenant || !state) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
@@ -99,12 +148,16 @@ export async function GET(request: NextRequest) {
       data: {
         currentPlanId: tenant.planId ?? null,
         usage,
+        scheduled: serializeScheduled(state),
         plans: plans.map((plan) => ({
           ...toPublicBillingPlan(plan),
           // Computed per plan rather than left to the browser, so the
           // warning shown and the check that enforces it are the same code.
           breaches:
             plan.id === tenant.planId ? [] : describePlanDowngrade(usage, plan),
+          // The same function PATCH acts on, so the price and date the
+          // dialog shows are the ones the move happens at.
+          change: plan.id === tenant.planId ? null : serializeTiming(timingFor(state, plan, now)),
         })),
       },
     });
@@ -117,9 +170,10 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const { tenantId } = await verifyOwnerWithTenant(
+    const caller = await verifyOwnerWithTenant(
       request.headers.get("authorization")
     );
+    const { tenantId } = caller;
 
     const validation = patchSchema.safeParse(await request.json());
     if (!validation.success) {
@@ -129,9 +183,13 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    // Before the tenant is read, for the same reason as GET.
+    const now = new Date();
+    const state = await getPlanFeeState(tenantId, now);
+
     const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
     const tenant = (await tenantRef.get()).data();
-    if (!tenant) {
+    if (!tenant || !state) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
@@ -141,6 +199,15 @@ export async function PATCH(request: NextRequest) {
     if (tenant.planId === validation.data.planId) {
       return NextResponse.json(
         { success: false, error: "You're already on that plan." },
+        { status: 409 }
+      );
+    }
+    if (state.scheduledChange?.planId === validation.data.planId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `You're already moving to ${state.scheduledChange.planName} on ${formatDay(state.scheduledChange.effectiveAt)}.`,
+        },
         { status: 409 }
       );
     }
@@ -172,37 +239,66 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const now = new Date();
-    const paidThrough = paidThroughAfterPlanChange({
-      oldMonthlyFee: tenant.monthlyFee ?? 0,
-      newMonthlyFee: plan.monthlyFee,
-      paidThrough: tenant.nextBillingDate?.toDate?.() ?? null,
-      now,
-    });
+    const timing = timingFor(state, plan, now);
 
-    await tenantRef.update({
-      nextBillingDate: paidThrough,
-      planId: plan.id,
-      planName: plan.name,
-      // Snapshotted, the same as at signup: this is the price they agreed
-      // to, and a later edit of the plan must not retroactively change what
-      // they are billed.
-      monthlyFee: plan.monthlyFee,
-      platformFeePercent: plan.platformFeePercent,
-      updatedAt: now,
-    });
+    if (timing.kind === "top-up") {
+      // The move happens when this payment is applied, and only if the tenant
+      // is still on the plan it was worked out from.
+      const started = await startBillingCharge({
+        kind: "plan_change",
+        tenantId,
+        uid: caller.uid,
+        email: caller.email,
+        planId: plan.id,
+        fromPlanId: tenant.planId ?? null,
+        priceKobo: timing.amountKobo,
+        description: `Move to ${plan.name}, ${formatDay(now)} to ${formatDay(timing.paidThrough)}`,
+      });
+      if (!started.ok) {
+        return NextResponse.json({ success: false, error: started.error }, { status: started.status });
+      }
+      return NextResponse.json({
+        success: true,
+        data: {
+          action: "checkout",
+          planId: plan.id,
+          planName: plan.name,
+          reference: started.reference,
+          checkoutUrl: started.checkoutUrl,
+          amount: started.amountKobo,
+        },
+      });
+    }
 
-    // The tenant document is cached for the portal and every admin page, so
-    // without this the old plan name and fee survive the change.
-    invalidateTenant(tenant.slug);
-    // Moving to a free plan clears a lock outright (`no-fee` outranks
-    // everything), and moving to a paid one can create the conditions for
-    // the next one. Either way the cached answer is now wrong.
-    invalidateBillingLock(tenantId);
+    if (timing.kind === "scheduled") {
+      await schedulePlanChange({
+        tenantId,
+        plan,
+        effectiveAt: timing.effectiveAt,
+        requestedBy: caller.uid,
+        acceptFrozenLimits: breaches.length > 0,
+        now,
+      });
+      // The record of what they chose, so the day it happens is no surprise.
+      await notifyPlanChangeScheduled({ tenantId, plan, effectiveAt: timing.effectiveAt });
+      return NextResponse.json({
+        success: true,
+        data: {
+          action: "scheduled",
+          planId: plan.id,
+          planName: plan.name,
+          monthlyFee: plan.monthlyFee,
+          effectiveAt: timing.effectiveAt.toISOString(),
+          breaches,
+        },
+      });
+    }
 
+    const { paidThrough } = await applyPlanChangeNow(tenantId, plan, now);
     return NextResponse.json({
       success: true,
       data: {
+        action: "applied",
         planId: plan.id,
         planName: plan.name,
         monthlyFee: plan.monthlyFee,
@@ -213,6 +309,27 @@ export async function PATCH(request: NextRequest) {
     });
   } catch (error) {
     console.error("PATCH billing plan error:", error);
+    const { message, status } = handleAuthError(error);
+    return NextResponse.json({ success: false, error: message }, { status });
+  }
+}
+
+/** Cancels a booked move: the tenant keeps the plan they are on. */
+export async function DELETE(request: NextRequest) {
+  try {
+    const { tenantId } = await verifyOwnerWithTenant(
+      request.headers.get("authorization")
+    );
+    const cancelled = await cancelScheduledPlanChange(tenantId);
+    if (!cancelled) {
+      return NextResponse.json(
+        { success: false, error: "There's no plan change booked." },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("DELETE billing plan error:", error);
     const { message, status } = handleAuthError(error);
     return NextResponse.json({ success: false, error: message }, { status });
   }

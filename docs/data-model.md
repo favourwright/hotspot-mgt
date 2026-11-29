@@ -45,6 +45,7 @@ There's a legacy `"admin"` role value some old accounts might still have in Fire
   id, slug, businessName, ownerUid, ownerEmail, status,
   planId, planName, platformFeePercent, monthlyFee,
   nextBillingDate,          // paid until; nothing renews by itself (lib/billing-periods.ts)
+  scheduledPlanChange,      // { planId, planName, effectiveAt, requestedAt, requestedBy, acceptFrozenLimits } | null: a move to a cheaper plan waiting for the paid time to run out (lib/plan-change-apply.ts)
   planFeeLockNotifiedAt,    // send-once stamp for the "sales paused" email
   customerLimitNotice,      // { level, limit, sentAt, reminded }: last customer-limit email, once per crossing (lib/customer-limit-notice.ts)
   knomadPayeeReference,     // their payee at Knomad Pay; null until made, and sales are refused
@@ -332,7 +333,7 @@ Three collections support addons:
 ```
 addons/{key}                          pricing only, read through the API
 tenants/{id}/entitlements/{key}       server only  - who actually has one
-billingCharges/{reference}            server only  - every payment to the platform (plan, addon, signup)
+billingCharges/{reference}            server only  - every payment to the platform (plan, addon, credits, signup, plan_change)
 ```
 `addons/{key}` holds only pricing; **which** addons exist is `lib/addon-catalog.ts`, in code, because an addon only does anything if a route calls `requireAddon` with its key. `BillingPlan.includedAddons` lets a plan bundle one. Entitlement is never a field on the tenant document - that document was owner-writable from the browser, and a self-grantable entitlement is not an entitlement. → `docs/addons.md`
 

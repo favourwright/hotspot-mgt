@@ -25,7 +25,9 @@ export type PaymentReviewKind =
   | "billing_wrong_account"
   | "billing_tenant_missing"
   | "billing_credits_missing"
-  | "billing_addon_missing";
+  | "billing_addon_missing"
+  /** An upgrade's top-up whose move no longer applies: the plan changed, or is gone. */
+  | "billing_plan_changed";
 
 /**
  * A billing review can only be refunded for now: nothing applies a plan period,
@@ -37,6 +39,7 @@ export const BILLING_REVIEW_KINDS: readonly PaymentReviewKind[] = [
   "billing_tenant_missing",
   "billing_credits_missing",
   "billing_addon_missing",
+  "billing_plan_changed",
 ];
 
 /**
@@ -68,6 +71,7 @@ export const REVIEW_KIND_LABELS: Record<PaymentReviewKind, string> = {
   billing_tenant_missing: "Billing: business not found",
   billing_credits_missing: "Billing: no credits named",
   billing_addon_missing: "Billing: addon deleted",
+  billing_plan_changed: "Billing: plan change no longer applies",
 };
 
 export type PaymentReviewResolution = "fulfilled" | "refunded";

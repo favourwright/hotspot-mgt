@@ -73,6 +73,7 @@ import { runStatsRollup } from "@/lib/stats-rollup";
 import { PLAN_MAP_FILE, buildPlanMap } from "@/lib/hotspot-portal";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getPlanFeeState } from "@/lib/fee-waivers";
+import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
 import {
   activateGeneratedCodes,
@@ -1314,6 +1315,16 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
   let locked = 0;
   const errors: string[] = [];
 
+  // First, so every email below is worked out on the plan the tenant is
+  // really on. Booked moves are applied whenever anything reads the billing
+  // state; this catches the tenants nobody has looked at since theirs came due.
+  let planChanges = 0;
+  try {
+    planChanges = await applyDueScheduledPlanChanges(now, errors);
+  } catch (error) {
+    errors.push(`scheduled plan changes: ${String(error)}`);
+  }
+
   const snapshot = await adminDb.collectionGroup("feeWaivers").get();
 
   for (const doc of snapshot.docs) {
@@ -1385,7 +1396,28 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
     errors.push(`newly locked: ${String(error)}`);
   }
 
-  return { ok: errors.length === 0, summary: { warned, due, locked, addonsWarned }, errors };
+  return { ok: errors.length === 0, summary: { warned, due, locked, addonsWarned, planChanges }, errors };
+}
+
+/**
+ * Applies every booked plan change that has come due (lib/plan-change-apply.ts).
+ * One range query on a single field, which Firestore indexes by itself; a tenant
+ * with nothing booked has no `scheduledPlanChange.effectiveAt` and is not read.
+ */
+async function applyDueScheduledPlanChanges(now: Date, errors: string[]): Promise<number> {
+  let applied = 0;
+  const snap = await adminDb
+    .collection(COLLECTIONS.TENANTS)
+    .where("scheduledPlanChange.effectiveAt", "<=", now)
+    .get();
+  for (const doc of snap.docs) {
+    try {
+      if (await applyDueScheduledPlanChange(doc.id, now)) applied++;
+    } catch (error) {
+      errors.push(`plan change ${doc.id}: ${String(error)}`);
+    }
+  }
+  return applied;
 }
 
 const dateOf = (v: unknown): Date | null =>

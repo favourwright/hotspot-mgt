@@ -64,7 +64,7 @@ export function revenueEntryId(
 /** What a billing charge, once applied, contributes. */
 export function chargeRevenue(charge: {
   reference: string;
-  kind: "plan" | "addon" | "credits" | "signup";
+  kind: "plan" | "addon" | "credits" | "signup" | "plan_change";
   tenantId: string;
   addonKey: string | null;
   priceKobo: number;

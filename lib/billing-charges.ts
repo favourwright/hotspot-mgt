@@ -35,11 +35,18 @@ import { invalidateTenant } from "@/lib/tenant-cache";
 import { notifyPlanPaid, notifyPlatformPaymentReview, notifyPurchaseReceived } from "@/lib/notifications";
 import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { paymentDocId } from "@/lib/voucher-fulfilment";
-import { formatDay } from "@/lib/utils";
+import { formatDay, formatNaira } from "@/lib/utils";
+import { getBillingPlanById } from "@/lib/billing-plans";
+import { afterPlanChange, planChangeWrite } from "@/lib/plan-change-apply";
 import { chargeRevenue, revenueEntryId } from "@/lib/platform-revenue";
 import { addPurchasedCredits } from "@/lib/voucher-generation";
 
-export type BillingChargeKind = "plan" | "addon" | "credits" | "signup";
+/**
+ * `plan_change`: an upgrade's top-up, the difference between two plans' fees for the
+ * paid time left (lib/plan-change.ts). The plan changes when it is applied, not
+ * before; the billing date does not move.
+ */
+export type BillingChargeKind = "plan" | "addon" | "credits" | "signup" | "plan_change";
 
 export interface BillingCharge {
   reference: string;
@@ -48,7 +55,10 @@ export interface BillingCharge {
   tenantId: string | null;
   uid: string;
   email: string;
+  /** For `plan_change`, the plan being moved to; otherwise the plan paid for. */
   planId: string | null;
+  /** For `plan_change`: the plan the top-up was worked out from. Null otherwise. */
+  fromPlanId: string | null;
   addonKey: string | null;
   /** For `credits`: how many voucher generation credits it buys. */
   credits: number | null;
@@ -107,6 +117,7 @@ function fromStored(data: FirebaseFirestore.DocumentData): BillingCharge {
     uid: data.uid,
     email: data.email,
     planId: data.planId ?? null,
+    fromPlanId: data.fromPlanId ?? null,
     addonKey: data.addonKey ?? null,
     credits: typeof data.credits === "number" ? data.credits : null,
     priceKobo: data.priceKobo,
@@ -147,6 +158,7 @@ export async function startBillingCharge(input: {
   uid: string;
   email: string;
   planId?: string | null;
+  fromPlanId?: string | null;
   addonKey?: string | null;
   credits?: number | null;
   priceKobo: number;
@@ -176,6 +188,7 @@ export async function startBillingCharge(input: {
     uid: input.uid,
     email: input.email,
     planId: input.planId ?? null,
+    fromPlanId: input.fromPlanId ?? null,
     addonKey: input.addonKey ?? null,
     credits: input.credits ?? null,
     priceKobo: input.priceKobo,
@@ -269,9 +282,11 @@ export async function confirmBillingCharge(reference: string): Promise<ConfirmRe
   const result =
     charge.kind === "plan"
       ? await applyPlanCharge(charge, at)
-      : charge.kind === "credits"
-        ? await applyCreditsCharge(charge, at)
-        : await applyAddonCharge(charge, at);
+      : charge.kind === "plan_change"
+        ? await applyPlanChangeCharge(charge, at)
+        : charge.kind === "credits"
+          ? await applyCreditsCharge(charge, at)
+          : await applyAddonCharge(charge, at);
   return result.state === "hold" ? holdForReview(charge, paid, result) : result;
 }
 
@@ -369,6 +384,70 @@ async function applyPlanCharge(charge: BillingCharge, paidAt: Date): Promise<Con
   }
   console.info(`[billing] ${charge.reference}: plan for ${tenantId} paid to ${applied.periodTo?.toISOString()}`);
   return { state: "applied", charge: applied };
+}
+
+/**
+ * An upgrade's top-up: the tenant moves to the plan it was for, in the transaction
+ * that flips the charge to `applied`, with its revenue entry. The fields written are
+ * the same as any plan change (`planChangeWrite`), and the paid-until date stays
+ * where it was: the top-up paid for the higher fee up to it.
+ *
+ * Held for a person, not applied, when the move no longer makes sense: the tenant
+ * changed plan between starting the payment and paying (the top-up was worked out
+ * from a plan they are no longer on), or the plan has gone.
+ */
+async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promise<ConfirmResult | Hold> {
+  const tenantId = charge.tenantId!;
+  const plan = charge.planId ? await getBillingPlanById(charge.planId) : null;
+  if (!plan) {
+    return { state: "hold", kind: "billing_plan_changed", detail: `Plan ${charge.planId ?? "(none)"} no longer exists` };
+  }
+  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
+  const chargeRef = charges().doc(charge.reference);
+
+  const outcome = await adminDb.runTransaction(async (tx) => {
+    const [current, tenantDoc] = await Promise.all([tx.get(chargeRef), tx.get(tenantRef)]);
+    const tenant = tenantDoc.data();
+    if (!tenant) return { ok: false as const, hold: `Tenant ${tenantId} not found` };
+    if (current.data()?.status === "applied") {
+      return { ok: true as const, applied: fromStored(current.data()!), slug: tenant.slug as string, paidThrough: null, didApply: false };
+    }
+    if (tenant.planId !== charge.fromPlanId) {
+      return {
+        ok: false as const,
+        hold: `Worked out from plan ${charge.fromPlanId}, but the tenant is now on ${tenant.planId ?? "(none)"}`,
+      };
+    }
+    const now = new Date();
+    const { paidThrough, update } = planChangeWrite(tenant, plan, now);
+    tx.update(tenantRef, update);
+    tx.update(chargeRef, { status: "applied", appliedAt: now });
+    writeChargeRevenue(tx, charge, tenantId, paidAt);
+    return {
+      ok: true as const,
+      applied: { ...charge, status: "applied" as const, appliedAt: now },
+      slug: tenant.slug as string,
+      paidThrough,
+      didApply: true,
+    };
+  });
+
+  if (!outcome.ok) return { state: "hold", kind: "billing_plan_changed", detail: outcome.hold };
+  await afterPlanChange(tenantId, outcome.slug);
+  // A receipt, from the one call that applied it, however many raced to.
+  if (outcome.didApply) {
+    const next = outcome.paidThrough
+      ? ` Your next plan payment, due ${formatDay(outcome.paidThrough)}, is ${formatNaira(plan.monthlyFee)}.`
+      : "";
+    await notifyPurchaseReceived(tenantId, {
+      item: `Move to the ${plan.name} plan`,
+      amountKobo: charge.amountKobo,
+      detail: `You're now on ${plan.name}, with everything it includes.${next}`,
+      path: "/admin/settings",
+    }).catch((error) => console.error(`[billing] receipt for ${charge.reference} not sent:`, error));
+  }
+  console.info(`[billing] ${charge.reference}: ${tenantId} moved to ${plan.id}`);
+  return { state: "applied", charge: outcome.applied };
 }
 
 /**

@@ -252,4 +252,8 @@ ends, `owner.plan_fee_due` once it has, `owner.plan_fee_locked` when sales pause
 `owner.addon_renewal_due` before an addon's paid period ends, all from the `plan-fee-due`
 cron; `owner.subscription_renewed` (a key from the subscription days, kept so its switch
 carries on) is the plan receipt, and `owner.purchase_received` the receipt for
-an addon or credits, each sent by whichever call applied the payment, once.
+an addon, credits or an upgrade's top-up, each sent by whichever call applied the payment, once.
+A move to a cheaper plan with paid time ahead is booked rather than made
+(`docs/billing-and-payments.md`): `owner.plan_change_scheduled` is the record of it,
+sent when it is booked, and `owner.plan_changed` says it has happened, sent once by
+whichever call applied it.

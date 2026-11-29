@@ -29,6 +29,12 @@ import { TENANT_COLLECTIONS, COLLECTIONS } from "@/lib/firebase-collections";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { getTenantDocById } from "@/lib/tenant-cache";
+import {
+  isScheduledChangeDue,
+  parseScheduledPlanChange,
+  type ScheduledPlanChange,
+} from "@/lib/plan-change";
+import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
 import { DiscountType, FeeWaiver } from "@/types/schemas";
 import { Timestamp } from "firebase-admin/firestore";
 
@@ -139,11 +145,18 @@ export interface EffectiveBilling {
  */
 export async function getEffectiveBilling(
   tenantId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  /**
+   * The tenant document, when the caller has just read it fresh. The
+   * request-deduplicated copy below is from before anything this request
+   * wrote, so `getPlanFeeState` passes its own after applying a due plan
+   * change, or this would price the plan the tenant just left.
+   */
+  tenantDoc?: FirebaseFirestore.DocumentData
 ): Promise<EffectiveBilling | null> {
   // Shared with the notification preferences and the entitlement check,
   // which read the same document while rendering the same page.
-  const tenant = await getTenantDocById(tenantId);
+  const tenant = tenantDoc ?? (await getTenantDocById(tenantId));
   if (!tenant) return null;
 
   const plan = tenant.planId ? await getBillingPlanById(tenant.planId) : null;
@@ -215,6 +228,11 @@ export interface PlanFeeState {
    * outside billing should read - see `lib/billing-lock.ts`.
    */
   locked: boolean;
+  /**
+   * A move to a cheaper plan waiting for the paid time to run out, or null.
+   * Never a due one: those are applied before anything here is decided.
+   */
+  scheduledChange: ScheduledPlanChange | null;
 }
 
 /**
@@ -229,14 +247,22 @@ export async function getPlanFeeState(
   tenantId: string,
   now: Date = new Date()
 ): Promise<PlanFeeState | null> {
-  const billing = await getEffectiveBilling(tenantId, now);
-  if (!billing) return null;
+  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
+  let tenant = (await tenantRef.get()).data();
+  if (!tenant) return null;
 
-  const tenantDoc = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .get();
-  const tenant = tenantDoc.data();
+  // A move to a cheaper plan whose paid time has run out happens here, before
+  // the fee or the lock is worked out: decided on the old plan, the tenant
+  // would owe the fee they chose to stop paying, and be locked over it. Only
+  // a due change costs anything, and only once (lib/plan-change-apply.ts).
+  if (isScheduledChangeDue(tenant.scheduledPlanChange, now)) {
+    await applyDueScheduledPlanChange(tenantId, now);
+    tenant = (await tenantRef.get()).data();
+    if (!tenant) return null;
+  }
+
+  const billing = await getEffectiveBilling(tenantId, now, tenant);
+  if (!billing) return null;
   const paidThrough = toDate(tenant?.nextBillingDate);
   const waiver = billing.waiver
     ? { discountKobo: billing.discountKobo, endsAt: billing.waiver.endsAt }
@@ -293,6 +319,7 @@ export async function getPlanFeeState(
     dueSince,
     locksAt,
     locked,
+    scheduledChange: parseScheduledPlanChange(tenant?.scheduledPlanChange),
   };
 }
 

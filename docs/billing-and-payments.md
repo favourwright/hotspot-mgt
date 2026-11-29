@@ -679,11 +679,41 @@ It is not the onboarding flow, and reusing that was considered and rejected:
 month on every lapse. What *is* reused is `Step2ChoosePlan`, so a plan card reads the
 same whether you are choosing it at signup or switching to it two years in.
 
-**Nothing is prorated.** Time already paid for stands, and the new fee applies from the
-next payment (`paidThroughAfterPlanChange`, `lib/plan-change.ts`, on this route and the
-superadmin one). The one exception: moving from a free plan to a paid one with no paid
-time ahead sets `nextBillingDate` to now, so the fee is owed from the change and the
-grace window runs from it. Left alone, the debt would be dated from the account's
+**When the move happens is decided by `planChangeTiming` (`lib/plan-change.ts`)**, and
+GET shows each plan's answer so the dialog quotes exactly what PATCH does:
+
+| Move | Takes effect | Money |
+| --- | --- | --- |
+| Upgrade between paid plans, with paid time ahead | When the top-up is paid | The difference between the fees for the paid time left; billing date unchanged |
+| Upgrade while owing, during a full waiver with nothing paid, or from a free plan | At once | Nothing now; the next payment is at the new fee |
+| Downgrade, or a move to PAYE or a free plan, with paid time ahead | When the paid time runs out | None: they keep what they paid for |
+| Anything with no paid time ahead, or at the same fee | At once | As before |
+
+The top-up is a billing charge of kind `plan_change` (`lib/billing-charges.ts`). The plan
+changes in the transaction that applies it, never before, so an upgrade can no longer be
+had free until the next payment and undone before it. Paid time under a waiver of the
+whole fee is free on any plan and is not topped up. Below `UPGRADE_TOP_UP_FLOOR_KOBO`
+(N100), or with under a day left, the upgrade is free and immediate. A top-up paid after
+the tenant moved plan some other way is held for review (`billing_plan_changed`): it was
+worked out from a plan they are no longer on.
+
+A cheaper move is booked on the tenant (`scheduledPlanChange`) and the owner is emailed
+(`owner.plan_change_scheduled`); the settings card shows it with a button to keep the
+current plan (DELETE on this route). **It is applied by `getPlanFeeState`**, before the
+fee or the lock is worked out, and by a sweep at the start of the `plan-fee-due` cron
+(`lib/plan-change-apply.ts`). A daily job alone would not do: billing state is derived
+when read, and on the old plan a tenant whose paid month ran out at 08:00 would owe the
+fee they chose to stop paying, and could be locked over it before the next run. The
+transaction re-reads the booking, so racing readers apply it once and one of them emails
+(`owner.plan_changed`).
+
+Every path that changes plan writes the same fields (`planChangeWrite`): the owner's,
+the superadmin's (always immediate: the manual override), the top-up and the booked
+move.
+
+Paid time stands either way (`paidThroughAfterPlanChange`). One exception: moving from a
+free plan to a paid one with no paid time ahead sets `nextBillingDate` to now, so the
+fee is owed from the change and the grace window runs from it. Left alone, the debt would be dated from the account's
 creation and lock them on the spot. Only from a free plan: a tenant already owing who
 switches between paid plans keeps their debt's date, or changing plan would restart the
 grace window. `npm run test:plan-change`.

@@ -22,6 +22,7 @@ import { getServerUser } from "@/lib/server-auth";
 import { PlanPayment } from "@/components/tenant/plan-payment";
 import { PayoutAccountCard } from "@/components/tenant/payout-account-card";
 import { PlanChangeDialog } from "@/components/tenant/plan-change-dialog";
+import { ScheduledPlanChangeNotice } from "@/components/tenant/scheduled-plan-change";
 import { PlanUsagePanel } from "@/components/tenant/plan-usage-panel";
 import { getPlanUsage } from "@/lib/plan-usage";
 
@@ -138,12 +139,6 @@ export default async function TenantSettingsPage({
                 <PlanChangeDialog
                   currentPlanId={tenant.planId}
                   currentPlanName={planFee.planName || tenant.planName}
-                  // Only paid time still ahead, which is all the dialog speaks of.
-                  paidThrough={
-                    planFee.status === "paid"
-                      ? planFee.paidThrough?.toISOString() ?? null
-                      : null
-                  }
                 />
               )}
               <PlanPayment
@@ -215,6 +210,14 @@ export default async function TenantSettingsPage({
             )}
           </Field>
           <Field label="Platform fee">{tenant.platformFeePercent}%</Field>
+          {planFee?.scheduledChange && (
+            <ScheduledPlanChangeNotice
+              currentPlanName={planFee.planName || tenant.planName}
+              newPlanName={planFee.scheduledChange.planName}
+              effectiveAt={planFee.scheduledChange.effectiveAt.toISOString()}
+              canManage={isOwner}
+            />
+          )}
         </SurfaceCardContent>
         {usage.lines.length > 0 && (
           <SurfaceCardContent>

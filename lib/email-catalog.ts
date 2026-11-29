@@ -450,6 +450,41 @@ export const EMAIL_CATALOG = [
     variables: ["owner_email", "business_name", "item", "amount", "detail", "action_url"],
   },
   {
+    key: "owner.plan_change_scheduled",
+    name: "Plan change booked",
+    audience: "owner",
+    description:
+      "The owner asked to move to a cheaper plan (a free one or pay-as-you-earn included) while their current plan is paid ahead. They keep what they paid for and move when it runs out (lib/plan-change.ts). The record of what they chose and the date it happens, so the move is never a surprise.",
+    trigger: "PATCH /api/admin/billing/plan, when the move is scheduled rather than made at once",
+    status: "wired",
+    variables: [
+      "owner_email",
+      "business_name",
+      "subscription_plan",
+      "new_plan",
+      "effective_on",
+      "fee_note",
+      "settings_url",
+    ],
+  },
+  {
+    key: "owner.plan_changed",
+    name: "Plan changed as booked",
+    audience: "owner",
+    description:
+      "A plan change the owner booked earlier has now happened, because the paid time on their old plan ran out. Says what they are on now and what it costs. Not sent for a move made at once, which the owner saw happen.",
+    trigger: "A scheduled plan change applied (lib/plan-change-apply.ts), by the billing lock check, a billing page or the plan-fee-due cron, whichever comes first",
+    status: "wired",
+    variables: [
+      "owner_email",
+      "business_name",
+      "previous_plan",
+      "subscription_plan",
+      "fee_note",
+      "settings_url",
+    ],
+  },
+  {
     key: "owner.payout_account_changed",
     name: "Payout account changed",
     audience: "owner",

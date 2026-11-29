@@ -669,6 +669,46 @@ const DEFS: Def[] = [
     button: { label: "Open your dashboard", url: "{{action_url}}" },
   },
   {
+    key: "owner.plan_change_scheduled",
+    subject: "Your move to {{new_plan}} is booked for {{effective_on}}",
+    preheader: "You keep {{subscription_plan}} until then, because you have paid for it.",
+    heading: "Your plan change is booked",
+    lead: `${EM("business_name")} moves from ${EM("subscription_plan")} to ${EM("new_plan")} on {{effective_on}}.`,
+    blocks: [
+      {
+        kind: "rows",
+        title: "What happens",
+        rows: [["Now", "{{subscription_plan}}"], ["From {{effective_on}}", "{{new_plan}}"]],
+      },
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "You have already paid for {{subscription_plan}} until {{effective_on}}, so you keep it, and everything it includes, until then. {{fee_note}}",
+      },
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "Changed your mind? You can keep {{subscription_plan}} from your settings any time before {{effective_on}}.",
+      },
+    ],
+    button: { label: "View billing", url: "{{settings_url}}" },
+  },
+  {
+    key: "owner.plan_changed",
+    subject: "You're now on the {{subscription_plan}} plan",
+    preheader: "The move you booked from {{previous_plan}} has happened.",
+    heading: "Your plan has changed",
+    lead: `The paid time on ${EM("previous_plan")} has run out, so ${EM("business_name")} is now on ${EM("subscription_plan")}, as you asked.`,
+    blocks: [
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "{{fee_note}} Your vouchers, customers and routers are as they were.",
+      },
+    ],
+    button: { label: "View billing", url: "{{settings_url}}" },
+  },
+  {
     key: "owner.plan_fee_ending",
     subject: "Your OgaWiFi plan fee is due soon",
     preheader: "Your plan fee is due on {{ends_at}}. Paying early loses you no days.",

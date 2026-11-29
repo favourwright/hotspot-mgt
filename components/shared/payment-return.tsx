@@ -143,7 +143,9 @@ export function PaymentReturn({
         state: "billing",
         message: result.credits
           ? `${result.credits} credits added.`
-          : result.paidThrough
+          : result.kind === "plan_change"
+            ? "Your new plan is active."
+            : result.paidThrough
             ? `Paid until ${formatDay(new Date(result.paidThrough))}.`
             : "Your payment is applied.",
         back,

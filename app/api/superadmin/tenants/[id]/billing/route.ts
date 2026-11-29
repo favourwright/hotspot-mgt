@@ -14,8 +14,7 @@ import { COLLECTIONS } from "@/lib/firebase-collections";
 import { verifySuperAdmin, handleAuthError } from "@/lib/auth-helpers";
 import { getBillingPlanById, getAllBillingPlans } from "@/lib/billing-plans";
 import { getEffectiveBilling, listFeeWaivers } from "@/lib/fee-waivers";
-import { paidThroughAfterPlanChange } from "@/lib/plan-change";
-import { invalidateBillingLock } from "@/lib/billing-lock";
+import { applyPlanChangeNow } from "@/lib/plan-change-apply";
 import { ADDON_KEYS } from "@/lib/addon-catalog";
 import { getEntitlement, getEntitlementState } from "@/lib/entitlements";
 import { z } from "zod";
@@ -113,7 +112,8 @@ export async function GET(
  * There is no provider-side split to move: each sale's commission
  * is read from `platformFeePercent` when it is charged, so the new plan's rate applies
  * from the next sale. Paid time stands (`paidThroughAfterPlanChange`, lib/plan-change.ts);
- * nothing renews by itself, so there is no subscription to move.
+ * nothing renews by itself, so there is no subscription to move. Unlike the owner's
+ * route, nothing is charged or booked: a superadmin's move happens at once.
  */
 export async function PATCH(
   request: NextRequest,
@@ -148,24 +148,11 @@ export async function PATCH(
       );
     }
 
-    const now = new Date();
-    const paidThrough = paidThroughAfterPlanChange({
-      oldMonthlyFee: tenant.monthlyFee ?? 0,
-      newMonthlyFee: plan.monthlyFee,
-      paidThrough: tenant.nextBillingDate?.toDate?.() ?? null,
-      now,
-    });
-
-    await tenantRef.update({
-      nextBillingDate: paidThrough,
-      planId: plan.id,
-      planName: plan.name,
-      platformFeePercent: plan.platformFeePercent,
-      monthlyFee: plan.monthlyFee,
-      updatedAt: new Date(),
-    });
-
-    invalidateBillingLock(tenantId);
+    // Immediate, whatever paid time is ahead: this is the manual override.
+    // The same write as every other plan change (lib/plan-change-apply.ts),
+    // which also drops any move the owner had booked and refreshes the
+    // cached tenant document the portal reads.
+    const { paidThrough } = await applyPlanChangeNow(tenantId, plan);
 
     return NextResponse.json({
       success: true,

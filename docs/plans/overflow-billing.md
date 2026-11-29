@@ -1,6 +1,6 @@
 # Overflow billing: implementation plan
 
-Status: proposal, not built. Dated 2026-11-29.
+Status: phases 0 and 1 built 2026-11-29, not yet deployed; phases 2 to 5 not started.
 
 ## Objective
 
@@ -60,6 +60,12 @@ untouched.
 
 ## Phase 0: Plan changes that charge fairly
 
+Built: `planChangeTiming` (lib/plan-change.ts), `lib/plan-change-apply.ts`, the
+`plan_change` billing charge, the owner route's GET preview, PATCH and DELETE,
+the dialog and the settings notice. `test:plan-change`, `test:plan-change-apply`.
+After deploying: switch on `owner.plan_change_scheduled` and `owner.plan_changed`
+at `/superadmin/emails`, and run `npm run check:indexes`.
+
 Goal: close the upgrade-then-downgrade gap, and stop a mid-month move to PAYE
 wasting a fee already paid.
 
@@ -72,7 +78,7 @@ wasting a fee already paid.
 
 Build:
 
-- Pure `prorateUpgrade()` and `planChangeTiming()` in `lib/plan-change.ts`.
+- Pure `planChangeTiming()` in `lib/plan-change.ts`.
   Below a floor (about N100, or under a day left) the upgrade is free and
   immediate.
 - New billing charge kind `plan_upgrade` (`lib/billing-charges.ts`). The plan
@@ -98,9 +104,9 @@ Build:
   call-site rules in `docs/emails.md`. They ship switched off: add them to the
   go-live checklist.
 
-Check first: `BillingPlan.billingInterval` allows `yearly` but plan periods
-are a fixed 30 days (`PLAN_INTERVAL_MS`). If a yearly plan exists, proration
-uses the paid period's real length.
+Settled: there are no yearly plans, so proration uses the 30-day
+`PLAN_INTERVAL_MS`. If one is ever added, proration must use the paid
+period's real length.
 
 Tests: extend `test:plan-change` (proration boundaries, floor, upgrade while
 owing, upgrade during a waiver, scheduled change applied before a lock is
@@ -109,6 +115,9 @@ decided, upgrade then scheduled downgrade then upgrade).
 Exit: a test tenant walks every row of the table in staging.
 
 ## Phase 1: Per-sale commission rate
+
+Built: `agreedCommission` (lib/charge-authority.ts), stored on
+`pendingPurchases` and `Payment`.
 
 Goal: the rate a sale was split at is stored with it. No behaviour change.
 
