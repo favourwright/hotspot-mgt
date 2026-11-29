@@ -1024,23 +1024,6 @@ export async function pushProfileLoginScript(
   return { success: true };
 }
 
-/**
- * The body of a `/system/script` by name, or null when there is none.
- * Read-only: used to tell whether a sweeper needs re-pushing.
- */
-export async function getSystemScriptSource(
-  config: RouterConfig,
-  name: string
-): Promise<MikrotikResult<string | null>> {
-  const result = await mikrotikRequest<Array<{ name: string; source?: string }>>(
-    config,
-    "GET",
-    `/system/script?name=${encodeURIComponent(name)}`
-  );
-  if (!result.success) return { success: false, error: result.error };
-  return { success: true, data: result.data?.[0]?.source ?? null };
-}
-
 export interface LegacyExpiryCleanup {
   /** Our legacy scheduler was found (and removed, unless a dry run). */
   scheduler: "removed" | "absent" | "not-ours" | "would-remove";

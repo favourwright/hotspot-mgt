@@ -121,7 +121,7 @@ export function PlatformConfigClient({
         }
       />
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-start">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <SurfaceCard>
           <SurfaceCardHeader>
             <SurfaceCardTitle>Payment processing fees</SurfaceCardTitle>
@@ -130,7 +130,7 @@ export function PlatformConfigClient({
               instead of it coming out of the platform&apos;s or tenant&apos;s share
             </SurfaceCardDescription>
           </SurfaceCardHeader>
-          <SurfaceCardContent className="space-y-4">
+          <SurfaceCardContent className="flex-1 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <Label>Pass fee to the payer</Label>
@@ -217,7 +217,7 @@ export function PlatformConfigClient({
               How tenant routers reach the VPS tunnel
             </SurfaceCardDescription>
           </SurfaceCardHeader>
-          <SurfaceCardContent className="space-y-4">
+          <SurfaceCardContent className="flex-1 space-y-4">
             <div className="space-y-1">
               <Label>Server Public Key</Label>
               <Input
@@ -259,7 +259,7 @@ export function PlatformConfigClient({
               these bound any single request and any single router.
             </SurfaceCardDescription>
           </SurfaceCardHeader>
-          <SurfaceCardContent className="space-y-4">
+          <SurfaceCardContent className="flex-1 space-y-4">
             {(
               [
                 {
@@ -341,7 +341,7 @@ export function PlatformConfigClient({
               How long a tenant keeps selling after their plan fee falls due
             </SurfaceCardDescription>
           </SurfaceCardHeader>
-          <SurfaceCardContent className="space-y-4">
+          <SurfaceCardContent className="flex-1 space-y-4">
             <div className="space-y-1">
               <Label>Grace period (days)</Label>
               <Input
@@ -385,7 +385,7 @@ export function PlatformConfigClient({
               Whether a voucher charge has to have been started by this server
             </SurfaceCardDescription>
           </SurfaceCardHeader>
-          <SurfaceCardContent className="space-y-4">
+          <SurfaceCardContent className="flex-1 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <Label>Require server-started checkout</Label>
