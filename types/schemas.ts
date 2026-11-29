@@ -372,6 +372,10 @@ export const PaymentSchema = z.object({
   // agreed. Null on sales from before it was recorded: unknown, not zero.
   platformFeePercent: z.number().min(0).max(100).nullable().optional(),
   commissionBasis: z.enum(["plan"]).nullable().optional(),
+  // Overflow billing's shadow decision for this sale (lib/customer-seats.ts):
+  // whether it was within the customer limit and what it would have paid if
+  // not. Recorded only; nothing was charged at it. Null when off.
+  shadowOverflow: z.record(z.string(), z.unknown()).nullable().optional(),
   createdAt: z.date(),
 });
 
@@ -482,6 +486,15 @@ export const BillingPlanSchema = z.object({
   billingModel: BillingModelSchema,
   monthlyFee: z.number().int().nonnegative().default(0), // kobo
   platformFeePercent: z.number().min(0).max(100).default(0),
+  /**
+   * What a sale by a customer beyond `limits.maxCustomers` would be charged,
+   * instead of the customer being turned away. Null is a hard cap, as every
+   * plan was before (docs/plans/overflow-billing.md). Never below the PAYE
+   * plan's rate, or this plan plus overflow undercuts PAYE; never on a free
+   * plan. Recorded only while `PlatformConfig.overflowBilling` is "shadow":
+   * nothing is charged at it yet.
+   */
+  overflowFeePercent: z.number().min(0).max(100).nullable().default(null),
   transactionFeeFlat: z.number().int().nonnegative().default(0), // kobo, flat fee per sale
   billingInterval: z.enum(["monthly", "yearly"]).default("monthly"),
   trialDays: z.number().int().nonnegative().default(0),
@@ -785,6 +798,13 @@ export const TenantCustomerSchema = z.object({
   // Null on a document that has not bought since this field was introduced.
   // What maxCustomers measures: see lib/active-customers.ts.
   lastPurchaseAt: z.date().nullable().default(null),
+  /**
+   * Whether this customer holds one of the tenant's `maxCustomers` seats. A
+   * seat counts only while `lastPurchaseAt` is inside the 30-day window, so a
+   * lapsed customer's seat frees itself with nothing to run. Written by
+   * fulfilment from the checkout's seat decision (lib/customer-seats.ts).
+   */
+  seatHeld: z.boolean().default(false),
 });
 
 /**
@@ -910,6 +930,15 @@ export const PlatformConfigSchema = z.object({
    * switch, in a tab that has not reloaded, is still honoured.
    */
   serverCheckoutRequiredSince: z.date().nullable().default(null),
+  /**
+   * Overflow billing (docs/plans/overflow-billing.md). "off": nothing about
+   * seats is read or written. "shadow": every sale is classified as within
+   * the customer limit or beyond it, seats are claimed and the result is
+   * recorded on the payment, but the split is never changed and the customer
+   * limit is enforced exactly as before. Charging ("live") is a later phase
+   * and deliberately not a value yet.
+   */
+  overflowBilling: z.enum(["off", "shadow"]).default("off"),
   /**
    * Platform-wide bounds on tenant voucher generation (docs/voucher-generation.md).
    * How many a tenant may generate is their plan's allowance plus credits;

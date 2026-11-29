@@ -158,6 +158,36 @@ async function lastBillingPosition(): Promise<number> {
   return (await nextDisplayPosition(orderedBillingPlans())) ?? 0;
 }
 
+/**
+ * Refuses a plan save that would leave any plan's overflow fee below the
+ * pay-as-you-earn rate, or give a free plan one (lib/overflow.ts). Checked
+ * across every plan with this one as it would be saved, because raising the
+ * PAYE plan's own rate can push another plan's overflow fee under it.
+ */
+export async function assertOverflowRates(
+  edited: Pick<BillingPlan, "monthlyFee" | "platformFeePercent" | "billingModel" | "active"> & {
+    id: string | null;
+    overflowFeePercent: number | null;
+  }
+): Promise<void> {
+  const { overflowRateFloor, overflowRateProblem } = await import("@/lib/overflow");
+  const others = (await getAllBillingPlans()).filter((p) => p.id !== edited.id);
+  const all = [...others, { ...edited, id: edited.id ?? "(new)" }];
+  const floor = overflowRateFloor(all);
+  for (const p of all) {
+    const problem = overflowRateProblem({
+      overflowFeePercent: p.overflowFeePercent ?? null,
+      billingModel: p.billingModel,
+      floor,
+    });
+    if (problem) {
+      throw new OverflowRateError(p.id === edited.id || p.id === "(new)" ? problem : `${problem} (plan "${"name" in p ? p.name : p.id}")`);
+    }
+  }
+}
+
+export class OverflowRateError extends Error {}
+
 export async function createBillingPlan(
   input: CreateBillingPlanInput
 ): Promise<BillingPlan> {

@@ -77,6 +77,7 @@ export function PlatformConfigClient({
           planFeeGraceDays: config.planFeeGraceDays,
           voucherGeneration: config.voucherGeneration,
           requireServerCheckout: config.serverCheckoutRequiredSince !== null,
+          overflowBilling: config.overflowBilling,
         }),
       })
 
@@ -414,6 +415,40 @@ export function PlatformConfigClient({
               after deploying server-side checkout, so nobody with the old page
               still open is caught. Charges paid before the moment it was
               switched on are always honoured.
+            </p>
+          </SurfaceCardContent>
+        </SurfaceCard>
+
+        <SurfaceCard>
+          <SurfaceCardHeader>
+            <SurfaceCardTitle>Overflow billing</SurfaceCardTitle>
+            <SurfaceCardDescription>
+              Customers beyond a plan&apos;s customer limit, recorded rather than charged
+            </SurfaceCardDescription>
+          </SurfaceCardHeader>
+          <SurfaceCardContent className="flex-1 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <Label>Shadow mode</Label>
+                <p className="text-xs text-muted-foreground">
+                  {config.overflowBilling === "shadow"
+                    ? "On. Each sale is recorded as within the limit or beyond it."
+                    : "Off. Nothing about seats is read or written."}
+                </p>
+              </div>
+              <Switch
+                checked={config.overflowBilling === "shadow"}
+                onCheckedChange={(checked) =>
+                  setConfig((prev) => ({ ...prev, overflowBilling: checked ? "shadow" : "off" }))
+                }
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Nothing is charged in shadow mode, and the customer limit still
+              turns new customers away exactly as before. It records what each
+              sale would have paid at its plan&apos;s overflow fee, and counts the
+              buyers a full business turned away. Run `npm run seats:backfill`
+              before switching it on.
             </p>
           </SurfaceCardContent>
         </SurfaceCard>

@@ -738,6 +738,47 @@ dialog was rendered from. `npm run test:plan-change` covers it, including the
 `null`-means-unlimited case that would otherwise report every unlimited plan
 as a breach of everything.
 
+### Overflow billing (shadow phase)
+
+The plan is `docs/plans/overflow-billing.md`: a capped-plan tenant who is full keeps
+selling, and only the customers beyond `maxCustomers` are charged a commission. **Only
+the recording half is built.** `PlatformConfig.overflowBilling` is `off` (nothing is read
+or written) or `shadow`, set at `/superadmin/config`. In shadow nothing is charged, the
+split is never changed, and the customer limit refuses brand-new customers exactly as
+above.
+
+- **Seats.** A tenant's first `maxCustomers` customers in the 30-day window hold a seat
+  (`TenantCustomer.seatHeld`), which frees itself when its holder lapses.
+  `decideOverflow` (`lib/customer-seats.ts`) runs in `/api/purchase/initiate`, last before
+  the pending record: a buyer with a live seat is within the limit at no extra read; one
+  without takes a free seat, held in `seatHolds/{uid}` for the checkout window; with none
+  free the sale is beyond the limit, at the plan's `overflowFeePercent` (null: a hard cap,
+  recorded with no rate). A free plan never overflows. The rules are `lib/overflow.ts`.
+- **The hold, not the customer document.** Writing the customer document before payment
+  would exempt the buyer from the limit, so a seat is held separately and fulfilment's
+  bookkeeping writes `seatHeld` in the same transaction as `lastPurchaseAt`
+  (`applyCustomerBookkeeping`). A sale beyond the limit writes `false`, so a seat the
+  buyer let lapse is not counted again. A charge that never starts gives its hold back.
+- **The lock only near the limit.** Within `SEAT_LOCK_MARGIN` (20) of it, the count and the
+  hold run under the per-tenant lock (`createWithinCapacity`, resource `customerSeats`);
+  further away the hold is written straight off, because a lock document takes about one
+  write a second and would queue a busy tenant's buyers.
+- **Never refuses, never overcharges.** Any failure is logged and recorded as `failed`, at
+  the plan rate, with the seat left alone.
+- **What is recorded.** The decision rides `pendingPurchases.shadowOverflow` and the
+  ledger onto `Payment.shadowOverflow`, with `wouldBeCommissionKobo` and the purchase
+  `intent` (an account buying many "fresh" codes is one seat for many people, decision 1
+  in the plan). Turned-away buyers are tallied per Lagos month in `overflowShadow`.
+- **Rates.** A plan's `overflowFeePercent` is refused below the highest active PAYE rate,
+  and on a free plan, checked across every plan on each save (`assertOverflowRates`), so
+  raising PAYE's rate cannot leave another plan under it.
+- **Before switching to shadow,** run `npm run seats:backfill` (dry run, then `-- --apply`):
+  it seats the active customers, earliest to join first, up to the limit. Without it
+  every active customer reads as beyond the limit. Its dry run is also the phase's exit
+  check.
+
+`npm run test:overflow-classify`, `npm run test:seat-race` (emulator).
+
 ### No cancelling
 
 There is nothing to cancel: nothing renews by itself. A tenant who no longer wants the

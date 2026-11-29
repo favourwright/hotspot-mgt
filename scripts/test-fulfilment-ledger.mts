@@ -497,5 +497,26 @@ await crashEverywhere("router document gone", MINT, { status: "failed", emails: 
   check("old ledger: basis is null", oldPayment?.commissionBasis === null, true);
 }
 
+{
+  // Overflow billing's shadow decision rides the ledger onto the payment, as
+  // decided at checkout; with none (off, or an older ledger) the payment says null.
+  const decision = {
+    mode: "shadow" as const, basis: "overflow" as const, seat: "none" as const, seatAfter: false,
+    limit: 25, seatsTaken: 25, feePercent: 12, wouldBeCommissionKobo: 6000, intent: "reuse" as const, failed: false,
+  };
+  const world = freshWorld(MINT, (w) => {
+    w.ledger.shadowOverflow = decision;
+    w.ledger.seat = false;
+  });
+  await runFulfilment(structuredClone(world.ledger), depsFor(world, null).deps, { firstAttempt: true });
+  const recorded = world.payments.get(world.ledger.reference)?.shadowOverflow as typeof decision | undefined;
+  check("shadow overflow: recorded on the payment", recorded?.wouldBeCommissionKobo, 6000);
+  check("shadow overflow: the split is untouched", world.payments.get(world.ledger.reference)?.platformShareKobo, 5000);
+
+  const none = freshWorld(MINT);
+  await runFulfilment(structuredClone(none.ledger), depsFor(none, null).deps, { firstAttempt: true });
+  check("no shadow decision: payment says null", none.payments.get(none.ledger.reference)?.shadowOverflow === null, true);
+}
+
 console.log(`\n${total - failed}/${total} passed`);
 if (failed > 0) process.exit(1);

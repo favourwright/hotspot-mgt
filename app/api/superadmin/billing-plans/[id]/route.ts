@@ -4,6 +4,8 @@ import {
   getBillingPlanById,
   updateBillingPlan,
   deleteBillingPlan,
+  assertOverflowRates,
+  OverflowRateError,
 } from "@/lib/billing-plans";
 import { UpdateBillingPlanInputSchema } from "@/types/schemas";
 
@@ -35,6 +37,18 @@ export async function PATCH(
     }
 
     const input = { ...validation.data };
+
+    // As the plan would be saved, so a PAYE rate raised past another plan's
+    // overflow fee is refused too (lib/overflow.ts).
+    const merged = { ...existing, ...input };
+    try {
+      await assertOverflowRates({ ...merged, id, overflowFeePercent: merged.overflowFeePercent ?? null });
+    } catch (error) {
+      if (error instanceof OverflowRateError) {
+        return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      }
+      throw error;
+    }
 
     await updateBillingPlan(id, input);
     const updated = await getBillingPlanById(id);

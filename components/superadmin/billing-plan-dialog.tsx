@@ -77,6 +77,9 @@ interface FormState {
   maxRouters: string
   maxCustomersUnlimited: boolean
   maxCustomers: string
+  /** On (the default) keeps the customer limit a hard cap: no overflow fee. */
+  overflowHardCap: boolean
+  overflowFeePercent: string
   maxGeneratedVouchersUnlimited: boolean
   maxGeneratedVouchers: string
   customBranding: boolean
@@ -105,6 +108,8 @@ const EMPTY_FORM: FormState = {
   maxRouters: "",
   maxCustomersUnlimited: true,
   maxCustomers: "",
+  overflowHardCap: true,
+  overflowFeePercent: "",
   // Off and zero, not unlimited: a new plan includes no generation until
   // someone decides it should (see BillingPlanLimitsSchema).
   maxGeneratedVouchersUnlimited: false,
@@ -137,6 +142,11 @@ function planToForm(plan: BillingPlan): FormState {
     maxRoutersUnlimited: plan.limits.maxRouters === null,
     maxRouters: plan.limits.maxRouters ? String(plan.limits.maxRouters) : "",
     maxCustomersUnlimited: plan.limits.maxCustomers === null,
+    overflowHardCap: (plan.overflowFeePercent ?? null) === null,
+    overflowFeePercent:
+      plan.overflowFeePercent === null || plan.overflowFeePercent === undefined
+        ? ""
+        : String(plan.overflowFeePercent),
     maxCustomers: plan.limits.maxCustomers
       ? String(plan.limits.maxCustomers)
       : "",
@@ -251,6 +261,12 @@ export function BillingPlanDialog({
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean),
+        // Null, a hard cap, unless the plan has a customer limit, is not free,
+        // and the switch is off. The server refuses a rate below PAYE's.
+        overflowFeePercent:
+          form.overflowHardCap || form.maxCustomersUnlimited || form.billingModel === "free"
+            ? null
+            : Number(form.overflowFeePercent || 0),
         badge: form.badge.trim() || null,
         active: form.active,
         contactUrl: form.contactUrl.trim() || null,
@@ -508,6 +524,39 @@ export function BillingPlanDialog({
                 </div>
               </div>
             ))}
+            {/* Only meaningful with a customer limit on a plan that charges:
+                a free plan keeps its hard cap (overflow plan, decision 6). */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <Label className="shrink-0">Overflow fee (%)</Label>
+                <p className="text-xs text-muted-foreground">
+                  {form.maxCustomersUnlimited || form.billingModel === "free"
+                    ? "Needs a customer limit on a plan that charges."
+                    : form.overflowHardCap
+                      ? "Hard cap: new customers past the limit are turned away."
+                      : "Customers past the limit are recorded at this rate. Not charged yet (shadow mode)."}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className="w-28"
+                  placeholder={form.overflowHardCap ? "Hard cap" : "e.g. 12"}
+                  value={form.overflowFeePercent}
+                  disabled={
+                    form.overflowHardCap || form.maxCustomersUnlimited || form.billingModel === "free"
+                  }
+                  onChange={(e) => update("overflowFeePercent", e.target.value)}
+                />
+                <Switch
+                  checked={form.overflowHardCap}
+                  disabled={form.maxCustomersUnlimited || form.billingModel === "free"}
+                  onCheckedChange={(checked) => update("overflowHardCap", checked)}
+                />
+              </div>
+            </div>
             {/* Its own row: unlike the limits above, 0 is a real value
                 ("none included, credits only") and is the default. */}
             <div className="flex items-center justify-between gap-3">

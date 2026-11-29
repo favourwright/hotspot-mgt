@@ -1,6 +1,6 @@
 # Overflow billing: implementation plan
 
-Status: phases 0 and 1 built 2026-11-29, not yet deployed; phases 2 to 5 not started.
+Status: phases 0, 1 and 2 built 2026-11-29; phases 0 and 1 committed, none deployed; phases 3 to 5 not started.
 
 ## Objective
 
@@ -136,6 +136,23 @@ verify raises no mismatch and the ledger entry is right.
 Exit: a week in production with zero split-mismatch alerts. Ships alone.
 
 ## Phase 2: Seats, in shadow mode
+
+Built: `lib/overflow.ts` (rules), `lib/customer-seats.ts` (`decideOverflow`, holds,
+refusal tally), `applyCustomerBookkeeping` in fulfilment, `overflowFeePercent` in the
+plan editor with `assertOverflowRates`, the shadow switch at `/superadmin/config`,
+`npm run seats:backfill`, the seat index. `test:overflow-classify`, `test:seat-race`.
+
+Deliberately left for phase 3, because nothing writes them until a tenant accepts:
+`Tenant.overflow` (the snapshotted rate and limit) and `billingTermsLog`. Shadow mode
+reads the plan's live `overflowFeePercent` and `maxCustomers`, which is harmless while
+nothing is charged; phase 4 must read the snapshot (gotcha 1). `overflowBilling` has
+only `off` and `shadow`: `live` and `suspended` arrive with phase 4, so they cannot be
+switched on by mistake. The cash-ratio baseline needs no code: `cashSaleKobo` is
+already summed per tenant.
+
+Go-live: deploy, deploy `firestore.indexes.json` and wait for the seat index to build,
+`npm run check:indexes`, `npm run seats:backfill` then `-- --apply`, then switch shadow
+on.
 
 Goal: real classification on real sales while every split stays as today.
 
@@ -296,7 +313,7 @@ return anyone to a hard cap. "Off" is for before launch only.
 
 | # | Decision | Default | Blocks |
 | --- | --- | --- | --- |
-| 1 | Measure overflow on customers (accounts) or on sales beyond an allowance? Accounts can be shared via "fresh" codes | Customers, with shadow-phase monitoring | Phase 2 |
+| 1 | Measure overflow on customers (accounts) or on sales beyond an allowance? Accounts can be shared via "fresh" codes | **Decided 2026-11-29: customers**, with shadow-phase monitoring; if abuse shows, count every N "fresh" codes an account buys as an extra seat | Done |
 | 2 | Existing tenants: default on after notice with opt-out, or explicit opt-in? Depends on whether the terms of service allow fee changes with notice | Opt-out after 30 days, if the terms allow | Phase 3 |
 | 3 | Overflow rate per plan | At or above PAYE, set so overflow past about 1.5x the limit costs more than the next tier | Phase 2 |
 | 4 | Lapsed customers returning while full | Charged as overflow, replacing today's exemption | Phase 2 |

@@ -79,6 +79,7 @@ reset has to clear the router's counters too, is in
 {
   id, name, description, billingModel: "flat"|"usage"|"hybrid"|"free",
   monthlyFee, platformFeePercent, transactionFeeFlat, billingInterval: "monthly"|"yearly",
+  overflowFeePercent,       // number | null: rate for customers beyond maxCustomers; null = hard cap (lib/overflow.ts)
   trialDays,
   limits: { maxLocations, maxRouters, maxCustomers },   // each: number | null (null = unlimited)
   features: { customBranding, prioritySupport },   // API access is the `api-access` addon
@@ -99,9 +100,11 @@ Full superadmin CRUD exists over this collection (`lib/billing-plans.ts`, `app/a
 
 ### `TenantCustomer`
 ```ts
-{ uid, email, totalVouchers, totalSpent, joinedAt, lastPurchaseAt }
+{ uid, email, totalVouchers, totalSpent, joinedAt, lastPurchaseAt, seatHeld }
 ```
 Lives at `tenants/{tenantId}/customers/{uid}` - one per (tenant, customer) pair, created the first time a specific customer buys anything from that specific tenant. `BillingPlan.limits.maxCustomers` counts the documents whose `lastPurchaseAt` is within the last 30 days (`lib/active-customers.ts`); a document with no `lastPurchaseAt` has not bought since that field was added and does not count. The document's existence is what lets the purchase flow tell a *returning* customer of a tenant apart from a *brand-new* one (only brand-new customers can ever be blocked by a tenant being at its customer cap - see `docs/billing-and-payments.md`).
+
+`seatHeld` is overflow billing's seat (`docs/billing-and-payments.md`, "Overflow billing"): it counts only while `lastPurchaseAt` is in the window, and is written only by fulfilment, from the checkout's decision. Between checkout and payment a seat is held in `tenants/{id}/seatHolds/{uid}` (`{ uid, expiresAt, createdAt }`), never by writing this document early: having one is what exempts a buyer from the limit. Shadow-phase tallies of turned-away buyers are in `tenants/{id}/overflowShadow/{YYYY-MM}` (`{ refusals }`, Lagos month).
 
 ### `VoucherCredential`
 ```ts
@@ -272,6 +275,7 @@ neither of those to explain it, and cleared when the login is back
   amount, reference, status: "pending"|"success"|"failed", voucherId,
   payeeReference, platformShareKobo, tenantShareKobo,
   platformFeePercent, commissionBasis,  // null on sales from before they were recorded
+  shadowOverflow,           // overflow billing's checkout decision, recorded only (lib/customer-seats.ts); null when off
   createdAt,
 }
 ```
@@ -324,7 +328,8 @@ A ledger holds the decision (`intent`: mint, revive or extend, voucher id, usern
 A single document at `platform/config`:
 ```ts
 { feeBearer: "platform"|"tenant", processingFeePassthrough: { enabled, percent, flatFeeKobo, capKobo, waiveFlatFeeBelowKobo },
-  wireguard: { serverPublicKey, serverEndpoint, tunnelSubnet }, planFeeGraceDays, updatedAt }
+  wireguard: { serverPublicKey, serverEndpoint, tunnelSubnet }, planFeeGraceDays,
+  serverCheckoutRequiredSince, overflowBilling: "off"|"shadow", voucherGeneration, updatedAt }
 ```
 `feeBearer` is who the payment provider takes its fee from on a split sale, and `processingFeePassthrough` whether the buyer pays an estimate of it on top - see `docs/billing-and-payments.md`, "How a sale splits". The `wireguard` block is this server's own WireGuard identity - every tenant router's tunnel connects back to this one fixed public key/endpoint.
 

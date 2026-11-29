@@ -112,6 +112,7 @@ import { getPendingPurchase } from "@/lib/pending-purchases";
 import { emitVoucherEvents } from "@/lib/webhooks";
 import { invalidateTenantStats } from "@/lib/stats-invalidate";
 import { agreedCommission, chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
+import { seatHoldRef } from "@/lib/customer-seats";
 import { UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
 
 export interface FulfilRequest {
@@ -554,6 +555,8 @@ export async function fulfilVoucherPurchase(
       commissionBasis: commission.commissionBasis,
     },
     intent,
+    shadowOverflow: pending?.shadowOverflow ?? null,
+    seat: pending?.shadowOverflow?.seatAfter ?? null,
     autoLoginWanted: wantsAutoLogin({
       tenantAutoLogin: tenantData.portalAutoLogin,
       purchaseIntent,
@@ -904,6 +907,58 @@ function planSnapshot(plan: Plan): Ledger["plan"] {
   };
 }
 
+/**
+ * The buyer's customer document for one sale, inside the caller's transaction:
+ * the counters, the purchase stamp, and the checkout's seat decision
+ * (lib/customer-seats.ts) in the same write as the stamp it is measured with.
+ * A `seat` that is not a boolean (overflow billing off, a failed decision, an
+ * older ledger) leaves the seat as it was. The checkout's hold is deleted
+ * whenever there was a decision: it has done its job either way.
+ *
+ * Reads before it writes, so a caller may only write after it returns.
+ */
+export async function applyCustomerBookkeeping(
+  tx: FirebaseFirestore.Transaction,
+  params: {
+    tenantId: string;
+    buyer: { uid: string; email: string };
+    amountKobo: number;
+    seat: boolean | null | undefined;
+    hadShadowDecision: boolean;
+  }
+): Promise<{ newlyActive: boolean }> {
+  const { tenantId, buyer, amountKobo } = params;
+  const customerRef = adminDb.collection(TENANT_COLLECTIONS.customers(tenantId)).doc(buyer.uid);
+  const customer = await tx.get(customerRef);
+
+  const seat = typeof params.seat === "boolean" ? { seatHeld: params.seat } : {};
+  if (params.hadShadowDecision) tx.delete(seatHoldRef(tenantId, buyer.uid));
+
+  if (customer.exists) {
+    tx.update(customerRef, {
+      totalVouchers: FieldValue.increment(1),
+      totalSpent: FieldValue.increment(amountKobo),
+      lastPurchaseAt: FieldValue.serverTimestamp(),
+      ...seat,
+    });
+  } else {
+    tx.set(customerRef, {
+      uid: buyer.uid,
+      email: buyer.email,
+      totalVouchers: 1,
+      totalSpent: amountKobo,
+      joinedAt: FieldValue.serverTimestamp(),
+      lastPurchaseAt: FieldValue.serverTimestamp(),
+      ...seat,
+    });
+  }
+  // Asked before this sale's stamp lands: only a buyer who was not
+  // already counted can move the tenant closer to its limit.
+  return {
+    newlyActive: !isActiveCustomer(customer.data()?.lastPurchaseAt?.toDate(), new Date()),
+  };
+}
+
 /* ------------------------------------------------- carrying it out */
 
 function productionDeps(
@@ -928,36 +983,15 @@ function productionDeps(
         const current = await tx.get(ledgerRef);
         if (current.data()?.bookkeepingApplied) return null;
 
-        const customerRef = adminDb
-          .collection(TENANT_COLLECTIONS.customers(tenantId))
-          .doc(buyer.uid);
-        const customer = await tx.get(customerRef);
-
-        if (customer.exists) {
-          tx.update(customerRef, {
-            totalVouchers: FieldValue.increment(1),
-            totalSpent: FieldValue.increment(amountKobo),
-            lastPurchaseAt: FieldValue.serverTimestamp(),
-          });
-        } else {
-          tx.set(customerRef, {
-            uid: buyer.uid,
-            email: buyer.email,
-            totalVouchers: 1,
-            totalSpent: amountKobo,
-            joinedAt: FieldValue.serverTimestamp(),
-            lastPurchaseAt: FieldValue.serverTimestamp(),
-          });
-        }
+        const result = await applyCustomerBookkeeping(tx, {
+          tenantId,
+          buyer,
+          amountKobo,
+          seat: ledger.seat,
+          hadShadowDecision: Boolean(ledger.shadowOverflow),
+        });
         tx.update(ledgerRef, { bookkeepingApplied: true });
-        // Asked before this sale's stamp lands: only a buyer who was not
-        // already counted can move the tenant closer to its limit.
-        return {
-          newlyActive: !isActiveCustomer(
-            customer.data()?.lastPurchaseAt?.toDate(),
-            new Date()
-          ),
-        };
+        return result;
       }),
 
     checkCustomerLimit: async () => {

@@ -24,14 +24,25 @@ import {
   BILLING_LOCK_PORTAL_MESSAGE,
   isTenantBillingLocked,
 } from "@/lib/billing-lock";
-import type { Location, Plan, Tenant } from "@/types/schemas";
+import { countShadowRefusal } from "@/lib/customer-seats";
+import type { BillingPlan, Location, Plan, Tenant, TenantCustomer } from "@/types/schemas";
 
 const UNAVAILABLE = "This plan isn't available right now. Please try another, or check back later.";
 const FULL =
   "This business isn't accepting new customers right now. Please check back later.";
 
 export type Eligibility =
-  | { ok: true; plan: Plan | null; location: Location | null }
+  | {
+      ok: true;
+      plan: Plan | null;
+      location: Location | null;
+      /**
+       * What this check already read, handed on so the overflow decision
+       * (lib/customer-seats.ts) does not read them again on every sale.
+       */
+      customer: TenantCustomer | null;
+      billingPlan: BillingPlan | null;
+    }
   | { ok: false; status: number; reason: string };
 
 /**
@@ -91,9 +102,11 @@ export async function checkPurchaseEligibility(args: {
   // against customers active in the last 30 days. Anyone who has ever bought
   // from this tenant passes, however long ago; only a brand-new customer can
   // be blocked, and only before they have paid.
-  const existingCustomer = await getTenantCustomer(tenant.id, uid);
+  const [existingCustomer, billingPlan] = await Promise.all([
+    getTenantCustomer(tenant.id, uid),
+    getBillingPlanById(tenant.planId),
+  ]);
   if (!existingCustomer) {
-    const billingPlan = await getBillingPlanById(tenant.planId);
     const maxCustomers = billingPlan?.limits.maxCustomers ?? null;
     if (maxCustomers !== null) {
       const currentCount = await getActiveCustomerCount(tenant.id);
@@ -101,10 +114,12 @@ export async function checkPurchaseEligibility(args: {
         // Not awaited: the refusal is the answer, and the owner's email is
         // housekeeping that must never slow or fail it. Throttled inside.
         void noteCustomerLimitRefusal(tenant.id, maxCustomers, currentCount);
+        // Overflow billing's shadow tally of turned-away buyers. Same deal.
+        void countShadowRefusal(tenant.id);
         return { ok: false, status: 403, reason: FULL };
       }
     }
   }
 
-  return { ok: true, plan, location };
+  return { ok: true, plan, location, customer: existingCustomer, billingPlan: billingPlan ?? null };
 }

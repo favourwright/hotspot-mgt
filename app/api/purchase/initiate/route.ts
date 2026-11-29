@@ -33,6 +33,7 @@ import {
 import { parsePurchaseIntent } from "@/lib/voucher-renewal";
 import { rateLimit } from "@/lib/rate-limit";
 import { runPrePurchaseHook } from "@/lib/decision-hooks";
+import { decideOverflow, seatHoldRef } from "@/lib/customer-seats";
 
 const initiateSchema = z.object({
   tenantSlug: z.string().min(1),
@@ -182,6 +183,19 @@ export async function POST(request: NextRequest) {
     const deviceIp = validation.data.deviceIp ?? null;
     const reference = mintPurchaseReference();
 
+    // Overflow billing, in shadow: within the customer limit or beyond it, and
+    // a seat held if one is free. Recorded only; the split above is unchanged.
+    // Last before the record, so a refused or hooked-out buyer never holds a
+    // seat. Never throws (lib/customer-seats.ts).
+    const shadowOverflow = await decideOverflow({
+      tenantId: tenant.id,
+      billingPlan: eligibility.billingPlan,
+      customer: eligibility.customer,
+      uid: purchaser.uid,
+      priceKobo: plan.price,
+      intent,
+    });
+
     // Written before the charge exists: a charge that later arrives for this reference
     // is checked against this, and a charge for any other reference has no record at all.
     await createPendingPurchase({
@@ -202,6 +216,7 @@ export async function POST(request: NextRequest) {
       // sale to it, so a plan change while the buyer pays is not a mismatch.
       platformFeePercent: tenant.platformFeePercent,
       commissionBasis: "plan",
+      shadowOverflow,
       currency: "NGN",
       payeeReference: division ? tenant.knomadPayeeReference : null,
       bearer,
@@ -232,7 +247,11 @@ export async function POST(request: NextRequest) {
     });
     if (!started.ok || !started.charge.checkoutUrl) {
       // Nothing can be paid without a checkout, so the orphaned record is harmless and
-      // ages out with the rest.
+      // ages out with the rest. A seat held for it is given back now rather than
+      // in half an hour, so it cannot push the next buyer beyond the limit.
+      if (shadowOverflow?.seat === "take") {
+        await seatHoldRef(tenant.id, purchaser.uid).delete().catch(() => undefined);
+      }
       console.error(
         `[initiate] Knomad Pay charge failed for ${reference}: ${
           started.ok ? "no checkout" : `${started.code} ${started.message} (after ${started.attempts} tries)`

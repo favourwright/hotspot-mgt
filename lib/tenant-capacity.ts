@@ -25,7 +25,14 @@ import { AuthError } from "@/lib/auth-helpers";
 import { adminDb } from "@/lib/firebase-admin";
 import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 
-export type CapacityResource = "routers" | "locations" | "hooks" | "webhookEndpoints" | "apiKeys";
+export type CapacityResource =
+  | "routers"
+  | "locations"
+  | "hooks"
+  | "webhookEndpoints"
+  | "apiKeys"
+  /** Customer-limit seats near the limit (lib/customer-seats.ts). */
+  | "customerSeats";
 
 /** An `AuthError`, so every route's existing error mapping returns its status. */
 export class CapacityError extends AuthError {

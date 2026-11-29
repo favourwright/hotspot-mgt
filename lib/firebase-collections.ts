@@ -137,6 +137,13 @@ export const TENANT_COLLECTIONS = {
   // and written by every create of that resource so two creates run one
   // after the other. Holds nothing. See lib/tenant-capacity.ts.
   capacityLocks: (tenantId: string) => `tenants/${tenantId}/capacityLocks`,
+  // A customer-limit seat held for a buyer between checkout and payment, one
+  // per uid (lib/customer-seats.ts). Its own collection because writing the
+  // buyer's customer document before they pay would exempt them from the limit.
+  seatHolds: (tenantId: string) => `tenants/${tenantId}/seatHolds`,
+  // Overflow billing's shadow-phase tallies, one document per Lagos month:
+  // the turned-away buyers a hard cap never shows as sales.
+  overflowShadow: (tenantId: string) => `tenants/${tenantId}/overflowShadow`,
 } as const;
 
 // Helper to get a tenant subcollection reference

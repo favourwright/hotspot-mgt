@@ -30,6 +30,8 @@ const UpdatePlatformConfigSchema = z.object({
    * it on again keeps the original moment.
    */
   requireServerCheckout: z.boolean().optional(),
+  /** Overflow billing: "off" or "shadow" (records, never charges). */
+  overflowBilling: z.enum(["off", "shadow"]).optional(),
   voucherGeneration: z
     .object({
       maxBatchSize: z.number().int().min(1).max(500).optional(),
@@ -94,6 +96,7 @@ export async function PATCH(request: NextRequest) {
           : validation.data.requireServerCheckout
             ? (currentConfig.serverCheckoutRequiredSince ?? new Date())
             : null,
+      overflowBilling: validation.data.overflowBilling ?? currentConfig.overflowBilling,
       voucherGeneration: {
         ...currentConfig.voucherGeneration,
         ...validation.data.voucherGeneration,

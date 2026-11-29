@@ -30,6 +30,7 @@
 
 import { parseDataLimitBytes } from "@/lib/mikrotik";
 import type { CommissionBasis } from "@/lib/charge-authority";
+import type { ShadowOverflow } from "@/lib/customer-seats";
 import { parseRouterExpiryComment } from "@/lib/hotspot-users";
 import type { RenewalModes } from "@/lib/voucher-renewal";
 import { commissionRevenue, revenueEntryId, type RevenueEntry } from "@/lib/platform-revenue";
@@ -102,6 +103,14 @@ export interface Ledger {
     commissionBasis?: CommissionBasis;
   };
   intent: LedgerIntent;
+  /**
+   * Overflow billing's checkout decision (lib/customer-seats.ts), in shadow
+   * mode: copied onto the payment, never charged. `seat` is what bookkeeping
+   * writes to `TenantCustomer.seatHeld`; absent or null leaves it alone.
+   * Absent on ledgers from before it existed.
+   */
+  shadowOverflow?: ShadowOverflow | null;
+  seat?: boolean | null;
   /**
    * Whether this sale may log the buyer's device in, decided once when the
    * ledger is written (see `wantsAutoLogin`). False when the owner switched
@@ -598,6 +607,7 @@ export function paymentDocument(ledger: Ledger): Record<string, unknown> {
     tenantShareKobo: payment.hasSplit ? payment.tenantShareKobo : 0,
     platformFeePercent: payment.platformFeePercent ?? null,
     commissionBasis: payment.commissionBasis ?? null,
+    shadowOverflow: ledger.shadowOverflow ?? null,
     voucherId: ledger.intent.voucherId,
   };
 }

@@ -18,6 +18,7 @@ import { COLLECTIONS } from "@/lib/firebase-collections";
 import { FieldValue } from "firebase-admin/firestore";
 import { newPurchaseReference, type CommissionBasis } from "@/lib/charge-authority";
 import type { PurchaseIntent } from "@/lib/voucher-renewal";
+import type { ShadowOverflow } from "@/lib/customer-seats";
 
 /**
  * How long the checkout is considered current. For display and logging
@@ -53,6 +54,12 @@ export interface PendingPurchase {
    */
   platformFeePercent: number | null;
   commissionBasis: CommissionBasis | null;
+  /**
+   * Overflow billing's decision for this buyer (lib/customer-seats.ts), in
+   * shadow mode: recorded, never charged. Null when overflow billing is off,
+   * the plan has no customer limit, or the record predates it.
+   */
+  shadowOverflow: ShadowOverflow | null;
   currency: "NGN";
   /** The tenant's payee at Knomad Pay the sale was split to; null with no split. */
   payeeReference: string | null;
@@ -116,6 +123,8 @@ function fromStored(d: Record<string, unknown>): PendingPurchase {
     // so "not recorded" reads the same however the record was loaded.
     platformFeePercent: typeof d.platformFeePercent === "number" ? d.platformFeePercent : null,
     commissionBasis: d.commissionBasis === "plan" ? "plan" : null,
+    shadowOverflow:
+      d.shadowOverflow && typeof d.shadowOverflow === "object" ? (d.shadowOverflow as ShadowOverflow) : null,
     createdAt: toDate(d.createdAt),
     expiresAt: toDate(d.expiresAt),
   };

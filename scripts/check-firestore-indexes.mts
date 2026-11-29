@@ -273,6 +273,23 @@ const CASES: Case[] = [
         .limit(1),
   },
   {
+    where: "countSeatsTaken (seats) - overflow billing at checkout",
+    build: (t) =>
+      adminDb
+        .collection(`${t}/customers`)
+        .where("seatHeld", "==", true)
+        .where("lastPurchaseAt", ">=", SOME_DATE),
+    aggregate: { count: AggregateField.count() },
+  },
+  {
+    where: "countSeatsTaken (holds) - overflow billing at checkout",
+    build: (t) =>
+      adminDb
+        .collection(`${t}/seatHolds`)
+        .where("expiresAt", ">", SOME_DATE),
+    aggregate: { count: AggregateField.count() },
+  },
+  {
     where: "GET /api/v1/customers - paged by joinedAt",
     build: (t) =>
       adminDb
