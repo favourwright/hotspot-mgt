@@ -10,6 +10,10 @@ import { Timestamp } from "firebase-admin/firestore";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { createDocCache } from "@/lib/doc-cache";
 import type { FeeBearer } from "@/lib/processing-fees";
+import {
+  nextDisplayPosition,
+  writeDisplayOrder,
+} from "@/lib/display-order-server";
 
 /**
  * Billing plans are a price list: read on every entitlement check, every
@@ -137,6 +141,23 @@ export async function getBillingPlanById(
   });
 }
 
+/**
+ * The list a billing plan's `sortOrder` is a position in: the active plans.
+ * Archived ones are listed after them and never shown to a new tenant, so
+ * they hold no place; one that comes back is put last.
+ */
+function orderedBillingPlans(): FirebaseFirestore.Query {
+  return adminDb
+    .collection(COLLECTIONS.BILLING_PLANS)
+    .where("active", "==", true);
+}
+
+/** One past the last active plan. Every billing plan has a position, so the
+ * null that means "an unplaced list" cannot happen here; 0 is safe if it did. */
+async function lastBillingPosition(): Promise<number> {
+  return (await nextDisplayPosition(orderedBillingPlans())) ?? 0;
+}
+
 export async function createBillingPlan(
   input: CreateBillingPlanInput
 ): Promise<BillingPlan> {
@@ -145,10 +166,12 @@ export async function createBillingPlan(
 
   await ref.set({
     ...input,
+    sortOrder: await lastBillingPosition(),
     createdAt: now,
     updatedAt: now,
     archivedAt: null,
   });
+  invalidateBillingPlan(ref.id);
 
   const created = await ref.get();
   return parseBillingPlanDoc(created);
@@ -158,11 +181,29 @@ export async function updateBillingPlan(
   id: string,
   input: UpdateBillingPlanInput
 ): Promise<void> {
-  await adminDb
-    .collection(COLLECTIONS.BILLING_PLANS)
-    .doc(id)
-    .update({ ...input, updatedAt: new Date() });
+  const ref = adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id);
+
+  // Switching "Selectable by new tenants" back on is a restore by another
+  // name, so it gets the same place a restore does: last.
+  let reactivated: { sortOrder: number } | Record<string, never> = {};
+  if (input.active === true) {
+    const current = await ref.get();
+    if (current.get("active") === false) {
+      reactivated = { sortOrder: await lastBillingPosition() };
+    }
+  }
+
+  await ref.update({ ...input, ...reactivated, updatedAt: new Date() });
   invalidateBillingPlan(id);
+}
+
+/**
+ * Put the active plans in the order of `ids`, which must name every active
+ * plan exactly once. Throws `StaleOrderError` when it does not.
+ */
+export async function reorderBillingPlans(ids: readonly string[]): Promise<void> {
+  await writeDisplayOrder(orderedBillingPlans(), ids);
+  for (const id of ids) invalidateBillingPlan(id);
 }
 
 /** Soft-delete - marks inactive, never a real Firestore delete. Used when
@@ -213,6 +254,7 @@ export async function restoreBillingPlan(id: string): Promise<void> {
   await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id).update({
     active: true,
     archivedAt: null,
+    sortOrder: await lastBillingPosition(),
     updatedAt: new Date(),
   });
   invalidateBillingPlan(id);

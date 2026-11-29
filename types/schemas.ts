@@ -119,6 +119,13 @@ export const PlanSchema = z.object({
   mikrotikProfile: z.string().min(1),
   active: z.boolean(),
   sameCredentials: z.boolean().optional().default(true), // whether username and password should be the same
+  /**
+   * Position among its location's plans, 0 first, set by the owner dragging
+   * the plans table. Absent on plans no one has placed yet, which sort after
+   * the placed ones, cheapest first. Read through `sortPlans`
+   * (lib/display-order.ts), never a Firestore orderBy, which would drop them.
+   */
+  sortOrder: z.number().int().nullable().optional(),
   createdAt: z.date(),
 });
 
@@ -520,6 +527,12 @@ export const BillingPlanSchema = z.object({
   // plain text with no link. Irrelevant (but harmless) on any other model.
   contactUrl: z.string().nullable().default(null),
   active: z.boolean().default(true), // selectable by new tenants
+  /**
+   * Position on the pricing page and in onboarding, 0 first, among the
+   * active plans only. Set by dragging the superadmin table, never typed:
+   * the create and update inputs below leave it out, and the server places a
+   * new or reactivated plan last (lib/billing-plans.ts).
+   */
   sortOrder: z.number().int().default(0),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -535,6 +548,8 @@ export const CreateBillingPlanInputSchema = BillingPlanSchema.omit({
   createdAt: true,
   updatedAt: true,
   archivedAt: true,
+  // The server owns the position; see the field above.
+  sortOrder: true,
 });
 export const UpdateBillingPlanInputSchema = CreateBillingPlanInputSchema.partial();
 

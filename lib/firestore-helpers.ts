@@ -1,4 +1,5 @@
 import { startOfMonthInDisplayZone, startOfTodayInDisplayZone } from "@/lib/utils";
+import { sortPlans } from "@/lib/display-order";
 import {
   AggregateField,
   DocumentSnapshot,
@@ -276,8 +277,11 @@ export async function getTenantPlans(
     query = query.where("locationId", "==", locationId) as FirebaseFirestore.Query;
   }
 
+  // The query's createdAt order is only there for its index; what callers
+  // get is the owner's order (lib/display-order.ts), sorted here because a
+  // Firestore orderBy on sortOrder would drop every plan not yet placed.
   const snapshot = await query.get();
-  return parsePlans(snapshot.docs);
+  return sortPlans(parsePlans(snapshot.docs));
 }
 
 /**

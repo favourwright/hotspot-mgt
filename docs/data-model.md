@@ -83,13 +83,16 @@ reset has to clear the router's counters too, is in
   features: { customBranding, prioritySupport },   // API access is the `api-access` addon
   featureList: string[],    // marketing bullets shown on the onboarding card
   badge: string | null,     // e.g. "Most Popular"
-  active, sortOrder,
+  active,
+  sortOrder,                // position among the active plans; server-owned, see below
   createdAt, updatedAt, archivedAt,
 }
 ```
 This is the platform's own product catalog - what a tenant pays the *platform*, completely separate from what a tenant charges *their own customers* for vouchers (that's the unrelated `Plan` schema below - same English word, two different concepts in this codebase; always say "BillingPlan" for this one).
 
 Full superadmin CRUD exists over this collection (`lib/billing-plans.ts`, `app/api/superadmin/billing-plans/`). Deleting one is smart, not a plain delete: if no tenant currently references that plan's `id`, it's permanently removed; if any tenant does, it's archived instead (`active: false`, kept in the database) - because a tenant's `Tenant.planId` pointing at a now-nonexistent document would be a dangling reference. `archivedAt`/`active: false` is the *only* soft-delete mechanism - there is deliberately no hard delete path for a plan still in use.
+
+`sortOrder` orders the pricing page, onboarding and the change-plan dialog. It is set only by dragging the superadmin table (`PUT /api/superadmin/billing-plans/order`); the create and update inputs leave it out. It is a position among the **active** plans: archived ones hold no place, and a plan that is created, restored, or switched back to "Selectable by new tenants" goes last.
 
 `maxRouters` and `maxLocations` are checked when a router or location is created (`lib/plan-resource-limit-check.ts`) and count every document, active or not. `limits` is read **live** at enforcement time (not snapshotted, unlike pricing above) - if a superadmin tightens a plan's `maxCustomers` after tenants are already on it, that change takes effect immediately for all of them. The asymmetry (pricing snapshotted, limits live) is intentional: price changes shouldn't retroactively apply, but what you're entitled to under a given plan should always reflect the plan's current real definition.
 
@@ -158,6 +161,7 @@ The schema permits many locations per router, but **the relationship is enforced
   id, locationId, locationName, name, price, duration,
   routerDurationValue, routerDurationUnit: "h"|"d",
   dataLimit, sharedUsers, mikrotikProfile, active, sameCredentials,
+  sortOrder?,   // position among its location's plans; absent = never placed
   createdAt,
 }
 ```
@@ -180,6 +184,16 @@ number is part of what the customer is paying for. A plan backfills itself
 the next time an owner saves it - and an edit made while the router is
 unreachable keeps the stored value instead of clearing it, since an empty
 profile list is "we could not ask", not "there is no limit".
+
+`sortOrder` is the plan's place in the list customers see, set by the owner
+dragging rows on the Plans page. It is a position **within the plan's
+location**, inactive plans included (switching one off and on keeps its
+place), written 0..n-1 for the whole location at once by
+`PUT /api/admin/plans/order`. Plans from before ordering existed have none;
+they sort after the placed ones, cheapest first, and a new plan stays unplaced
+too until the location is first reordered, after which it goes last. Every
+reader sorts in memory through `sortPlans` (`lib/display-order.ts`), never
+with a Firestore `orderBy`, which would drop the unplaced plans entirely.
 
 ### `Voucher`
 

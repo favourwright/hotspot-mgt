@@ -3,6 +3,7 @@ import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { parsePlans } from "@/lib/firestore-helpers";
 import { createDocCache } from "@/lib/doc-cache";
 import { Plan } from "@/types/schemas";
+import { sortPlans } from "@/lib/display-order";
 
 /**
  * A tenant's sellable plans, which is the one query every public page runs.
@@ -36,7 +37,9 @@ export async function getCachedActivePlans(tenantId: string): Promise<Plan[]> {
       .collection(TENANT_COLLECTIONS.plans(tenantId))
       .where("active", "==", true)
       .get();
-    return parsePlans(snapshot.docs);
+    // In the owner's order: the storefront and the portal both list them
+    // as they come, per location.
+    return sortPlans(parsePlans(snapshot.docs));
   });
 }
 

@@ -1,7 +1,22 @@
 "use client"
 
-import { useState } from "react"
-import { usePlans, useTogglePlan, useDeletePlan } from "@/hooks/use-plans"
+import { useCallback, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import {
+  PLANS_QUERY_KEY,
+  usePlans,
+  useTogglePlan,
+  useDeletePlan,
+} from "@/hooks/use-plans"
+import { useOrderSave } from "@/hooks/use-order-save"
+import { plansService } from "@/services/admin-service"
+import { applyDisplayOrder, sortPlans } from "@/lib/display-order"
+import {
+  SortableHeadCell,
+  SortableTableBody,
+  SortableTableRow,
+} from "@/components/system/sortable-table"
+import { OrderSaveStatus } from "@/components/system/order-save-status"
 import { useAuthStore } from "@/stores/auth-store"
 import { PlanDialog } from "./plan-dialog"
 import { formatDeviceCount } from "@/lib/utils"
@@ -28,7 +43,6 @@ import {
 } from "@/components/system/dropdown-menu"
 import {
   Table,
-  TableBody,
   TableCell,
   TableHead,
   TableHeader,
@@ -36,6 +50,7 @@ import {
 } from "@/components/ui/table"
 import {
   SurfaceCard,
+  SurfaceCardAction,
   SurfaceCardContent,
   SurfaceCardDescription,
   SurfaceCardHeader,
@@ -92,6 +107,7 @@ export function PlansTable({
   // every mutation below invalidates this query, which refetches just this
   // list in the background, no full page reload needed.
   const { data: plans = initialPlans } = usePlans(undefined, initialPlans)
+  const queryClient = useQueryClient()
   const locations = initialLocations
   const { userRole } = useAuthStore()
   const isSuperAdmin = userRole === "superadmin"
@@ -188,8 +204,46 @@ export function PlansTable({
     return `₦${(kobo / 100).toFixed(2)}`
   }
 
-  const filteredPlans =
+  // In the order customers see them (lib/display-order.ts), which is per
+  // location - the same list the drag below rearranges.
+  const filteredPlans = sortPlans(
     plans.filter((plan) => plan.locationId === effectiveLocationId)
+  )
+  const orderedIds = filteredPlans.map((plan) => plan.id)
+  const canReorder = !isSuperAdmin && filteredPlans.length > 1
+
+  const applyOrder = useCallback(
+    (ids: string[]) => {
+      // A background refetch landing now would put the old order back.
+      void queryClient.cancelQueries({ queryKey: PLANS_QUERY_KEY })
+      queryClient.setQueryData<Plan[]>(PLANS_QUERY_KEY, (current) =>
+        current ? applyDisplayOrder(current, ids) : current
+      )
+    },
+    [queryClient]
+  )
+  const saveOrder = useCallback(
+    (ids: string[]) => {
+      // From the plans themselves, not the location picker: an Undo pressed
+      // after switching location still belongs to the location it undoes.
+      const locationId = queryClient
+        .getQueryData<Plan[]>(PLANS_QUERY_KEY)
+        ?.find((plan) => plan.id === ids[0])?.locationId
+      if (!locationId) return Promise.reject(new Error("That plan is gone. Refresh and try again."))
+      return plansService.reorder(locationId, ids)
+    },
+    [queryClient]
+  )
+  const refetchPlans = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY }),
+    [queryClient]
+  )
+  const order = useOrderSave({
+    apply: applyOrder,
+    save: saveOrder,
+    onStale: refetchPlans,
+  })
+
   const currentLocation = locations.find(
     (loc) => loc.id === effectiveLocationId
   )
@@ -283,7 +337,15 @@ export function PlansTable({
           </SurfaceCardTitle>
           <SurfaceCardDescription>
             {filteredPlans.length} {filteredPlans.length === 1 ? "plan" : "plans"}
+            {canReorder &&
+              ". Drag a plan by its grip to set the order customers see. Inactive plans keep their place."}
           </SurfaceCardDescription>
+          <SurfaceCardAction>
+            <OrderSaveStatus
+              status={order.status}
+              onUndo={() => order.undo(orderedIds)}
+            />
+          </SurfaceCardAction>
         </SurfaceCardHeader>
         <SurfaceCardContent>
           {currentLocation?.active === false && filteredPlans.length > 0 && (
@@ -336,6 +398,7 @@ export function PlansTable({
             <Table>
               <TableHeader>
                 <TableRow>
+                  <SortableHeadCell />
                   <TableHead>Plan Name</TableHead>
                   <TableHead>Price</TableHead>
                   <TableHead>Duration</TableHead>
@@ -348,9 +411,14 @@ export function PlansTable({
                   )}
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <SortableTableBody
+                items={filteredPlans}
+                getLabel={(plan) => plan.name}
+                onReorder={(ids) => order.reorder(ids, orderedIds)}
+                disabled={!canReorder}
+              >
                 {filteredPlans.map((plan) => (
-                <TableRow key={plan.id}>
+                <SortableTableRow key={plan.id} id={plan.id} label={plan.name}>
                   <TableCell className="font-medium">{plan.name}</TableCell>
                   <TableCell>{formatPrice(plan.price)}</TableCell>
                   <TableCell>{plan.duration}</TableCell>
@@ -411,9 +479,9 @@ export function PlansTable({
                       </DropdownMenu>
                     </TableCell>
                   )}
-                </TableRow>
+                </SortableTableRow>
                 ))}
-              </TableBody>
+              </SortableTableBody>
             </Table>
           )}
         </SurfaceCardContent>

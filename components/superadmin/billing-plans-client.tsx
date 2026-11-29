@@ -1,12 +1,13 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { Addon, BillingPlan } from "@/types/schemas"
 import { PLAN_CARD_LIMITS, allowanceNoun, type PlanCardLimitKey } from "@/lib/plan-limit-catalog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/system/button"
 import {
   SurfaceCard,
+  SurfaceCardAction,
   SurfaceCardContent,
   SurfaceCardDescription,
   SurfaceCardHeader,
@@ -22,7 +23,6 @@ import {
 import { PageHeader } from "@/components/system/page-header"
 import {
   Table,
-  TableBody,
   TableCell,
   TableHead,
   TableHeader,
@@ -56,6 +56,16 @@ import {
   Users,
 } from "lucide-react"
 import { auth } from "@/lib/firebase"
+import { apiClient } from "@/lib/api-client"
+import { applyDisplayOrder, sortByDisplayOrder } from "@/lib/display-order"
+import { useOrderSave } from "@/hooks/use-order-save"
+import {
+  SortableHeadCell,
+  SortableSpacerCell,
+  SortableTableBody,
+  SortableTableRow,
+} from "@/components/system/sortable-table"
+import { OrderSaveStatus } from "@/components/system/order-save-status"
 import { BillingPlanDialog } from "@/components/superadmin/billing-plan-dialog"
 
 interface BillingPlansClientProps {
@@ -138,7 +148,36 @@ export function BillingPlansClient({
   const [deleteTarget, setDeleteTarget] = useState<BillingPlan | null>(null)
   const [loadingId, setLoadingId] = useState<string | null>(null)
 
-  const sorted = [...plans].sort((a, b) => a.sortOrder - b.sortOrder)
+  // Active plans in the order businesses see them, then the archived ones,
+  // which hold no place in it (types/schemas.ts, BillingPlanSchema.sortOrder).
+  const byName = (a: BillingPlan, b: BillingPlan) => a.name.localeCompare(b.name)
+  const ordered = sortByDisplayOrder(plans.filter((p) => p.active), byName)
+  const archived = sortByDisplayOrder(plans.filter((p) => !p.active), byName)
+  const orderedIds = ordered.map((p) => p.id)
+
+  const applyOrder = useCallback(
+    (ids: string[]) => setPlans((prev) => applyDisplayOrder(prev, ids)),
+    []
+  )
+  const saveOrder = useCallback(
+    (ids: string[]) => apiClient.put("/api/superadmin/billing-plans/order", { ids }),
+    []
+  )
+  const refetchPlans = useCallback(async () => {
+    try {
+      const response: { data: BillingPlan[] } = await apiClient.get(
+        "/api/superadmin/billing-plans"
+      )
+      setPlans(response.data)
+    } catch {
+      // The error toast already told them to refresh.
+    }
+  }, [])
+  const order = useOrderSave({
+    apply: applyOrder,
+    save: saveOrder,
+    onStale: refetchPlans,
+  })
 
   const handleCreate = () => {
     setDialogMode("create")
@@ -242,6 +281,78 @@ export function BillingPlansClient({
     }
   }
 
+  // One row's cells, shared by the ordered rows and the archived ones below.
+  const planCells = (plan: BillingPlan) => (
+    <>
+      <TableCell className="font-medium">
+        {plan.name}
+        {plan.badge && (
+          <Badge variant="secondary" className="ml-2 text-xs">
+            {plan.badge}
+          </Badge>
+        )}
+      </TableCell>
+      <TableCell className="text-sm text-muted-foreground capitalize">
+        {plan.billingModel}
+      </TableCell>
+      <TableCell className="text-sm">
+        {pricingSummary(plan)}
+      </TableCell>
+      <TableCell className="text-xs text-muted-foreground">
+        <LimitsSummary plan={plan} />
+      </TableCell>
+      <TableCell>
+        <Badge variant={plan.active ? "default" : "secondary"}>
+          {plan.active ? "Active" : "Archived"}
+        </Badge>
+      </TableCell>
+      <TableCell className="text-right">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                disabled={loadingId === plan.id}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            }
+          />
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => handleEdit(plan)}>
+              Edit
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {plan.active ? (
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => setDeleteTarget(plan)}
+              >
+                Delete
+              </DropdownMenuItem>
+            ) : (
+              <>
+                <DropdownMenuItem
+                  onClick={() => handleRestore(plan)}
+                >
+                  Restore
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setDeleteTarget(plan)}
+                >
+                  Delete Permanently
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TableCell>
+    </>
+  )
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -260,10 +371,18 @@ export function BillingPlansClient({
           <SurfaceCardTitle>Billing plans</SurfaceCardTitle>
           <SurfaceCardDescription>
             {plans.length} {plans.length === 1 ? "plan" : "plans"}
+            {ordered.length > 1 &&
+              ". Drag a plan by its grip to set the order on the pricing page and in onboarding."}
           </SurfaceCardDescription>
+          <SurfaceCardAction>
+            <OrderSaveStatus
+              status={order.status}
+              onUndo={() => order.undo(orderedIds)}
+            />
+          </SurfaceCardAction>
         </SurfaceCardHeader>
         <SurfaceCardContent>
-          {sorted.length === 0 ? (
+          {plans.length === 0 ? (
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -279,6 +398,7 @@ export function BillingPlansClient({
             <Table>
               <TableHeader>
                 <TableRow>
+                  <SortableHeadCell />
                   <TableHead>Name</TableHead>
                   <TableHead>Model</TableHead>
                   <TableHead>Pricing</TableHead>
@@ -287,78 +407,23 @@ export function BillingPlansClient({
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
-                {sorted.map((plan) => (
+              <SortableTableBody
+                items={ordered}
+                getLabel={(plan) => plan.name}
+                onReorder={(ids) => order.reorder(ids, orderedIds)}
+              >
+                {ordered.map((plan) => (
+                  <SortableTableRow key={plan.id} id={plan.id} label={plan.name}>
+                    {planCells(plan)}
+                  </SortableTableRow>
+                ))}
+                {archived.map((plan) => (
                   <TableRow key={plan.id}>
-                    <TableCell className="font-medium">
-                      {plan.name}
-                      {plan.badge && (
-                        <Badge variant="secondary" className="ml-2 text-xs">
-                          {plan.badge}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground capitalize">
-                      {plan.billingModel}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {pricingSummary(plan)}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <LimitsSummary plan={plan} />
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={plan.active ? "default" : "secondary"}>
-                        {plan.active ? "Active" : "Archived"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-8"
-                              disabled={loadingId === plan.id}
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          }
-                        />
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onClick={() => handleEdit(plan)}>
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          {plan.active ? (
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setDeleteTarget(plan)}
-                            >
-                              Delete
-                            </DropdownMenuItem>
-                          ) : (
-                            <>
-                              <DropdownMenuItem
-                                onClick={() => handleRestore(plan)}
-                              >
-                                Restore
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() => setDeleteTarget(plan)}
-                              >
-                                Delete Permanently
-                              </DropdownMenuItem>
-                            </>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
+                    <SortableSpacerCell />
+                    {planCells(plan)}
                   </TableRow>
                 ))}
-              </TableBody>
+              </SortableTableBody>
             </Table>
           )}
         </SurfaceCardContent>

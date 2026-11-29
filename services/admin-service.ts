@@ -58,6 +58,11 @@ export const plansService = {
   delete: async (id: string): Promise<void> => {
     await apiClient.delete(`/api/admin/plans/${id}`);
   },
+
+  /** Every plan at one location, first to last. 409 if that list changed. */
+  reorder: async (locationId: string, ids: string[]): Promise<void> => {
+    await apiClient.put("/api/admin/plans/order", { locationId, ids });
+  },
 };
 
 // Stats

@@ -330,6 +330,14 @@ const CASES: Case[] = [
     where: "getCachedActivePlans - storefront and captive portal",
     build: (t) => adminDb.collection(`${t}/plans`).where("active", "==", true),
   },
+  {
+    where: "lib/plan-order.ts - a location's plans, to reorder them or place a new one",
+    build: (t) => adminDb.collection(`${t}/plans`).where("locationId", "==", NEVER),
+  },
+  {
+    where: "lib/billing-plans.ts orderedBillingPlans - reorder, and placing a new or restored plan",
+    build: () => adminDb.collection(COLLECTIONS.BILLING_PLANS).where("active", "==", true),
+  },
 
   // --- locations and routers --------------------------------------------
   {

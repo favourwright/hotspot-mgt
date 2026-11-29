@@ -85,7 +85,6 @@ interface FormState {
   featureList: string
   badge: string
   active: boolean
-  sortOrder: string
   contactUrl: string
 }
 
@@ -116,7 +115,6 @@ const EMPTY_FORM: FormState = {
   featureList: "",
   badge: "",
   active: true,
-  sortOrder: "0",
   contactUrl: "",
 }
 
@@ -153,7 +151,6 @@ function planToForm(plan: BillingPlan): FormState {
     featureList: plan.featureList.join("\n"),
     badge: plan.badge ?? "",
     active: plan.active,
-    sortOrder: String(plan.sortOrder),
     contactUrl: plan.contactUrl ?? "",
   }
 }
@@ -256,7 +253,6 @@ export function BillingPlanDialog({
           .filter(Boolean),
         badge: form.badge.trim() || null,
         active: form.active,
-        sortOrder: Number(form.sortOrder || 0),
         contactUrl: form.contactUrl.trim() || null,
       }
 
@@ -623,24 +619,15 @@ export function BillingPlanDialog({
                 rows={4}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Badge</Label>
-                <Input
-                  value={form.badge}
-                  onChange={(e) => update("badge", e.target.value)}
-                  placeholder="Most Popular"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Sort Order</Label>
-                <Input
-                  type="number"
-                  value={form.sortOrder}
-                  onChange={(e) => update("sortOrder", e.target.value)}
-                  placeholder="e.g. 1"
-                />
-              </div>
+            {/* No sort order field: plans are put in order by dragging them
+                on the Billing plans table, and a new one goes last. */}
+            <div className="space-y-1.5">
+              <Label>Badge</Label>
+              <Input
+                value={form.badge}
+                onChange={(e) => update("badge", e.target.value)}
+                placeholder="Most Popular"
+              />
             </div>
             {/* Its own row, justified like the Features and Limits switches
                 -- a toggle under a text label in a grid column reads as a

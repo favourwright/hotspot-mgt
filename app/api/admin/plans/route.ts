@@ -8,6 +8,8 @@ import {
   TENANT_SLUG_HEADER,
 } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
+import { getTenantPlans } from "@/lib/firestore-helpers";
+import { nextPlanPosition } from "@/lib/plan-order";
 import { z } from "zod";
 
 const createPlanSchema = z.object({
@@ -39,34 +41,9 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const locationId = searchParams.get("locationId");
 
-    let query = adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).orderBy("createdAt", "desc");
-
-    if (locationId) {
-      query = query.where("locationId", "==", locationId) as FirebaseFirestore.Query;
-    }
-
-    const plansSnapshot = await query.get();
-
-    const plans = plansSnapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        locationId: data.locationId,
-        locationName: data.locationName,
-        name: data.name,
-        price: data.price,
-        duration: data.duration,
-        routerDurationValue: data.routerDurationValue,
-        routerDurationUnit: data.routerDurationUnit,
-        dataLimit: data.dataLimit,
-        sharedUsers: data.sharedUsers ?? null,
-        mikrotikProfile: data.mikrotikProfile,
-        active: data.active,
-        sameCredentials: data.sameCredentials ?? true,
-        createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
-        updatedAt: data.updatedAt?.toDate?.()?.toISOString() || new Date().toISOString(),
-      };
-    });
+    // The same reader, and so the same order, as the server-rendered page
+    // and everything customers see: the owner's order (lib/display-order.ts).
+    const plans = await getTenantPlans(tenantId, locationId ?? undefined);
 
     return NextResponse.json({
       success: true,
@@ -103,9 +80,14 @@ export async function POST(request: NextRequest) {
 
     const planData = validationResult.data;
 
+    // Last in its location's order, or unplaced if the owner has never
+    // reordered that location (lib/plan-order.ts).
+    const sortOrder = await nextPlanPosition(tenantId, planData.locationId);
+
     // Create plan document
     const planRef = await adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).add({
       ...planData,
+      ...(sortOrder === null ? {} : { sortOrder }),
       // Explicit null rather than the undefined Zod leaves behind: the Admin
       // SDK rejects an undefined field value outright.
       sharedUsers: planData.sharedUsers ?? null,

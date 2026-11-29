@@ -8,7 +8,7 @@ export const GET = publicApi(
   {
     scope: "plans:read",
     summary: "List plans",
-    description: "Every plan, newest first. Not paged: a business has a handful.",
+    description: "Every plan, in the order the business shows them to customers: by location as arranged on its Plans page, then cheapest first for any not yet arranged. Not paged: a business has a handful.",
     query: z.object({
       locationId: z.string().optional().describe("Only plans sold at this location"),
     }),
