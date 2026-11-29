@@ -125,6 +125,19 @@ for (const entry of EMAIL_CATALOG) {
 {
   const rendered = renderEmail("platform.daily_digest", { tenant_breakdown: [] });
   if (!rendered?.text.includes("No sales yesterday.")) fail("list: empty list has no empty text");
+  if (!rendered?.text.includes("Nothing needs attention.")) fail("list: empty attention has no empty text");
+  // An unlabelled row spans the panel instead of sitting in the value cell.
+  if (!rendered?.html.includes('colspan="2"')) fail("list: unlabelled row not full width");
+}
+{
+  const rows = renderEmail("platform.daily_digest", {
+    attention: [["Routers offline", "2"], ["Tenant suspended", "1"]],
+  });
+  if (!rows?.text.includes("Routers offline: 2\nTenant suspended: 1")) fail("attention: not one row per item");
+  // A failed scan is a sentence in place of the rows, never the all-clear.
+  const failed = renderEmail("platform.daily_digest", { attention: "Could not be checked" });
+  if (!failed?.text.includes("Could not be checked")) fail("attention: failure sentence missing");
+  if (failed?.text.includes("Nothing needs attention.")) fail("attention: failed scan read as all clear");
 }
 
 // The switch reading rules in lib/email-switches.ts.

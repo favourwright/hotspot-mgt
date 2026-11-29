@@ -1096,7 +1096,7 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
   let platformGross = 0;
   let platformRevenue = 0;
   const platformRows: Array<{ name: string; count: number; gross: number }> = [];
-  const attention: string[] = [];
+  const attention: [string, string][] = [];
 
   for (const tenant of await activeTenants()) {
     try {
@@ -1195,9 +1195,7 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
         .map((r): [string, string] => [r.name, salesSummary(r.count, r.gross)]),
       attention: attentionFailed
         ? "Could not be checked - the scan failed. Check the superadmin dashboard directly."
-        : attention.length
-          ? attention.join(" | ")
-          : "Nothing needs attention.",
+        : attention,
     });
   } catch (error) {
     errors.push(`platform digest: ${String(error)}`);
@@ -1244,15 +1242,16 @@ async function sellingTenantIds(): Promise<string[]> {
  * What is currently wrong across the platform.
  *
  * Counts rather than lists: a digest is a prompt to go and look, not the
- * place to resolve anything. Each line names where to look.
+ * place to resolve anything. Each `[what, count]` pair is one row of the
+ * email, and names where to look.
  *
  * Every query here is a `count()` aggregation, which bills one read rather
  * than one per document. That matters: this platform has already taken
  * itself down once by exhausting the daily read quota with unbounded
  * queries over tiny collections.
  */
-async function platformAttention(): Promise<string[]> {
-  const out: string[] = [];
+async function platformAttention(): Promise<[string, string][]> {
+  const out: [string, string][] = [];
 
   const failedVouchers = await adminDb
     .collectionGroup("vouchers")
@@ -1261,7 +1260,7 @@ async function platformAttention(): Promise<string[]> {
     .get();
   const failed = failedVouchers.data().count;
   if (failed > 0) {
-    out.push(`${failed} voucher${failed === 1 ? "" : "s"} failed on the router`);
+    out.push([`Voucher${failed === 1 ? "" : "s"} failed on the router`, String(failed)]);
   }
 
   const offlineRouters = await adminDb
@@ -1271,7 +1270,7 @@ async function platformAttention(): Promise<string[]> {
     .get();
   const offline = offlineRouters.data().count;
   if (offline > 0) {
-    out.push(`${offline} router${offline === 1 ? "" : "s"} offline`);
+    out.push([`Router${offline === 1 ? "" : "s"} offline`, String(offline)]);
   }
 
   const suspended = await adminDb
@@ -1280,7 +1279,7 @@ async function platformAttention(): Promise<string[]> {
     .count()
     .get();
   const n = suspended.data().count;
-  if (n > 0) out.push(`${n} tenant${n === 1 ? "" : "s"} suspended`);
+  if (n > 0) out.push([`Tenant${n === 1 ? "" : "s"} suspended`, String(n)]);
 
   return out;
 }

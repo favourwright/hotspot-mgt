@@ -19,7 +19,10 @@ const SAMPLES: Record<string, unknown> = {
   addons_url: `${BASE}/sample-hub/admin/addons`,
   admin_url: `${BASE}/sample-hub/admin`,
   amount: "₦2,500.00",
-  attention: "1 voucher in the failed queue | 1 payment under review",
+  attention: [
+    ["Voucher failed on the router", "1"],
+    ["Routers offline", "2"],
+  ],
   bank_name: "Sample Bank",
   billing_note: "₦3,000.00 a month, charged monthly.",
   billing_url: `${BASE}/sample-hub/admin/settings`,

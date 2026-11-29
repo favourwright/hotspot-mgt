@@ -100,10 +100,15 @@ function renderBlock(b: ExpandedBlock): string {
 
   if (b.kind === "rows") {
     const rows = b.rows
-      .map(
-        ([label, value], i) =>
-          `<tr><td class="muted" style="font-size:14px;line-height:1.6;color:${C.muted};padding-bottom:${i === b.rows.length - 1 ? 0 : 10}px;white-space:nowrap;padding-right:16px;">${label}</td><td class="fg" align="right" style="font-size:14px;line-height:1.6;color:${C.fg};font-weight:600;padding-bottom:${i === b.rows.length - 1 ? 0 : 10}px;">${value}</td></tr>`
-      )
+      .map(([label, value], i) => {
+        const pad = i === b.rows.length - 1 ? 0 : 10;
+        // An unlabelled row is a sentence ("No sales yesterday."), not a
+        // figure: full width and left-aligned, not squeezed to the right.
+        if (!label) {
+          return `<tr><td colspan="2" class="muted" style="font-size:14px;line-height:1.6;color:${C.muted};padding-bottom:${pad}px;">${value}</td></tr>`;
+        }
+        return `<tr><td class="muted" style="font-size:14px;line-height:1.6;color:${C.muted};padding-bottom:${pad}px;white-space:nowrap;padding-right:16px;">${label}</td><td class="fg" align="right" style="font-size:14px;line-height:1.6;color:${C.fg};font-weight:600;padding-bottom:${pad}px;">${value}</td></tr>`;
+      })
       .join("");
     return panel(
       eyebrow(b.title) +
@@ -914,7 +919,12 @@ const DEFS: Def[] = [
     heading: "Yesterday on the platform",
     lead: `What every tenant did on ${EM("period")}, and anything still waiting on you.`,
     blocks: [
-      { kind: "callout", tone: "normal", text: "Needs attention: {{attention}}" },
+      {
+        kind: "list",
+        title: "Needs attention",
+        variable: "attention",
+        empty: "Nothing needs attention.",
+      },
       {
         kind: "rows",
         title: "Totals",

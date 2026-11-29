@@ -963,8 +963,12 @@ export async function notifyPlatformDailyDigest(params: {
   tenantCount: number;
   /** One `[tenant, summary]` row per tenant that sold something. */
   tenantBreakdown: [string, string][];
-  /** What needs a human, already formatted. "Nothing" when all is well. */
-  attention: string;
+  /**
+   * What needs a human: one `[what, count]` row each, empty when all is
+   * well. A string is a sentence shown in place of the rows, for when the
+   * scan itself failed and an empty list would claim all is well.
+   */
+  attention: [string, string][] | string;
 }): Promise<void> {
   await sendEmail("platform.daily_digest", {
     to: await platformRecipients(),
