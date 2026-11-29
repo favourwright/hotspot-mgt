@@ -72,6 +72,34 @@ export function pendingMismatch(
 }
 
 /**
+ * Why a sale's commission rate is what it is. Only `plan` exists today: the
+ * tenant's own `platformFeePercent`. Stored per sale so that a later basis
+ * (overflow, docs/plans/overflow-billing.md) is a value, not a recomputation.
+ */
+export type CommissionBasis = "plan";
+
+/**
+ * The commission terms a sale is held to: the ones written on its checkout
+ * record, never the tenant's terms at the time the payment lands.
+ *
+ * Reading the tenant again at verify used to raise a false split-mismatch
+ * alert for any sale that crossed a plan change: initiate split it at the old
+ * rate, verify expected the new one. A record written before the rate was
+ * stored on it, or a sale with no record at all (legacy, or a review
+ * override), falls back to the tenant's current rate, as before.
+ */
+export function agreedCommission(
+  pending: { platformFeePercent?: number | null; commissionBasis?: CommissionBasis | null } | null,
+  tenantPlatformFeePercent: number
+): { platformFeePercent: number; commissionBasis: CommissionBasis } {
+  const stored = pending?.platformFeePercent;
+  if (typeof stored === "number" && Number.isFinite(stored)) {
+    return { platformFeePercent: stored, commissionBasis: pending?.commissionBasis ?? "plan" };
+  }
+  return { platformFeePercent: tenantPlatformFeePercent, commissionBasis: "plan" };
+}
+
+/**
  * A server-minted reference: `hs_<millis>_<16 hex>`. Same shape as the
  * browser-made ones it replaces, because paging in lib/transactions.ts
  * splits payment ids on the **first** underscore. Hex, so the suffix itself

@@ -111,7 +111,7 @@ import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { getPendingPurchase } from "@/lib/pending-purchases";
 import { emitVoucherEvents } from "@/lib/webhooks";
 import { invalidateTenantStats } from "@/lib/stats-invalidate";
-import { chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
+import { agreedCommission, chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
 import { UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
 
 export interface FulfilRequest {
@@ -395,6 +395,11 @@ export async function fulfilVoucherPurchase(
     );
   }
 
+  // The rate the sale was split at, from its checkout record. Never the
+  // tenant's rate now: a plan change while the buyer was paying would read
+  // as a mismatch, and later the overflow rate is per sale, not per tenant.
+  const commission = agreedCommission(pending, tenantData.platformFeePercent);
+
   if (paymentData.split) {
     // The same rule checkout split it with (`saleShares`), from what the buyer
     // agreed to: worked out by the function that sent the split, never a second
@@ -403,7 +408,7 @@ export async function fulfilVoucherPurchase(
       amountKobo: paymentData.amount,
       priceKobo: pending?.priceKobo ?? plan.price,
       feeKobo: pending?.feeKobo ?? expectedFee,
-      platformFeePercent: tenantData.platformFeePercent,
+      platformFeePercent: commission.platformFeePercent,
       bearer: pending?.bearer ?? (await resolveFeeBearer(tenantData.planId)),
     });
     const actualTenantShare = paymentData.split.tenantShareKobo;
@@ -545,6 +550,8 @@ export async function fulfilVoucherPurchase(
       platformShareKobo: paymentData.split?.platformShareKobo ?? null,
       tenantShareKobo: paymentData.split?.tenantShareKobo ?? null,
       hasSplit: Boolean(paymentData.split),
+      platformFeePercent: commission.platformFeePercent,
+      commissionBasis: commission.commissionBasis,
     },
     intent,
     autoLoginWanted: wantsAutoLogin({

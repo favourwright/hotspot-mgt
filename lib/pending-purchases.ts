@@ -16,7 +16,7 @@ import { randomBytes } from "crypto";
 import { adminDb } from "@/lib/firebase-admin";
 import { COLLECTIONS } from "@/lib/firebase-collections";
 import { FieldValue } from "firebase-admin/firestore";
-import { newPurchaseReference } from "@/lib/charge-authority";
+import { newPurchaseReference, type CommissionBasis } from "@/lib/charge-authority";
 import type { PurchaseIntent } from "@/lib/voucher-renewal";
 
 /**
@@ -45,6 +45,14 @@ export interface PendingPurchase {
   priceKobo: number;
   feeKobo: number;
   platformShareKobo: number | null;
+  /**
+   * The commission rate the split was worked out at, and why. Fulfilment
+   * checks the split against these, not the tenant's rate when the payment
+   * lands (`agreedCommission`, lib/charge-authority.ts). Null on records
+   * written before they were stored.
+   */
+  platformFeePercent: number | null;
+  commissionBasis: CommissionBasis | null;
   currency: "NGN";
   /** The tenant's payee at Knomad Pay the sale was split to; null with no split. */
   payeeReference: string | null;
@@ -104,6 +112,10 @@ export async function getPendingPurchase(
 function fromStored(d: Record<string, unknown>): PendingPurchase {
   return {
     ...(d as unknown as PendingPurchase),
+    // Absent on records from before they were stored: null, never undefined,
+    // so "not recorded" reads the same however the record was loaded.
+    platformFeePercent: typeof d.platformFeePercent === "number" ? d.platformFeePercent : null,
+    commissionBasis: d.commissionBasis === "plan" ? "plan" : null,
     createdAt: toDate(d.createdAt),
     expiresAt: toDate(d.expiresAt),
   };

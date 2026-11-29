@@ -270,10 +270,11 @@ neither of those to explain it, and cleared when the login is back
   id, userId, userEmail, planId, planName, locationId, tenantId,
   amount, reference, status: "pending"|"success"|"failed", voucherId,
   payeeReference, platformShareKobo, tenantShareKobo,
+  platformFeePercent, commissionBasis,  // null on sales from before they were recorded
   createdAt,
 }
 ```
-One record per honoured voucher sale, written as the last step of fulfilment, so it always has a `voucherId`. `payeeReference`/`platformShareKobo`/`tenantShareKobo` record how this sale was split at Knomad Pay - see `docs/billing-and-payments.md`.
+One record per honoured voucher sale, written as the last step of fulfilment, so it always has a `voucherId`. `payeeReference`/`platformShareKobo`/`tenantShareKobo` record how this sale was split at Knomad Pay - see `docs/billing-and-payments.md`. `platformFeePercent` and `commissionBasis` are the commission rate the sale was split at and why (only `plan` today), copied from its checkout record: read them, never the tenant's current rate, to know what a past sale was charged.
 
 ### `statsMonthly` and `platformStatsMonthly`
 ```ts
@@ -300,6 +301,7 @@ pendingPurchases/{reference}  what a buyer agreed to pay for, before the charge
 fulfilments/{reference}       what fulfilment decided and how far it got
 paymentReviews/{reference}    charges that cleared and could not be honoured
 ```
+A pending purchase carries the commission terms its split was worked out at (`platformFeePercent`, `commissionBasis`), and fulfilment holds the sale to those (`agreedCommission`, `lib/charge-authority.ts`). Records from before they were stored read as null and fall back to the tenant's rate.
 Decision hooks add two more, both server-only by rule:
 ```
 tenants/{id}/hooks/{hookId}          the tenant's hook: URL, encrypted secret, strategy, filters, verification page

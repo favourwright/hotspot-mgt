@@ -198,6 +198,10 @@ export async function POST(request: NextRequest) {
       priceKobo: plan.price,
       feeKobo,
       platformShareKobo: division?.platformShareKobo ?? null,
+      // The rate the split above was worked out at. Fulfilment holds the
+      // sale to it, so a plan change while the buyer pays is not a mismatch.
+      platformFeePercent: tenant.platformFeePercent,
+      commissionBasis: "plan",
       currency: "NGN",
       payeeReference: division ? tenant.knomadPayeeReference : null,
       bearer,

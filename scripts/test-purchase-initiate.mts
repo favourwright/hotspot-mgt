@@ -12,10 +12,12 @@
  * Run: npm run test:purchase-initiate
  */
 import {
+  agreedCommission,
   chargeAuthority,
   newPurchaseReference,
   pendingMismatch,
 } from "../lib/charge-authority";
+import { saleShares } from "../lib/processing-fees";
 import { rateLimit, resetRateLimits } from "../lib/rate-limit";
 
 let failed = 0;
@@ -121,6 +123,42 @@ rateLimit("first", { max: 1, windowMs: 60_000 }, t0);
 for (let i = 0; i < 10_000; i += 1) rateLimit(`k${i}`, LIMIT, t0);
 check("oldest key evicted under a flood, so it is allowed again",
   rateLimit("first", { max: 1, windowMs: 60_000 }, t0).ok, true);
+
+/* ------------------------------------- the commission a sale is held to */
+
+// The checkout's rate decides, whatever the tenant's rate is by the time the
+// payment lands: a plan change mid-payment must not read as a mismatch.
+check("checkout rate wins over a changed tenant rate",
+  agreedCommission({ platformFeePercent: 10, commissionBasis: "plan" }, 0).platformFeePercent, 10);
+check("checkout rate of 0 is a rate, not missing",
+  agreedCommission({ platformFeePercent: 0, commissionBasis: "plan" }, 10).platformFeePercent, 0);
+check("checkout basis is kept",
+  agreedCommission({ platformFeePercent: 10, commissionBasis: "plan" }, 0).commissionBasis, "plan");
+check("record from before the rate was stored: tenant rate",
+  agreedCommission({ platformFeePercent: null, commissionBasis: null }, 7).platformFeePercent, 7);
+check("record with the field absent: tenant rate",
+  agreedCommission({}, 7).platformFeePercent, 7);
+check("no record at all (legacy or override): tenant rate",
+  agreedCommission(null, 7).platformFeePercent, 7);
+check("no record: basis is plan",
+  agreedCommission(null, 7).commissionBasis, "plan");
+check("a non-finite stored rate is not trusted",
+  agreedCommission({ platformFeePercent: Number.NaN }, 7).platformFeePercent, 7);
+
+// End to end through the split rule: split at 10% at checkout, tenant moved
+// to a 0% plan before verify. Expected share from the record matches what was
+// sent; from the tenant's new rate it would not (the alert this removes).
+{
+  const split = { amountKobo: 50750, priceKobo: 50000, feeKobo: 750, bearer: "platform" as const };
+  const sent = saleShares({ ...split, platformFeePercent: 10 }).tenantShareKobo;
+  const held = saleShares({
+    ...split,
+    platformFeePercent: agreedCommission({ platformFeePercent: 10, commissionBasis: "plan" }, 0).platformFeePercent,
+  }).tenantShareKobo;
+  const fromTenantNow = saleShares({ ...split, platformFeePercent: 0 }).tenantShareKobo;
+  check("rate change mid-payment: expected share matches the split sent", held, sent);
+  check("rate change mid-payment: the old rule would have mismatched", fromTenantNow !== sent, true);
+}
 
 console.log(`\n${total - failed}/${total} passed`);
 if (failed > 0) process.exit(1);

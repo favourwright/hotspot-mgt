@@ -29,6 +29,7 @@
  */
 
 import { parseDataLimitBytes } from "@/lib/mikrotik";
+import type { CommissionBasis } from "@/lib/charge-authority";
 import { parseRouterExpiryComment } from "@/lib/hotspot-users";
 import type { RenewalModes } from "@/lib/voucher-renewal";
 import { commissionRevenue, revenueEntryId, type RevenueEntry } from "@/lib/platform-revenue";
@@ -92,6 +93,13 @@ export interface Ledger {
     platformShareKobo: number | null;
     tenantShareKobo: number | null;
     hasSplit: boolean;
+    /**
+     * The commission rate the sale was held to, and why (`agreedCommission`).
+     * Absent on ledgers written before they were stored, and the payment
+     * then records null: unknown, not a rate.
+     */
+    platformFeePercent?: number;
+    commissionBasis?: CommissionBasis;
   };
   intent: LedgerIntent;
   /**
@@ -588,6 +596,8 @@ export function paymentDocument(ledger: Ledger): Record<string, unknown> {
       ? payment.platformShareKobo
       : payment.amountKobo,
     tenantShareKobo: payment.hasSplit ? payment.tenantShareKobo : 0,
+    platformFeePercent: payment.platformFeePercent ?? null,
+    commissionBasis: payment.commissionBasis ?? null,
     voucherId: ledger.intent.voucherId,
   };
 }

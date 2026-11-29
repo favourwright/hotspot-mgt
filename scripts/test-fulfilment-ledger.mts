@@ -226,6 +226,8 @@ function baseLedger(intent: LedgerIntent): Ledger {
       platformShareKobo: 5000,
       tenantShareKobo: 45000,
       hasSplit: true,
+      platformFeePercent: 10,
+      commissionBasis: "plan",
     },
     intent,
     state: "started",
@@ -472,6 +474,27 @@ await crashEverywhere("router document gone", MINT, { status: "failed", emails: 
   await runFulfilment(structuredClone(whole.ledger), depsFor(whole, null).deps, { firstAttempt: true });
   check("unsplit: the entry is the whole sale",
     whole.revenue.get(`sale_${whole.ledger.reference}`)?.amountKobo, 50750);
+}
+
+{
+  // The payment records the rate the sale was held to, so nothing later has
+  // to work it out again from a tenant whose rate may have changed since.
+  const world = freshWorld(MINT);
+  await runFulfilment(structuredClone(world.ledger), depsFor(world, null).deps, { firstAttempt: true });
+  const payment = world.payments.get(world.ledger.reference);
+  check("payment records the agreed rate", payment?.platformFeePercent, 10);
+  check("payment records the commission basis", payment?.commissionBasis, "plan");
+
+  // A ledger written before the rate was stored is resumed with no rate on
+  // it: the payment says null (unknown), never a guessed rate.
+  const old = freshWorld(MINT, (w) => {
+    delete w.ledger.payment.platformFeePercent;
+    delete w.ledger.payment.commissionBasis;
+  });
+  await runFulfilment(structuredClone(old.ledger), depsFor(old, null).deps, { firstAttempt: true });
+  const oldPayment = old.payments.get(old.ledger.reference);
+  check("old ledger: rate is null, not guessed", oldPayment?.platformFeePercent === null, true);
+  check("old ledger: basis is null", oldPayment?.commissionBasis === null, true);
 }
 
 console.log(`\n${total - failed}/${total} passed`);

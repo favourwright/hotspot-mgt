@@ -368,6 +368,10 @@ export const PaymentSchema = z.object({
   // a real zero.
   platformShareKobo: z.number().int().nullable().optional(),
   tenantShareKobo: z.number().int().nullable().optional(),
+  // The commission rate the sale was split at, and why, as its checkout
+  // agreed. Null on sales from before it was recorded: unknown, not zero.
+  platformFeePercent: z.number().min(0).max(100).nullable().optional(),
+  commissionBasis: z.enum(["plan"]).nullable().optional(),
   createdAt: z.date(),
 });
 
