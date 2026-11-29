@@ -248,12 +248,13 @@ export default async function TenantSettingsPage({
       {/*
         Read straight off the tenant document rather than through an endpoint
         of its own, which is also how the captive portal gets them: both
-        pages already load this record, so these three fields cost nothing to
+        pages already load this record, so these fields cost nothing to
         show anywhere.
       */}
       <PortalSettings
         initial={{
           portalMacNotice: tenant.portalMacNotice,
+          portalAutoLogin: tenant.portalAutoLogin,
           supportPhone: tenant.supportPhone,
           supportPhoneIsWhatsapp: tenant.supportPhoneIsWhatsapp,
         }}

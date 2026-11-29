@@ -94,6 +94,14 @@ export interface Ledger {
     hasSplit: boolean;
   };
   intent: LedgerIntent;
+  /**
+   * Whether this sale may log the buyer's device in, decided once when the
+   * ledger is written (see `wantsAutoLogin`). False when the owner switched
+   * auto-login off or the buyer said the code is for someone else. Absent
+   * on ledgers written before the choice existed, which reads as true: that
+   * is what those sales were promised.
+   */
+  autoLoginWanted?: boolean;
 
   state: "started" | "complete";
   leaseUntil: Date;
@@ -156,6 +164,26 @@ export interface RunnerRouter {
     username: string;
     password: string;
   }): Promise<RouterResult>;
+  /** Whether this MAC already holds a hotspot session, on any login. */
+  deviceOnline(mac: string): Promise<RouterResult<boolean>>;
+}
+
+/**
+ * Whether a sale should try to log the buyer's device in, before anything
+ * about the router is known. Pure, and decided when the ledger is written.
+ *
+ * Two things say no. The owner, with `Tenant.portalAutoLogin`. And the
+ * buyer, by choosing "Someone else" at checkout (`intent: "fresh"`): the
+ * code is going to another person, and moving the buyer's own device onto
+ * it would spend that person's time and knock the buyer off whatever they
+ * were using.
+ */
+export function wantsAutoLogin(args: {
+  tenantAutoLogin: unknown;
+  purchaseIntent: "reuse" | "fresh";
+}): boolean {
+  if (args.tenantAutoLogin === false) return false;
+  return args.purchaseIntent !== "fresh";
 }
 
 export interface RunnerDeps {
@@ -277,12 +305,37 @@ export async function runFulfilment(
     // the paywall, and this login is their first, which is what starts the
     // router's clock. A resume minutes later has no business logging a
     // device in on the buyer's behalf.
+    //
+    // Never onto a device that is already online. A buyer topping up from
+    // the status page, or buying a second code while their first still
+    // runs, is not behind the paywall, and logging them in again would end
+    // the session they are using and start the new code's clock early. They
+    // are shown the code and a "Get online" button instead, which is the
+    // same switch made on purpose. A lookup that fails counts as online:
+    // the cost of skipping is one tap, the cost of guessing wrong is the
+    // complaint this check exists for.
     let autoLogin = false;
     let activatedExpiresAt: Date | null = null;
-    if (
+    const online =
       result.ok &&
       router &&
       opts.firstAttempt &&
+      ledger.autoLoginWanted !== false &&
+      ledger.deviceMac &&
+      ledger.deviceIp
+        ? await router.deviceOnline(ledger.deviceMac)
+        : null;
+    if (online && !(online.success && online.data === false)) {
+      console.info("Hotspot auto-login skipped:", {
+        reference: ledger.reference,
+        reason: online.success ? "device already online" : "session lookup failed",
+        ...(online.success ? {} : { error: online.error }),
+      });
+    }
+    if (
+      online?.success &&
+      online.data === false &&
+      router &&
       ledger.deviceMac &&
       ledger.deviceIp
     ) {

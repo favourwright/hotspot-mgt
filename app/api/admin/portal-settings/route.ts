@@ -11,11 +11,12 @@ import { normalizeNigerianPhone } from "@/lib/phone";
 
 /**
  * What a tenant chooses to put on their captive portal: the private-MAC
- * notice, and the support number customers can reach them on.
+ * notice, whether a purchase logs the buyer's device in, and the support
+ * number customers can reach them on.
  *
  * Owner-only, with no GET. The settings page reads these straight off the
  * tenant document it already loads, so a read endpoint would be a second
- * way to get the same three fields and a second thing to keep in step.
+ * way to get the same fields and a second thing to keep in step.
  * `verifyOwnerWithTenant` rather than `verifyTenantAccessBySlug` for the
  * same reason every other admin write does: a superadmin viewing a tenant
  * stays read-only, and publishing a phone number on someone else's portal
@@ -26,6 +27,7 @@ export const dynamic = "force-dynamic";
 
 const updateSchema = z.object({
   portalMacNotice: z.boolean(),
+  portalAutoLogin: z.boolean(),
   /**
    * As typed, in any of the forms an owner might use. Normalised below
    * rather than validated into shape here, so the error the form shows is
@@ -77,6 +79,7 @@ export async function PATCH(request: NextRequest) {
 
     await tenantRef.update({
       portalMacNotice: parsed.data.portalMacNotice,
+      portalAutoLogin: parsed.data.portalAutoLogin,
       supportPhone,
       // Forced off with no number: the flag drives a WhatsApp icon that has
       // nothing to link to, and leaving it set would quietly re-enable the
@@ -97,6 +100,7 @@ export async function PATCH(request: NextRequest) {
       success: true,
       data: {
         portalMacNotice: parsed.data.portalMacNotice,
+        portalAutoLogin: parsed.data.portalAutoLogin,
         supportPhone,
         supportPhoneIsWhatsapp: supportPhone
           ? parsed.data.supportPhoneIsWhatsapp

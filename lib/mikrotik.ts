@@ -606,6 +606,28 @@ export async function findActiveSessionsForUser(
 }
 
 /**
+ * Whether a device already holds a hotspot session, on any login.
+ *
+ * Asked before a purchase logs the buyer's device in
+ * (lib/fulfilment-runner.ts): `/ip/hotspot/active/login` on a MAC that is
+ * already signed in replaces that session, which ends whatever the buyer
+ * was using. RouterOS stores the MAC upper-case, and the filter is an exact
+ * match, so it is normalised here rather than trusted from the caller.
+ */
+export async function isMacOnline(
+  config: RouterConfig,
+  mac: string
+): Promise<MikrotikResult<boolean>> {
+  const result = await mikrotikRequest<ActiveSession[]>(
+    config,
+    "GET",
+    `/ip/hotspot/active?mac-address=${encodeURIComponent(mac.toUpperCase())}&.proplist=.id`
+  );
+  if (!result.success) return { success: false, error: result.error };
+  return { success: true, data: (result.data ?? []).length > 0 };
+}
+
+/**
  * How much of their allowance a user has actually consumed, live.
  *
  * The one implementation of this sum, because getting it wrong is invisible

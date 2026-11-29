@@ -677,6 +677,19 @@ export const TenantSchema = z.object({
    */
   portalMacNotice: z.boolean().default(true),
   /**
+   * Whether a purchase made at the captive portal logs the buyer's device
+   * straight in (lib/fulfilment-runner.ts). On by default, the same way as
+   * `portalMacNotice`: it is what makes a portal purchase work for a buyer
+   * stuck behind the paywall, and every tenant had it before it could be
+   * switched off.
+   *
+   * It is the owner's override, not the main protection. A sale already
+   * skips the login when the buyer chose "Someone else" at checkout, or
+   * when their device is already online, which are the two cases that
+   * prompted it. Off, every buyer gets the code and a "Get online" button.
+   */
+  portalAutoLogin: z.boolean().default(true),
+  /**
    * The venue's support line, published on the captive portal, stored E.164
    * (`+234...`) by lib/phone.ts. Null when the owner has not given one, in
    * which case nothing renders.

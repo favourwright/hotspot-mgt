@@ -47,6 +47,7 @@ import {
   createHotspotUser,
   findHotspotUser,
   generateVoucherCredentials,
+  isMacOnline,
   loginHotspotMac,
   resetHotspotUserCounters,
   reviveHotspotUser,
@@ -104,6 +105,7 @@ import {
   type RunnerDeps,
   type RunnerRouter,
   type RunOutcome,
+  wantsAutoLogin,
 } from "@/lib/fulfilment-runner";
 import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { getPendingPurchase } from "@/lib/pending-purchases";
@@ -545,6 +547,10 @@ export async function fulfilVoucherPurchase(
       hasSplit: Boolean(paymentData.split),
     },
     intent,
+    autoLoginWanted: wantsAutoLogin({
+      tenantAutoLogin: tenantData.portalAutoLogin,
+      purchaseIntent,
+    }),
     state: "started",
     leaseUntil: new Date(now.getTime() + FULFILMENT_LEASE_MS),
     attempts: 1,
@@ -1113,6 +1119,7 @@ function routerPort(config: RouterConfig): RunnerRouter {
     update: (username, patch) => updateHotspotUser(config, username, patch),
     resetCounters: (username) => resetHotspotUserCounters(config, username),
     login: (args) => loginHotspotMac(config, args),
+    deviceOnline: (mac) => isMacOnline(config, mac),
   };
 }
 

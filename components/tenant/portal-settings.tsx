@@ -26,6 +26,7 @@ import { toast } from "@/components/ui/toast";
 interface PortalSettingsProps {
   initial: {
     portalMacNotice: boolean;
+    portalAutoLogin: boolean;
     supportPhone: string | null;
     supportPhoneIsWhatsapp: boolean;
   };
@@ -50,6 +51,7 @@ interface PortalSettingsProps {
  */
 export function PortalSettings({ initial, canEdit }: PortalSettingsProps) {
   const [macNotice, setMacNotice] = useState(initial.portalMacNotice);
+  const [autoLogin, setAutoLogin] = useState(initial.portalAutoLogin);
   // The local part only: the `+234` lives in the addon beside it, and
   // repeating it in the value reads as a typo.
   const [phone, setPhone] = useState(
@@ -67,6 +69,7 @@ export function PortalSettings({ initial, canEdit }: PortalSettingsProps) {
 
   const dirty =
     macNotice !== saved.portalMacNotice ||
+    autoLogin !== saved.portalAutoLogin ||
     (normalized ?? null) !== (saved.supportPhone ?? null) ||
     (normalized ? isWhatsapp : false) !== saved.supportPhoneIsWhatsapp;
 
@@ -75,6 +78,7 @@ export function PortalSettings({ initial, canEdit }: PortalSettingsProps) {
     try {
       const next = {
         portalMacNotice: macNotice,
+        portalAutoLogin: autoLogin,
         supportPhone: trimmed,
         supportPhoneIsWhatsapp: isWhatsapp,
       };
@@ -82,6 +86,7 @@ export function PortalSettings({ initial, canEdit }: PortalSettingsProps) {
 
       setSaved({
         portalMacNotice: macNotice,
+        portalAutoLogin: autoLogin,
         supportPhone: normalized,
         supportPhoneIsWhatsapp: normalized ? isWhatsapp : false,
       });
@@ -129,6 +134,28 @@ export function PortalSettings({ initial, canEdit }: PortalSettingsProps) {
             checked={macNotice}
             disabled={!canEdit || saving}
             onCheckedChange={(checked) => setMacNotice(Boolean(checked))}
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 border-b pb-4">
+          <div className="space-y-1">
+            <Label htmlFor="portal-auto-login" className="text-sm font-medium">
+              Connect customers right after they pay
+            </Label>
+            <p className="max-w-xl text-xs text-muted-foreground">
+              A customer who buys from the sign-in page is put online on that
+              device as soon as payment clears. It never happens when they
+              choose &ldquo;Someone else&rdquo; at checkout, or when their
+              device is already online, so buying for a friend or topping up
+              does not cut their own connection. Off, every customer is shown
+              their code and a Get online button instead.
+            </p>
+          </div>
+          <Switch
+            id="portal-auto-login"
+            checked={autoLogin}
+            disabled={!canEdit || saving}
+            onCheckedChange={(checked) => setAutoLogin(Boolean(checked))}
           />
         </div>
 

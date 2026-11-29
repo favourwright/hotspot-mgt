@@ -66,6 +66,17 @@ Details that matter if you touch it:
   one is somebody else's and the voucher fails into the Failed Queue instead.
 - **Auto-login happens only on the first attempt.** A resume minutes later
   does not log a device in on the buyer's behalf.
+- **Auto-login is skipped in three cases**, each of which shows the code and
+  a "Get online" button instead: the owner switched it off
+  (`Tenant.portalAutoLogin`, on by default, in Settings > Captive portal),
+  the buyer chose "Someone else" at checkout (`intent: "fresh"`), or the
+  device already holds a hotspot session (`isMacOnline`). The first two are
+  decided once into `Ledger.autoLoginWanted`; the third is asked of the
+  router just before logging in, and a failed lookup counts as online.
+  Before this, a buyer topping up or buying for a friend was logged onto the
+  new code, which ended the session they were using and started the new
+  code's clock early. That was the tenant complaint; switching the feature
+  off by default would have broken the common case to fix it.
 - **Emails are at least once.** A crash between sending and recording costs a
   duplicate, never a missing email.
 - **The voucher document is written once.** Not repeated on a resume, because

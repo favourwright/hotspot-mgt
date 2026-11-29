@@ -23,6 +23,7 @@ import {
   type LedgerIntent,
   type RunnerDeps,
   type RunnerRouter,
+  wantsAutoLogin,
 } from "../lib/fulfilment-runner";
 
 let failed = 0;
@@ -74,6 +75,9 @@ interface World {
   revenue: Map<string, { amountKobo: number; source: string }>;
   emails: string[];
   events: number;
+  /** Whether the buyer's device already has a session; null is a failed lookup. */
+  deviceOnline: boolean | null;
+  logins: number;
 }
 
 class Crash extends Error {}
@@ -130,7 +134,14 @@ function depsFor(world: World, crashAt: number | null) {
     },
     async login() {
       step();
+      world.logins += 1;
       return { success: true };
+    },
+    async deviceOnline() {
+      step();
+      return world.deviceOnline === null
+        ? { success: false, error: "router unreachable" }
+        : { success: true, data: world.deviceOnline };
     },
   };
 
@@ -259,6 +270,8 @@ function freshWorld(intent: LedgerIntent, setup?: (w: World) => void): World {
     revenue: new Map(),
     emails: [],
     events: 0,
+    deviceOnline: false,
+    logins: 0,
   };
   setup?.(world);
   return world;
@@ -382,6 +395,37 @@ await crashEverywhere("router document gone", MINT, { status: "failed", emails: 
   check("first attempt auto-logs-in", first.ledger.autoLogin, true);
   check("first attempt records the activation expiry",
     (first.vouchers.get("v-new")?.expiresAt as Date | null)?.toISOString(), "2026-10-30T12:00:00.000Z");
+}
+
+{
+  // The device is already online (topping up, or a second code while the
+  // first runs): logging it in again would end that session.
+  const online = freshWorld(MINT, (w) => { w.deviceOnline = true; });
+  await runFulfilment(structuredClone(online.ledger), depsFor(online, null).deps, { firstAttempt: true });
+  check("device already online: no login sent", online.logins, 0);
+  check("device already online: not reported online", online.ledger.autoLogin, false);
+  check("device already online: expiry left to the cron", online.vouchers.get("v-new")?.expiresAt, null);
+  check("device already online: the sale still completes", online.ledger.state, "complete");
+
+  // A lookup that fails is treated as online: skipping costs one tap.
+  const unknown = freshWorld(MINT, (w) => { w.deviceOnline = null; });
+  await runFulfilment(structuredClone(unknown.ledger), depsFor(unknown, null).deps, { firstAttempt: true });
+  check("session lookup failed: no login sent", unknown.logins, 0);
+
+  // The owner switched it off, or the buyer chose "Someone else".
+  const off = freshWorld(MINT, (w) => { w.ledger.autoLoginWanted = false; });
+  await runFulfilment(structuredClone(off.ledger), depsFor(off, null).deps, { firstAttempt: true });
+  check("auto-login not wanted: no login sent", off.logins, 0);
+  check("auto-login not wanted: the sale still completes", off.ledger.state, "complete");
+
+  // A ledger from before the field existed keeps the old behaviour.
+  const legacy = freshWorld(MINT, (w) => { delete w.ledger.autoLoginWanted; });
+  await runFulfilment(structuredClone(legacy.ledger), depsFor(legacy, null).deps, { firstAttempt: true });
+  check("ledger without the field: still auto-logs-in", legacy.ledger.autoLogin, true);
+
+  check("wants: default tenant, for me", wantsAutoLogin({ tenantAutoLogin: undefined, purchaseIntent: "reuse" }), true);
+  check("wants: someone else", wantsAutoLogin({ tenantAutoLogin: true, purchaseIntent: "fresh" }), false);
+  check("wants: owner switched it off", wantsAutoLogin({ tenantAutoLogin: false, purchaseIntent: "reuse" }), false);
 }
 
 {
