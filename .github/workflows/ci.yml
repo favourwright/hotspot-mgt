@@ -79,6 +79,7 @@ jobs:
           npm run test:limits
           npm run test:plan-limits
           npm run test:active-customers
+          npm run test:customer-limit-notice
           npm run test:coupons
           npm run test:entitlements
           npm run test:public-api
@@ -86,13 +87,16 @@ jobs:
           npm run check:checkout-paths
 
       # Simultaneous creates against each limit leave exactly what the limit
-      # allows. Needs the Firestore emulator, hence Java 21.
+      # allows, and a full tenant turns brand-new customers away and sends
+      # each limit email once. Needs the Firestore emulator, hence Java 21.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - name: Limit races (Firestore emulator)
-        run: npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-limits "npx tsx scripts/test-capacity-race.mts"
+        run: |
+          npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-limits "npx tsx scripts/test-capacity-race.mts"
+          npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-customer-limit "npx tsx scripts/test-customer-limit.mts"
 
       # Every email is drawn in code at send time (lib/email-content.ts), so a
       # body that uses a variable its call site never passes, a value that is

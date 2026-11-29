@@ -19,6 +19,7 @@ import {
   parsePlan,
 } from "@/lib/firestore-helpers";
 import { getBillingPlanById } from "@/lib/billing-plans";
+import { noteCustomerLimitRefusal } from "@/lib/customer-limit-notice";
 import {
   BILLING_LOCK_PORTAL_MESSAGE,
   isTenantBillingLocked,
@@ -97,6 +98,9 @@ export async function checkPurchaseEligibility(args: {
     if (maxCustomers !== null) {
       const currentCount = await getActiveCustomerCount(tenant.id);
       if (currentCount >= maxCustomers) {
+        // Not awaited: the refusal is the answer, and the owner's email is
+        // housekeeping that must never slow or fail it. Throttled inside.
+        void noteCustomerLimitRefusal(tenant.id, maxCustomers, currentCount);
         return { ok: false, status: 403, reason: FULL };
       }
     }

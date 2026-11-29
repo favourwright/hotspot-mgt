@@ -618,6 +618,22 @@ export const TenantSchema = z.object({
    */
   planFeeLockNotifiedAt: z.date().nullable().default(null),
   /**
+   * The last customer-limit email sent, and for which limit, so each crossing
+   * is announced once rather than once per customer. A send-once stamp like
+   * the one above; the limit is enforced from the live count, never from
+   * this. Rules in lib/customer-limit-notice.ts.
+   */
+  customerLimitNotice: z
+    .object({
+      level: z.enum(["approaching", "reached"]),
+      limit: z.number(),
+      sentAt: z.date().nullable().default(null),
+      /** The one reminder after a few days at the limit has gone. */
+      reminded: z.boolean().default(false),
+    })
+    .nullable()
+    .default(null),
+  /**
    * The tenant's payee at Knomad Pay (a Monnify sub-account there), by our reference:
    * where their share of each voucher sale is split to. Null until it is made, and until
    * then their sales are refused (lib/knomad-pay-payees.ts).

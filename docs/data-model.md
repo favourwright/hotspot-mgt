@@ -45,6 +45,8 @@ There's a legacy `"admin"` role value some old accounts might still have in Fire
   id, slug, businessName, ownerUid, ownerEmail, status,
   planId, planName, platformFeePercent, monthlyFee,
   nextBillingDate,          // paid until; nothing renews by itself (lib/billing-periods.ts)
+  planFeeLockNotifiedAt,    // send-once stamp for the "sales paused" email
+  customerLimitNotice,      // { level, limit, sentAt, reminded }: last customer-limit email, once per crossing (lib/customer-limit-notice.ts)
   knomadPayeeReference,     // their payee at Knomad Pay; null until made, and sales are refused
   bankName, bankCode, accountNumber, accountName,
   wireguardPublicKey, wireguardTunnelIp,

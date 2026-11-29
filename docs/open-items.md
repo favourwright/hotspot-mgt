@@ -59,8 +59,11 @@ The fixes are in code; these need a person, once.
    2026-10-03 at `10.10.10.11`, moved by hand to `10.20.0.11` in the subnet
    fix). Removed with `wg set ... remove` and `wg-quick save`; the ten
    `10.10.10.x` peers belong to the other product and were left alone.
-3. **`npm run test:capacity-race` locally needs Java 21** (firebase-tools
-   refuses 20). CI installs it. Until then it runs against the emulator jar
+3. **`npm run test:capacity-race` and `test:customer-limit` locally need Java 21**
+   (firebase-tools refuses 20, which is the default here). Homebrew's
+   `openjdk@21` is installed, so prefix either with
+   `JAVA_HOME=/opt/homebrew/opt/openjdk@21 PATH=/opt/homebrew/opt/openjdk@21/bin:$PATH`.
+   CI installs it. Without that it runs against the emulator jar
    started by hand: `java -jar ~/.cache/firebase/emulators/cloud-firestore-emulator-*.jar --port 8085`
    and `FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 npx tsx scripts/test-capacity-race.mts`.
 

@@ -28,6 +28,8 @@
     "check:lock-coverage": "tsx scripts/check-lock-coverage.mts",
     "wg-peers:backfill": "tsx scripts/wg-peers-backfill.mts",
     "test:active-customers": "tsx scripts/test-active-customers.mts",
+    "test:customer-limit-notice": "tsx scripts/test-customer-limit-notice.mts",
+    "test:customer-limit": "firebase emulators:exec --only firestore --project demo-customer-limit \"tsx scripts/test-customer-limit.mts\"",
     "test:coupons": "tsx scripts/test-coupons.mts",
     "test:billing-note": "tsx scripts/test-billing-note.mts",
     "test:email-content": "tsx scripts/test-email-content.mts",

@@ -240,7 +240,7 @@ export const EMAIL_CATALOG = [
       "owner_email",
       "business_name",
       "slug",
-      "plan_name",
+      "subscription_plan",
       "monthly_fee",
       "billing_note",
       "portal_url",
@@ -318,7 +318,7 @@ export const EMAIL_CATALOG = [
     name: "Approaching a plan limit",
     audience: "owner",
     description:
-      "Fires at 80% of a billing-plan limit. Hitting the customer cap silently blocks every brand-new buyer, so the warning matters more than the notice that it has already happened.",
+      "Fires once when active customers reach 80% of the billing-plan limit, and again only after the count has dropped below 80% or the limit has changed (lib/customer-limit-notice.ts). Hitting the customer cap silently blocks every brand-new buyer, so the warning matters more than the notice that it has already happened.",
     trigger: "POST /api/payment/verify, after the customer roster is updated",
     status: "wired",
     variables: [
@@ -327,7 +327,7 @@ export const EMAIL_CATALOG = [
       "limit_type",
       "current_count",
       "limit_value",
-      "plan_name",
+      "subscription_plan",
       "billing_url",
     ],
   },
@@ -336,7 +336,7 @@ export const EMAIL_CATALOG = [
     name: "Plan limit reached",
     audience: "owner",
     description:
-      "The tenant is at a limit on their billing plan, which for customers means people who bought in the last 30 days. Brand-new customers are now turned away before payment; anyone who has bought before can still buy.",
+      "The tenant is at a limit on their billing plan, which for customers means people who bought in the last 30 days. Brand-new customers are now turned away before payment; anyone who has bought before can still buy. Sent once per crossing, like the 80% warning (lib/customer-limit-notice.ts).",
     trigger: "POST /api/payment/verify, after the customer roster is updated",
     status: "wired",
     variables: [
@@ -344,7 +344,24 @@ export const EMAIL_CATALOG = [
       "business_name",
       "limit_type",
       "limit_value",
-      "plan_name",
+      "subscription_plan",
+      "billing_url",
+    ],
+  },
+  {
+    key: "owner.limit_still_reached",
+    name: "Still at the customer limit",
+    audience: "owner",
+    description:
+      "One reminder, a few days after Plan limit reached, for a tenant still at its customer limit. Brand-new customers have been turned away the whole time and the owner never sees them, so one email followed by silence reads as the problem having gone away. Sent at most once per crossing (lib/customer-limit-notice.ts).",
+    trigger: "A brand-new customer refused at checkout (lib/purchase-eligibility.ts), or a sale after the customer roster is updated, once the limit has held for three days",
+    status: "wired",
+    variables: [
+      "owner_email",
+      "business_name",
+      "limit_value",
+      "subscription_plan",
+      "reached_since",
       "billing_url",
     ],
   },
@@ -359,7 +376,7 @@ export const EMAIL_CATALOG = [
     variables: [
       "owner_email",
       "business_name",
-      "plan_name",
+      "subscription_plan",
       "monthly_fee",
       "ends_at",
       "grace_days",
@@ -378,7 +395,7 @@ export const EMAIL_CATALOG = [
     variables: [
       "owner_email",
       "business_name",
-      "plan_name",
+      "subscription_plan",
       "monthly_fee",
       "locks_at",
       "settings_url",
@@ -396,7 +413,7 @@ export const EMAIL_CATALOG = [
     variables: [
       "owner_email",
       "business_name",
-      "plan_name",
+      "subscription_plan",
       "monthly_fee",
       "locked_since",
       "settings_url",
@@ -416,7 +433,7 @@ export const EMAIL_CATALOG = [
     variables: [
       "owner_email",
       "business_name",
-      "plan_name",
+      "subscription_plan",
       "amount",
       "next_billing_date",
       "billing_url",
@@ -568,7 +585,7 @@ export const EMAIL_CATALOG = [
       "business_name",
       "slug",
       "owner_email",
-      "plan_name",
+      "subscription_plan",
       "monthly_fee",
       "tenant_admin_url",
     ],

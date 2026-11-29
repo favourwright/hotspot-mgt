@@ -531,7 +531,7 @@ export async function notifyLimitApproaching(
       limit_type: LIMIT_LABELS[limitType],
       current_count: String(currentCount),
       limit_value: String(limitValue),
-      plan_name: tenant.planName,
+      subscription_plan: tenant.planName,
       billing_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },
   });
@@ -553,7 +553,35 @@ export async function notifyLimitReached(
       business_name: tenant.businessName,
       limit_type: LIMIT_LABELS[limitType],
       limit_value: limitValue !== undefined ? String(limitValue) : "",
-      plan_name: tenant.planName,
+      subscription_plan: tenant.planName,
+      billing_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
+    },
+  });
+}
+
+/**
+ * The one reminder for a tenant still at its customer limit some days after
+ * `owner.limit_reached`. When and how often: lib/customer-limit-notice.ts.
+ */
+export async function notifyLimitStillReached(
+  tenantId: string,
+  limitValue: number,
+  reachedSince: Date | null
+): Promise<void> {
+  const tenant = await loadTenant(tenantId);
+  if (!tenant) return;
+
+  await sendEmail("owner.limit_still_reached", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      limit_value: String(limitValue),
+      subscription_plan: tenant.planName,
+      // Null only if the stamp's server timestamp was never read back, which
+      // a reminder days later cannot meet; the wording still holds without it.
+      reached_since: reachedSince ? emailDay(reachedSince) : "a few days ago",
       billing_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },
   });
@@ -623,7 +651,7 @@ export async function notifyOwnerWelcome(params: {
       owner_email: params.ownerEmail,
       business_name: params.businessName,
       slug: params.slug,
-      plan_name: params.planName,
+      subscription_plan: params.planName,
       monthly_fee: formatNaira(params.monthlyFeeKobo),
       billing_note: billingNote({
         planFeeKobo: params.monthlyFeeKobo,
@@ -656,7 +684,7 @@ export async function notifyPlanPaid(
     variables: {
       owner_email: tenant.ownerEmail ?? "",
       business_name: tenant.businessName,
-      plan_name: tenant.planName,
+      subscription_plan: tenant.planName,
       amount: formatNaira(amountKobo ?? tenant.monthlyFee),
       next_billing_date: nextBillingDate.toLocaleDateString("en-NG", {
         timeZone: DISPLAY_TIME_ZONE,
@@ -769,7 +797,7 @@ export async function notifyPlanFeeEnding(params: {
     variables: {
       owner_email: tenant.ownerEmail ?? "",
       business_name: tenant.businessName,
-      plan_name: tenant.planName,
+      subscription_plan: tenant.planName,
       monthly_fee: formatNaira(tenant.monthlyFee),
       ends_at: emailDay(params.endsAt),
       // Rendered as a phrase rather than a bare number, because the
@@ -803,7 +831,7 @@ export async function notifyPlanFeeDue(
     variables: {
       owner_email: tenant.ownerEmail ?? "",
       business_name: tenant.businessName,
-      plan_name: tenant.planName,
+      subscription_plan: tenant.planName,
       monthly_fee: formatNaira(tenant.monthlyFee),
       // Never blank. An empty date in "new sales pause on ___" is worse
       // than no sentence at all, and a null here would mean the grace
@@ -835,7 +863,7 @@ export async function notifyPlanFeeLocked(
     variables: {
       owner_email: tenant.ownerEmail ?? "",
       business_name: tenant.businessName,
-      plan_name: tenant.planName,
+      subscription_plan: tenant.planName,
       monthly_fee: formatNaira(tenant.monthlyFee),
       locked_since: emailDay(lockedSince),
       settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
@@ -998,7 +1026,7 @@ export async function notifyPlatformNewTenant(params: {
       business_name: params.businessName,
       slug: params.slug,
       owner_email: params.ownerEmail,
-      plan_name: params.planName,
+      subscription_plan: params.planName,
       monthly_fee: formatNaira(params.monthlyFeeKobo),
       tenant_admin_url: absoluteUrl(tenantUrl(params.slug, "/admin")),
     },

@@ -59,7 +59,6 @@ import {
   parseLocation,
   getCustomerVouchers,
   getVoucherCredential,
-  getActiveCustomerCount,
 } from "@/lib/firestore-helpers";
 import {
   formatRouterExpiryComment,
@@ -79,9 +78,8 @@ import {
 import type { Plan, Voucher, VoucherCredential } from "@/types/schemas";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { isActiveCustomer } from "@/lib/active-customers";
+import { checkCustomerLimitNotice } from "@/lib/customer-limit-notice";
 import {
-  notifyLimitApproaching,
-  notifyLimitReached,
   notifyOwnerVoucherFailed,
   notifyOwnerVoucherSold,
   notifyPlatformPaymentReview,
@@ -954,17 +952,8 @@ function productionDeps(
       const tenantPlan = await getBillingPlanById(ledger.tenantPlanId);
       const maxCustomers = tenantPlan?.limits.maxCustomers ?? null;
       if (maxCustomers === null) return;
-      const newCount = await getActiveCustomerCount(tenantId);
-      if (newCount >= maxCustomers) {
-        await notifyLimitReached(tenantId, "maxCustomers", maxCustomers);
-      } else if (newCount >= Math.ceil(maxCustomers * 0.8)) {
-        await notifyLimitApproaching(
-          tenantId,
-          "maxCustomers",
-          newCount,
-          maxCustomers
-        );
-      }
+      // Once per crossing, not once per customer: lib/customer-limit-notice.ts.
+      await checkCustomerLimitNotice(tenantId, maxCustomers);
     },
 
     loadRouter: async () => {

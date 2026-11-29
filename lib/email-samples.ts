@@ -3,9 +3,13 @@
  * /superadmin/emails. Shaped like what the real call sites pass (money from
  * formatNaira, dates as text), so a preview shows the real line lengths.
  *
- * Keyed by variable name, not by email: most names mean the same thing in
- * every email that uses them. A name with no entry previews as `[name]`, so
- * a new variable is visible in the preview rather than blank.
+ * Keyed by variable name, not by email, which only works because a name
+ * means the same thing in every email that uses it. When two meanings share a
+ * word, give them two names: `plan_name` is the WiFi plan a customer bought,
+ * `subscription_plan` is the tenant's own plan with us. They were once both
+ * `plan_name`, and the limit emails previewed "the customer limit on the
+ * Daily 5GB plan". A name with no entry previews as `[name]`, so a new
+ * variable is visible in the preview rather than blank.
  */
 
 import { getEmailDefinition, type EmailKey } from "@/lib/email-catalog";
@@ -67,6 +71,7 @@ const SAMPLES: Record<string, unknown> = {
   platform_revenue: "₦4,750.00",
   portal_url: `${BASE}/sample-hub/portal`,
   previous_email: "old-address@example.com",
+  reached_since: "26 November 2026",
   reason: "Amount does not match",
   received_share: "₦2,000.00",
   reference: "OGW-SAMPLE-0001",
@@ -75,6 +80,7 @@ const SAMPLES: Record<string, unknown> = {
   router_name: "Main hall router",
   settings_url: `${BASE}/sample-hub/admin/settings`,
   slug: "sample-hub",
+  subscription_plan: "Growth",
   superadmin_url: `${BASE}/superadmin`,
   tenant_admin_url: `${BASE}/superadmin/tenants/sample`,
   tenant_breakdown: [

@@ -70,6 +70,23 @@ for (const entry of EMAIL_CATALOG) {
   if (/<[a-z]/i.test(rendered.text)) fail(`${key}: markup in text part`);
 }
 
+// `plan_name` is the WiFi plan a customer bought; `subscription_plan` is the
+// tenant's own plan with us. An email carrying any fact about the tenant's
+// subscription is about the second, and naming the first there is how the
+// limit emails once read "the customer limit on the Daily 5GB plan". A
+// customer is never told about the tenant's subscription at all.
+const SUBSCRIPTION_FACTS = ["monthly_fee", "limit_value", "next_billing_date", "locks_at", "locked_since"];
+for (const entry of EMAIL_CATALOG) {
+  const vars: readonly string[] = entry.variables;
+  const aboutSubscription = vars.some((v) => SUBSCRIPTION_FACTS.includes(v));
+  if (aboutSubscription && vars.includes("plan_name"))
+    fail(`${entry.key}: a subscription email names the WiFi plan; use subscription_plan`);
+  if (aboutSubscription && !vars.includes("subscription_plan"))
+    fail(`${entry.key}: a subscription email does not name the subscription plan`);
+  if (entry.audience === "customer" && vars.includes("subscription_plan"))
+    fail(`${entry.key}: a customer email names the tenant's subscription`);
+}
+
 // Escaping: Mailtrap's Handlebars did this for us, and now we do.
 {
   const hostile = '<img src=x onerror="alert(1)"> & Co';

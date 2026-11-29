@@ -442,7 +442,7 @@ const DEFS: Def[] = [
         kind: "rows",
         title: "Your account",
         rows: [
-          ["Plan", "{{plan_name}}"],
+          ["Plan", "{{subscription_plan}}"],
           // Always the plan's real price. What they actually paid, and when
           // full price starts, is the row below - a template cannot branch,
           // so one variable that always says something true beats a
@@ -570,12 +570,12 @@ const DEFS: Def[] = [
     subject: "You&rsquo;re close to your {{limit_type}} limit",
     preheader: "Approaching a plan limit. New customers get blocked once you hit it.",
     heading: "Approaching your limit",
-    lead: `${EM("business_name")} is close to the ${EM("limit_type")} limit on the ${EM("plan_name")} plan.`,
+    lead: `${EM("business_name")} is close to the ${EM("limit_type")} limit on the ${EM("subscription_plan")} plan.`,
     blocks: [
       {
         kind: "rows",
         title: "Where you are",
-        rows: [["Current", "{{current_count}}"], ["Limit", "{{limit_value}}"], ["Plan", "{{plan_name}}"]],
+        rows: [["Current", "{{current_count}}"], ["Limit", "{{limit_value}}"], ["Plan", "{{subscription_plan}}"]],
       },
       {
         kind: "callout",
@@ -590,14 +590,35 @@ const DEFS: Def[] = [
     subject: "You&rsquo;ve reached your {{limit_type}} limit",
     preheader: "New customers are now being turned away. Upgrade to keep selling.",
     heading: "You&rsquo;ve hit your limit",
-    lead: `${EM("business_name")} has reached the ${EM("limit_type")} limit on the ${EM("plan_name")} plan.`,
+    lead: `${EM("business_name")} has reached the ${EM("limit_type")} limit on the ${EM("subscription_plan")} plan.`,
     blocks: [
       {
         kind: "callout",
         tone: "alert",
         text: "Brand new customers are now turned away before they can pay. Existing customers can still buy as normal.",
       },
-      { kind: "rows", title: "Your limit", rows: [["Limit", "{{limit_value}}"], ["Plan", "{{plan_name}}"]] },
+      { kind: "rows", title: "Your limit", rows: [["Limit", "{{limit_value}}"], ["Plan", "{{subscription_plan}}"]] },
+    ],
+    button: { label: "Upgrade your plan", url: "{{billing_url}}" },
+  },
+  {
+    key: "owner.limit_still_reached",
+    subject: "{{business_name}} is still turning new customers away",
+    preheader: "You are still at your customer limit. Upgrade to start selling to new customers again.",
+    heading: "Still at your limit",
+    lead: `${EM("business_name")} has been at the customer limit on the ${EM("subscription_plan")} plan since {{reached_since}}.`,
+    blocks: [
+      {
+        kind: "callout",
+        tone: "alert",
+        text: "Every brand-new customer since then has been turned away before they could pay, and you will not see them in your dashboard. Existing customers can still buy as normal.",
+      },
+      { kind: "rows", title: "Your limit", rows: [["Limit", "{{limit_value}}"], ["Plan", "{{subscription_plan}}"]] },
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "A seat frees up when a customer goes 30 days without buying. This is the last reminder about this.",
+      },
     ],
     button: { label: "Upgrade your plan", url: "{{billing_url}}" },
   },
@@ -606,12 +627,12 @@ const DEFS: Def[] = [
     subject: "Payment received for your OgaWiFi plan",
     preheader: "Thanks. Here is when your plan is paid until.",
     heading: "Payment received",
-    lead: `Thanks. Your ${EM("plan_name")} plan for ${EM("business_name")} is paid.`,
+    lead: `Thanks. Your ${EM("subscription_plan")} plan for ${EM("business_name")} is paid.`,
     blocks: [
       {
         kind: "rows",
         title: "Receipt",
-        rows: [["Plan", "{{plan_name}}"], ["Amount", "{{amount}}"], ["Paid until", "{{next_billing_date}}"]],
+        rows: [["Plan", "{{subscription_plan}}"], ["Amount", "{{amount}}"], ["Paid until", "{{next_billing_date}}"]],
       },
       {
         kind: "callout",
@@ -646,13 +667,13 @@ const DEFS: Def[] = [
     subject: "Your OgaWiFi plan fee is due soon",
     preheader: "Your plan fee is due on {{ends_at}}. Paying early loses you no days.",
     heading: "Your plan fee is due soon",
-    lead: `The plan fee for ${EM("business_name")} on the ${EM("plan_name")} plan is next due on {{ends_at}}.`,
+    lead: `The plan fee for ${EM("business_name")} on the ${EM("subscription_plan")} plan is next due on {{ends_at}}.`,
     blocks: [
       {
         kind: "rows",
         title: "What changes",
         rows: [
-          ["Plan", "{{plan_name}}"],
+          ["Plan", "{{subscription_plan}}"],
           ["Due", "{{ends_at}}"],
           ["Amount", "{{monthly_fee}}"],
         ],
@@ -676,13 +697,13 @@ const DEFS: Def[] = [
     subject: "Your OgaWiFi plan fee is now due",
     preheader: "Pay by {{locks_at}} to keep selling vouchers.",
     heading: "Your plan fee is due",
-    lead: `The plan fee for ${EM("business_name")} on the ${EM("plan_name")} plan is due again.`,
+    lead: `The plan fee for ${EM("business_name")} on the ${EM("subscription_plan")} plan is due again.`,
     blocks: [
       {
         kind: "rows",
         title: "Your plan",
         rows: [
-          ["Plan", "{{plan_name}}"],
+          ["Plan", "{{subscription_plan}}"],
           ["Amount", "{{monthly_fee}}"],
           ["New sales pause", "{{locks_at}}"],
         ],
@@ -755,13 +776,13 @@ const DEFS: Def[] = [
     subject: "New voucher sales are paused",
     preheader: "Your plan fee is overdue. Paying switches sales back on straight away.",
     heading: "New sales are paused",
-    lead: `The plan fee for ${EM("business_name")} on the ${EM("plan_name")} plan is overdue, so ${EM("business_name")} has stopped selling new vouchers.`,
+    lead: `The plan fee for ${EM("business_name")} on the ${EM("subscription_plan")} plan is overdue, so ${EM("business_name")} has stopped selling new vouchers.`,
     blocks: [
       {
         kind: "rows",
         title: "Your plan",
         rows: [
-          ["Plan", "{{plan_name}}"],
+          ["Plan", "{{subscription_plan}}"],
           ["Amount", "{{monthly_fee}}"],
           ["Paused since", "{{locked_since}}"],
         ],
@@ -905,7 +926,7 @@ const DEFS: Def[] = [
           ["Business", "{{business_name}}"],
           ["Slug", "{{slug}}"],
           ["Owner", "{{owner_email}}"],
-          ["Plan", "{{plan_name}}"],
+          ["Plan", "{{subscription_plan}}"],
           ["Monthly fee", "{{monthly_fee}}"],
         ],
       },
