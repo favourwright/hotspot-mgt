@@ -16,10 +16,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 
 interface RegisterFormProps {
   onSuccess?: () => void;
-  onSwitchToLogin?: () => void;
 }
 
-export function RegisterForm({ onSuccess, onSwitchToLogin }: RegisterFormProps) {
+export function RegisterForm({ onSuccess }: RegisterFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
@@ -142,14 +141,18 @@ export function RegisterForm({ onSuccess, onSwitchToLogin }: RegisterFormProps) 
           router.push("/");
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Registration error:", err);
-      if (err.code === "auth/email-already-in-use") {
+      // Firebase auth errors carry a string `code`; anything else has none.
+      const code = (err as { code?: unknown } | null)?.code;
+      if (code === "auth/email-already-in-use") {
         setError("An account with this email already exists");
-      } else if (err.code === "auth/invalid-email") {
+      } else if (code === "auth/invalid-email") {
         setError("Invalid email address");
       } else {
-        setError(err.message || "Failed to register. Please try again.");
+        setError(
+          err instanceof Error && err.message ? err.message : "Failed to register. Please try again."
+        );
       }
     } finally {
       signUpDone();

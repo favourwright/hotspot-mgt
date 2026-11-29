@@ -71,6 +71,8 @@ export function TenantsClient({ initialTenants }: TenantsClientProps) {
   const [statusFilter, setStatusFilter] = useState("all")
   const [loadingId, setLoadingId] = useState<string | null>(null)
   const [billingTenantId, setBillingTenantId] = useState<string | null>(null)
+  // Bumped on every open so the billing dialog mounts fresh for that tenant.
+  const [billingSession, setBillingSession] = useState(0)
 
   const getStatusVariant = (status: string) => {
     switch (status) {
@@ -268,7 +270,10 @@ export function TenantsClient({ initialTenants }: TenantsClientProps) {
                             </DropdownMenuItem>
                           </Link>
                           <DropdownMenuItem
-                            onClick={() => setBillingTenantId(tenant.id)}
+                            onClick={() => {
+                              setBillingSession((n) => n + 1)
+                              setBillingTenantId(tenant.id)
+                            }}
                           >
                             <Wallet className="mr-2 h-4 w-4" />
                             Manage Billing
@@ -304,6 +309,7 @@ export function TenantsClient({ initialTenants }: TenantsClientProps) {
       </SurfaceCard>
 
       <TenantBillingDialog
+        key={billingSession}
         open={billingTenantId !== null}
         onOpenChange={(open) => !open && setBillingTenantId(null)}
         tenantId={billingTenantId}

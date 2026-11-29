@@ -54,14 +54,12 @@ export function AuthDialog({ open, onOpenChange, onSuccess }: AuthDialogProps) {
             <TabsContent value="login" className="mt-4">
               <LoginForm
                 onSuccess={handleSuccess}
-                onSwitchToRegister={() => setActiveTab("register")}
                 onForgotPassword={(email) => setResetEmail(email)}
               />
             </TabsContent>
             <TabsContent value="register" className="mt-4">
               <RegisterForm
                 onSuccess={handleSuccess}
-                onSwitchToLogin={() => setActiveTab("login")}
               />
             </TabsContent>
           </Tabs>

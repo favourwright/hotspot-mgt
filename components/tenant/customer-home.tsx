@@ -11,7 +11,6 @@ import {
   SurfaceCardTitle,
 } from "@/components/system/surface-card"
 import { Button } from "@/components/system/button"
-import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { AlertCircle, Clock, Database, Smartphone } from "lucide-react"
 import { LinkStatusToast } from "@/components/shared/link-status-toast"
@@ -54,6 +53,8 @@ export function TenantCustomerHome({
   const router = useRouter()
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
+  // Bumped on every open so the dialog starts each purchase fresh.
+  const [checkoutSession, setCheckoutSession] = useState(0)
   // What the can-purchase check said a purchase would do to the logins this
   // customer already holds. Handed straight to the dialog so it can ask
   // "who is this for?" without a second round trip.
@@ -109,6 +110,7 @@ export function TenantCustomerHome({
 
       setPurchaseOptions(data.data.options ?? null)
       setSelectedPlan(plan)
+      setCheckoutSession((n) => n + 1)
       setCheckoutOpen(true)
     } catch (error) {
       console.error("Can-purchase check failed:", error)
@@ -238,6 +240,7 @@ export function TenantCustomerHome({
 
       {selectedPlan && (
         <CheckoutDialog
+          key={checkoutSession}
           open={checkoutOpen}
           onOpenChange={setCheckoutOpen}
           plan={selectedPlan}

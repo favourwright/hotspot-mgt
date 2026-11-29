@@ -29,7 +29,6 @@ export default async function TenantPlansPage({
       <PlansTable
         initialPlans={plans}
         initialLocations={locations}
-        tenantSlug={tenantSlug}
       />
 
       {/*

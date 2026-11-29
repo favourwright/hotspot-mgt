@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  verifyOwnerWithTenant,
   handleAuthError,
   verifyTenantAccessBySlug,
   TENANT_SLUG_HEADER,

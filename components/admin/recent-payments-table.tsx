@@ -4,7 +4,6 @@ import { tenantBasePath } from "@/lib/tenant-url";
 import {
   SurfaceCard,
   SurfaceCardContent,
-  SurfaceCardDescription,
   SurfaceCardHeader,
   SurfaceCardTitle,
 } from "@/components/system/surface-card";
@@ -16,7 +15,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import {
   Empty,
   EmptyDescription,

@@ -319,6 +319,10 @@ function StoryCard({
               The dimensions are explicit for the usual reason: the box is
               reserved before the response arrives, so nothing reflows
               into place and no trigger measured against the old height. */}
+          {/* A generated 40px avatar from another host, already lazy and
+              sized: next/image would only add a remote allowlist entry and a
+              trip through the optimizer for nothing. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={getAvatarUrl(item.name)}
             alt=""

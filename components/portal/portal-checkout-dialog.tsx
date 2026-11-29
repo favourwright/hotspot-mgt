@@ -15,8 +15,6 @@ import {
   DialogTitle,
 } from "@/components/system/dialog";
 import { Button } from "@/components/system/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { formatDeviceLimit, formatNaira } from "@/lib/utils";
 import type { PortalSession } from "@/lib/captive-portal";
@@ -81,15 +79,9 @@ export function PortalCheckoutDialog({
   // decision here is what put three separate purchases onto one login.
   const [intent, setIntent] = useState<PurchaseIntent | null>(null);
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
-  useEffect(() => {
-    if (!open) {
-      setError(null);
-      setLeaving(false);
-      setOptions(null);
-      setIntent(null);
-      setBlockedReason(null);
-    }
-  }, [open, setError]);
+  // Nothing to reset when it closes: the parent gives each opening a new
+  // `key` (portal-plans.tsx), so every purchase starts from the initial
+  // state above.
 
   // The availability check moved here from `handlePay`, because its answer
   // is no longer only a yes or no: it also says what a purchase would do to

@@ -65,7 +65,6 @@ export function AuthTabs() {
       </TabsList>
       <TabsContent value="login" className="mt-6">
         <LoginForm
-          onSwitchToRegister={() => setTab("register")}
           onForgotPassword={(value) => {
             setEmail(value);
             setTab("reset");
@@ -73,7 +72,7 @@ export function AuthTabs() {
         />
       </TabsContent>
       <TabsContent value="register" className="mt-6">
-        <RegisterForm onSwitchToLogin={() => setTab("login")} />
+        <RegisterForm />
       </TabsContent>
     </Tabs>
   );

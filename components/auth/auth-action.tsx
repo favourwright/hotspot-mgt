@@ -63,9 +63,14 @@ const DONE_COPY: Record<string, { title: string; body: string }> = {
   },
 };
 
+/** A mode this page handles. Own keys only: `"constructor" in DONE_COPY` is true. */
+function isKnownMode(mode: string): boolean {
+  return mode === "resetPassword" || Object.hasOwn(DONE_COPY, mode);
+}
+
 export function AuthAction() {
   const params = useSearchParams();
-  const [phase, setPhase] = useState<Phase>({ kind: "working" });
+  const [answered, setPhase] = useState<Phase>({ kind: "working" });
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -79,24 +84,34 @@ export function AuthAction() {
   // lib/safe-redirect.ts exists to close on the sign-in page.
   const continueUrl = safeRedirect(params.get("continueUrl"));
 
-  useEffect(() => {
-    if (!auth) {
-      setPhase({
+  // What can be said from the URL alone, before asking Firebase anything.
+  // Worked out during render rather than set from the effect below, so a
+  // broken link shows its error on the first paint instead of after a
+  // "working" flash, and the effect only ever sets what Firebase answers.
+  const urlError: Phase | null = !auth
+    ? {
         kind: "error",
         title: "Something went wrong",
         body: "We could not start up properly. Reload the page and try again.",
-      });
-      return;
-    }
+      }
+    : !mode || !oobCode
+      ? {
+          kind: "error",
+          title: "This link is incomplete",
+          body: "Open the link from your email again, or ask for a new one.",
+        }
+      : !(isKnownMode(mode))
+        ? {
+            kind: "error",
+            title: "We can't handle this link",
+            body: "It may be from a newer version of the app. Ask for a fresh link and try again.",
+          }
+        : null;
+  const phase = urlError ?? answered;
 
-    if (!mode || !oobCode) {
-      setPhase({
-        kind: "error",
-        title: "This link is incomplete",
-        body: "Open the link from your email again, or ask for a new one.",
-      });
-      return;
-    }
+  useEffect(() => {
+    if (!auth || !mode || !oobCode) return;
+    if (!(isKnownMode(mode))) return;
 
     let cancelled = false;
 
@@ -131,12 +146,6 @@ export function AuthAction() {
           }
           return;
         }
-
-        setPhase({
-          kind: "error",
-          title: "We can't handle this link",
-          body: "It may be from a newer version of the app. Ask for a fresh link and try again.",
-        });
       } catch (error) {
         if (cancelled) return;
         setPhase({ kind: "error", ...describe(error) });

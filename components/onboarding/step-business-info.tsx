@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import { CircleCheck, Loader2, X } from "lucide-react";
 
-import { useOnboardingStore } from "@/stores/onboarding-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,18 +13,46 @@ import {
 } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
 import { tenantUrl } from "@/lib/tenant-url";
+import type { OnboardingFormData } from "@/stores/onboarding-store";
+
+type SlugStatus = "idle" | "checking" | "available" | "taken" | "invalid";
+
+const SLUG_PATTERN = /^[a-z0-9-]+$/;
+
+/**
+ * What a slug's shape alone says, before asking the server: too short to
+ * check is "idle", bad characters are "invalid", and null means it is worth
+ * asking about.
+ */
+function slugShapeStatus(slug: string): SlugStatus | null {
+  if (slug.length < 3) return "idle";
+  if (!SLUG_PATTERN.test(slug)) return "invalid";
+  return null;
+}
+
+/** Whether a slug is free; null when the server could not be asked. */
+async function lookupSlug(slug: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(`/api/auth/check-slug?slug=${encodeURIComponent(slug)}`);
+    const result = await response.json();
+    return Boolean(result.success && result.data.available);
+  } catch {
+    return null;
+  }
+}
 
 export function Step1BusinessInfo({
   state,
   updateField,
-  setError,
 }: {
-  state: any;
+  state: OnboardingFormData;
   updateField: (field: string, value: unknown) => void;
-  setError: (error: string | null) => void;
 }) {
-  const { currentStep } = useOnboardingStore();
-  const [slugStatus, setSlugStatus] = useState<"idle" | "checking" | "available" | "taken" | "invalid">("idle");
+  // Arriving back on this step with a slug already typed re-checks it (the
+  // effect below), so it starts out as whatever that check is about to say.
+  const [slugStatus, setSlugStatus] = useState<SlugStatus>(() =>
+    slugShapeStatus(state.slug) ?? "checking"
+  );
   const [slugCheckTimeout, setSlugCheckTimeout] = useState<NodeJS.Timeout | null>(null);
 
   const generateSlug = (name: string) => {
@@ -37,35 +64,20 @@ export function Step1BusinessInfo({
       .substring(0, 30);
   };
 
+  /** Records what the server said about a slug; null is "couldn't ask". */
+  const applySlugAnswer = (available: boolean | null) => {
+    setSlugStatus(available === null ? "idle" : available ? "available" : "taken");
+    updateField("slugAvailable", available === true);
+  };
+
   const checkSlugAvailability = async (slug: string) => {
-    if (slug.length < 3) {
+    if (slug.length < 3 || !SLUG_PATTERN.test(slug)) {
       setSlugStatus("invalid");
       updateField("slugAvailable", false);
       return;
     }
-
-    if (!/^[a-z0-9-]+$/.test(slug)) {
-      setSlugStatus("invalid");
-      updateField("slugAvailable", false);
-      return;
-    }
-
     setSlugStatus("checking");
-    try {
-      const response = await fetch(`/api/auth/check-slug?slug=${encodeURIComponent(slug)}`);
-      const result = await response.json();
-
-      if (result.success && result.data.available) {
-        setSlugStatus("available");
-        updateField("slugAvailable", true);
-      } else {
-        setSlugStatus("taken");
-        updateField("slugAvailable", false);
-      }
-    } catch {
-      setSlugStatus("idle");
-      updateField("slugAvailable", false);
-    }
+    applySlugAnswer(await lookupSlug(slug));
   };
 
   // Re-checks availability when somebody arrives back on this step, and
@@ -76,12 +88,21 @@ export function Step1BusinessInfo({
   // handleSlugChange below, and adding them here would fire an unauthorised
   // API call - and the Firestore read behind it - on every keystroke,
   // alongside the debounce rather than instead of it.
+  //
+  // This step is only mounted while it is the current one, so "arriving" is
+  // mounting. Only the answer is set here; the "checking" state was the
+  // initial one, and an answer for a step already left is dropped.
   useEffect(() => {
-    if (currentStep === 1 && state.slug.length >= 3) {
-      checkSlugAvailability(state.slug);
-    }
+    if (slugShapeStatus(state.slug) !== null) return;
+    let cancelled = false;
+    lookupSlug(state.slug).then((available) => {
+      if (!cancelled) applySlugAnswer(available);
+    });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep]);
+  }, []);
 
   const handleSlugChange = (value: string) => {
     updateField("slug", value);

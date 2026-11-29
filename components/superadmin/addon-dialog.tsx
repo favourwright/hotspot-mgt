@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { AlertCircle, ChevronDown } from "lucide-react"
 
 import {
@@ -65,31 +65,32 @@ export function AddonDialog({
   gates,
   onSaved,
 }: AddonDialogProps) {
-  const [form, setForm] = useState<FormState>({
-    name: "",
-    description: "",
-    pricingModel: "subscription",
-    amountNaira: "",
-    billingInterval: "monthly",
-    active: false,
-    sortOrder: "0",
-  })
+  // Starts from the addon being edited. The parent gives each opening a new
+  // `key` (addons-client.tsx), so the form and error reset by remounting
+  // rather than in an effect on `open`.
+  const [form, setForm] = useState<FormState>(() =>
+    addon
+      ? {
+          name: addon.name,
+          description: addon.description,
+          pricingModel: addon.pricingModel,
+          amountNaira: addon.amount ? String(addon.amount / 100) : "",
+          billingInterval: addon.billingInterval,
+          active: addon.active,
+          sortOrder: String(addon.sortOrder),
+        }
+      : {
+          name: "",
+          description: "",
+          pricingModel: "subscription",
+          amountNaira: "",
+          billingInterval: "monthly",
+          active: false,
+          sortOrder: "0",
+        }
+  )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
-
-  useEffect(() => {
-    if (!open || !addon) return
-    setError("")
-    setForm({
-      name: addon.name,
-      description: addon.description,
-      pricingModel: addon.pricingModel,
-      amountNaira: addon.amount ? String(addon.amount / 100) : "",
-      billingInterval: addon.billingInterval,
-      active: addon.active,
-      sortOrder: String(addon.sortOrder),
-    })
-  }, [open, addon])
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }))

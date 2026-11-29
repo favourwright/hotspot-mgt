@@ -153,6 +153,10 @@ export function TopNav({
             <span className="absolute inset-0 grid place-items-center">
               {initials(brand.label)}
             </span>
+            {/* The tenant's logo is a small data URI stored on the tenant,
+                or a generated icon URL: neither is something next/image can
+                optimise, and it needs the onError fallback below. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.logo || getBrandIconUrl(brand.iconSeed ?? brand.label)}
               alt=""

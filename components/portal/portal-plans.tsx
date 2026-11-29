@@ -88,6 +88,8 @@ export function PortalPlans({
   // Latches on the first open and never resets, so the dialog stays mounted
   // for its close animation and a second purchase costs no second chunk.
   const [everOpened, setEverOpened] = useState(false);
+  // Bumped on every open so the dialog starts each purchase fresh.
+  const [checkoutSession, setCheckoutSession] = useState(0);
 
   const openCheckout = (plan: Plan) => {
     if (!user) {
@@ -99,6 +101,7 @@ export function PortalPlans({
     }
     setSelectedPlan(plan);
     setEverOpened(true);
+    setCheckoutSession((n) => n + 1);
     setCheckoutOpen(true);
   };
 
@@ -170,6 +173,7 @@ export function PortalPlans({
 
       {everOpened && (
         <PortalCheckoutDialog
+          key={checkoutSession}
           open={checkoutOpen}
           onOpenChange={setCheckoutOpen}
           plan={selectedPlan}

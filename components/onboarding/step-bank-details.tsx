@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { CircleCheck, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/system/button";
@@ -22,13 +22,14 @@ import {
 } from "@/components/ui/combobox";
 import { Panel } from "@/components/system/surface-card";
 import { MaskedValue } from "@/components/system/masked-value";
+import type { OnboardingFormData } from "@/stores/onboarding-store";
 
 export function Step3BankDetails({
   state,
   updateField,
   setError,
 }: {
-  state: any;
+  state: OnboardingFormData;
   updateField: (field: string, value: unknown) => void;
   setError: (error: string | null) => void;
 }) {
@@ -48,31 +49,28 @@ export function Step3BankDetails({
     uniqueBanks.find((bank) => bank.code === state.bankCode) ?? null;
   const [verifying, setVerifying] = useState(false);
 
-  // Declared above the effect that calls it, and memoised, so the effect can
-  // name it as a dependency. It was a plain const below the effect, which
-  // runs only because an effect fires after render - and left the effect
-  // unable to declare what it actually depends on.
-  const fetchBanks = useCallback(async () => {
-    try {
-      const response = await fetch("/api/onboarding/banks");
-      const result = await response.json();
-      if (result.success) {
-        setBanks(result.data);
-      }
-    } catch {
-      setError("Failed to load banks");
-    } finally {
-      setLoadingBanks(false);
-    }
-    // A Zustand action, so its identity is stable for the life of the
-    // store - this effect still runs exactly once, on mount.
-  }, [setError]);
-
   // Once, on mount: the bank list is the same for everybody and does not
-  // change while somebody fills in a form.
+  // change while somebody fills in a form. `loadingBanks` starts true, so
+  // nothing is set until the answer arrives, and an answer for a step
+  // already left is dropped. `setError` is a Zustand action, stable for the
+  // life of the store, so this still runs exactly once.
   useEffect(() => {
-    fetchBanks();
-  }, [fetchBanks]);
+    let cancelled = false;
+    fetch("/api/onboarding/banks")
+      .then((response) => response.json())
+      .then((result) => {
+        if (!cancelled && result.success) setBanks(result.data);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Failed to load banks");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBanks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [setError]);
 
   const { user } = useAuth();
 

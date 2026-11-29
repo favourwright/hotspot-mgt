@@ -24,7 +24,6 @@ interface LoginFormProps {
 
 export function LoginForm({
   onSuccess,
-  onSwitchToRegister,
   onForgotPassword,
 }: LoginFormProps) {
   const router = useRouter();
@@ -115,11 +114,13 @@ export function LoginForm({
           role: userRole,
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Login error:", err);
-      if (err.code === "auth/user-not-found" || err.code === "auth/wrong-password") {
+      // Firebase auth errors carry a string `code`; anything else has none.
+      const code = (err as { code?: unknown } | null)?.code;
+      if (code === "auth/user-not-found" || code === "auth/wrong-password") {
         setError("Invalid email or password");
-      } else if (err.code === "auth/invalid-credential") {
+      } else if (code === "auth/invalid-credential") {
         setError("Invalid email or password");
       } else {
         setError("Failed to login. Please try again.");

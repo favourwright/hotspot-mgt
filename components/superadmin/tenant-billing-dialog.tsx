@@ -113,7 +113,10 @@ export function TenantBillingDialog({
   onChanged,
 }: TenantBillingDialogProps) {
   const [data, setData] = useState<BillingData | null>(null)
-  const [loading, setLoading] = useState(false)
+  // The parent gives each opening a new `key` (tenants-client.tsx), so this
+  // mounts fresh, already loading, with the form at its defaults. Nothing
+  // has to be reset in an effect.
+  const [loading, setLoading] = useState(() => open && tenantId !== null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -138,34 +141,51 @@ export function TenantBillingDialog({
    */
   const [loadedAt, setLoadedAt] = useState(() => Date.now())
 
+  const fetchBilling = useCallback(
+    (): Promise<BillingData> => authedFetch(`/api/superadmin/tenants/${tenantId}/billing`),
+    [tenantId]
+  )
+
+  const apply = useCallback((result: BillingData) => {
+    setData(result)
+    setPlanId(result.tenant.planId)
+    // The clock, read once, where reading it is allowed. See `now` below.
+    setLoadedAt(Date.now())
+  }, [])
+
+  /** Reload after an action. */
   const load = useCallback(async () => {
     if (!tenantId) return
     setLoading(true)
     setError(null)
     try {
-      const result: BillingData = await authedFetch(
-        `/api/superadmin/tenants/${tenantId}/billing`
-      )
-      setData(result)
-      setPlanId(result.tenant.planId)
-      // The clock, read once, where reading it is allowed. See `now` below.
-      setLoadedAt(Date.now())
+      apply(await fetchBilling())
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load billing")
     } finally {
       setLoading(false)
     }
-  }, [tenantId])
+  }, [tenantId, fetchBilling, apply])
 
+  // The first load, on open. Every state change waits for the answer, and
+  // an answer for a dialog that has since closed is dropped.
   useEffect(() => {
-    if (open) {
-      setWaiverEndsAt("")
-      setWaiverReason("")
-      setDiscountType("percent")
-      setDiscountValue("100")
-      load()
+    if (!open || !tenantId) return
+    let cancelled = false
+    fetchBilling()
+      .then((result) => {
+        if (!cancelled) apply(result)
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Couldn't load billing")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
-  }, [open, load])
+  }, [open, tenantId, fetchBilling, apply])
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key)

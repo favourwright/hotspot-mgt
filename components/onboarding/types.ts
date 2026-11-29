@@ -1,3 +1,4 @@
+import type { OnboardingFormData } from "@/stores/onboarding-store"
 // Trimmed, public-safe shape returned by GET /api/onboarding/plans -
 // mirrors the subset of BillingPlan exposed there (no internal timestamps).
 export interface OnboardingPlan {
@@ -29,7 +30,7 @@ export interface OnboardingPlan {
 
 /** The wizard's shared store slice, threaded through every step. */
 export interface StepProps {
-  state: any
+  state: OnboardingFormData
   updateField: (field: string, value: unknown) => void
   setError: (error: string | null) => void
 }

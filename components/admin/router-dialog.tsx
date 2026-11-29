@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, FormEvent } from "react";
+import { useState, useCallback, FormEvent } from "react";
 import { useCreateRouter } from "@/hooks/use-routers";
 import {
   Dialog,
@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
@@ -56,7 +55,6 @@ export function RouterDialog({
   const [name, setName] = useState("");
   const [routerUser, setRouterUser] = useState("");
   const [routerPass, setRouterPass] = useState("");
-  const [active, setActive] = useState(true);
   // Every `setError` below also raises a toast. The inline alert sits at
   // the top of a scrollable dialog, so a failed provision or verify call
   // was effectively silent once the user had scrolled to the button.
@@ -71,13 +69,16 @@ export function RouterDialog({
 
   // WireGuard fields
   const [wgPhase, setWgPhase] = useState<WgPhase>("details");
-  const [wgInterfaceName, setWgInterfaceName] = useState("");
-  const [wgListenPort, setWgListenPort] = useState(0);
+  // A fresh identity per mount, made when the state is first created. The
+  // table remounts this dialog on every open (routers-table.tsx), and
+  // `resetForm` makes a new one whenever it is closed or a router is saved.
+  const [initialIdentity] = useState(generateWireGuardIdentity);
+  const [wgInterfaceName, setWgInterfaceName] = useState(initialIdentity.interfaceName);
+  const [wgListenPort, setWgListenPort] = useState(initialIdentity.listenPort);
   const [wgPublicKey, setWgPublicKey] = useState("");
   const [wgAssignedIp, setWgAssignedIp] = useState("");
   const [wgCommands, setWgCommands] = useState<string[]>([]);
   const [provisioning, setProvisioning] = useState(false);
-  const [polling, setPolling] = useState(false);
   const [testingCredentials, setTestingCredentials] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [configComplete, setConfigComplete] = useState(false);
@@ -106,7 +107,6 @@ export function RouterDialog({
     setRouterIp("");
     setRouterUser("");
     setRouterPass("");
-    setActive(true);
     setError("");
     setConnectionMode("wireguard");
     setWgPhase("details");
@@ -121,11 +121,6 @@ export function RouterDialog({
     // title - so naming it here costs nothing and keeps this honest.
   }, [regenerateWgIdentity, setError]);
 
-  // Start every registration from a clean slate -- a half-finished
-  // WireGuard attempt must not leak into the next one.
-  useEffect(() => {
-    if (!open) resetForm();
-  }, [open, resetForm]);
 
   const copyToClipboard = async (text: string, index: number) => {
     const ok = await copyTextToClipboard(text);
@@ -248,7 +243,6 @@ export function RouterDialog({
       return;
     }
 
-    setPolling(true);
     setError("");
     setVerifyFailureKind(null);
     setWgPhase("verify");
@@ -342,7 +336,6 @@ export function RouterDialog({
         type: "error",
       });
     } finally {
-      setPolling(false);
     }
   };
 

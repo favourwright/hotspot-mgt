@@ -12,6 +12,7 @@ import { forgetSignupReturn, leaveForCheckout, signupReturn } from "@/lib/checko
 import { MaskedValue } from "@/components/system/masked-value";
 import { type OnboardingPlan } from "@/components/onboarding/types";
 import { tenantUrl } from "@/lib/tenant-url";
+import type { OnboardingFormData } from "@/stores/onboarding-store";
 
 /** Where this tab keeps a signup payment's reference, so a reload does not lose it. */
 const PAID_REFERENCE_KEY = "onboarding:payment-reference";
@@ -23,7 +24,7 @@ export function Step4Confirm({
   setError,
   plans,
 }: {
-  state: any;
+  state: OnboardingFormData;
   isSubmitting: boolean;
   setIsSubmitting: (value: boolean) => void;
   setError: (error: string | null) => void;

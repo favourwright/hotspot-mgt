@@ -142,9 +142,9 @@ export async function rolloutExpirySweeper(
         report.profiles.push({ profile, status: before });
         continue;
       }
-      // pushProfileExpiryScript ignores the duration arguments for the
-      // script body; they only shape the scheduler, which is not touched.
-      const pushed = await pushProfileExpiryScript(config, profile, 1, "h");
+      // The script body does not depend on the plan's duration (only the
+      // scheduler does, and it is not touched here).
+      const pushed = await pushProfileExpiryScript(config, profile);
       report.profiles.push(
         pushed.success
           ? { profile, status: "updated" }

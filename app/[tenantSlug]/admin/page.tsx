@@ -9,7 +9,6 @@ import { TenantTrendCharts } from "@/components/admin/trend-charts";
 import { RecentPaymentsTable } from "@/components/admin/recent-payments-table";
 import { FailedVouchersSummary } from "@/components/admin/failed-vouchers-summary";
 import { PageHeader } from "@/components/system/page-header";
-import { Toolbar, SearchField } from "@/components/system/toolbar";
 import { Button } from "@/components/system/button";
 import Link from "next/link";
 import { MapPin, Plus, ServerCog } from "lucide-react";

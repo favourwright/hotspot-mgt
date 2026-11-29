@@ -124,8 +124,9 @@ export default function OnboardingCompletePage() {
           </p>
         ) : tenant?.monthlyFee ? (
           <p className="text-sm text-muted-foreground mt-1">
-            Your first month's payment was successful. Your subscription will
-            renew automatically.
+            Your first month&apos;s payment was successful. Nothing renews by
+            itself: we&apos;ll email you a few days before the next payment is
+            due.
           </p>
         ) : null}
       </SurfaceCardHeader>
@@ -149,7 +150,7 @@ export default function OnboardingCompletePage() {
         )}
 
         <div>
-          <h3 className="font-semibold mb-3">What's next?</h3>
+          <h3 className="font-semibold mb-3">What&apos;s next?</h3>
           <ol className="space-y-3">
             <li className="flex gap-3">
               <div className="flex-shrink-0 w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-semibold">

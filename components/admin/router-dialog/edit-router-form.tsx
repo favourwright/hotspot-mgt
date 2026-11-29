@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 
 import { useUpdateRouter } from "@/hooks/use-routers";
 import {
@@ -39,28 +39,19 @@ export function EditRouterForm({
   onSuccess,
   router,
 }: EditRouterFormProps) {
-  const [name, setName] = useState("");
-  const [routerIp, setRouterIp] = useState("");
+  // Starts from the router being edited. The table remounts the dialog on
+  // every open (routers-table.tsx), so nothing resets these in an effect.
+  // The login is never prefilled: it is only sent when changed.
+  const [name, setName] = useState(router?.name ?? "");
+  const [routerIp, setRouterIp] = useState(router ? router.wireguardTunnelIp || router.routerIp : "");
   const [routerUser, setRouterUser] = useState("");
   const [routerPass, setRouterPass] = useState("");
-  const [active, setActive] = useState(true);
+  const [active, setActive] = useState(router?.active ?? true);
   const [error, setError] = useErrorState("Couldn't update router");
 
   const updateRouter = useUpdateRouter();
   const isPending = updateRouter.isPending;
   const isWireguard = router?.connectionMethod === "wireguard";
-
-  useEffect(() => {
-    if (!router) return;
-    setName(router.name);
-    setRouterIp(router.wireguardTunnelIp || router.routerIp);
-    setRouterUser("");
-    setRouterPass("");
-    setActive(router.active);
-    setError(null);
-    // `setError` is stable; re-running on it would clear the field mid-edit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

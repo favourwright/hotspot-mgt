@@ -2,8 +2,8 @@ import { toast } from "@/components/ui/toast";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-interface OnboardingState {
-  // Form data
+/** What the wizard collects: the `state` every step is given. */
+export interface OnboardingFormData {
   businessName: string;
   slug: string;
   slugAvailable: boolean | null;
@@ -13,6 +13,9 @@ interface OnboardingState {
   accountNumber: string;
   accountName: string;
   accountVerified: boolean;
+}
+
+interface OnboardingState extends OnboardingFormData {
   // Navigation
   currentStep: number;
   isSubmitting: boolean;

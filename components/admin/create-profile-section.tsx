@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/system/dropdown-menu";
 import { ChevronDown } from "lucide-react";
+import type { PlanFormData } from "./plan-form-fields";
 
 export interface NewProfileFormData {
   name: string;
@@ -35,7 +36,9 @@ export interface NewProfileFormData {
 }
 
 interface CreateProfileSectionProps {
-  form: UseFormReturn<any>;
+  // The plan form it sits inside: it reads and writes that form's
+  // `newProfile*` fields. A type-only import, so no runtime cycle.
+  form: UseFormReturn<PlanFormData>;
   isSubmitting?: boolean;
 }
 

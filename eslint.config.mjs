@@ -33,6 +33,13 @@ const eslintConfig = defineConfig([
       react: { version: "19.2" },
     },
   },
+  {
+    rules: {
+      // `const { reset: _reset, ...state } = store` pulls a field out so it
+      // stays out of the rest; the named one is unused by design.
+      "@typescript-eslint/no-unused-vars": ["warn", { ignoreRestSiblings: true }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

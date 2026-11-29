@@ -73,7 +73,6 @@ interface PlanFormFieldsProps {
 
 const DURATION_UNITS = ["hours", "days"] as const;
 const DATA_LIMIT_UNITS = ["MB", "GB"] as const;
-const RATE_LIMIT_UNITS = ["Kbps", "Mbps"] as const;
 
 export function PlanFormFields({
   form,
@@ -84,7 +83,6 @@ export function PlanFormFields({
   onProfileTabChange,
 }: PlanFormFieldsProps) {
   const selectedLocationId = form.watch("locationId");
-  const priceNaira = form.watch("price");
   const selectedProfile = form.watch("mikrotikProfile");
   const newProfileName = form.watch("newProfileName");
   const durationValue = form.watch("durationValue");
@@ -179,10 +177,6 @@ export function PlanFormFields({
     return rateLimit ? `${profile.name} (${rateLimit})` : profile.name;
   };
 
-  const formatPriceDisplay = (kobo: number) => {
-    if (isNaN(kobo) || kobo === 0) return "";
-    return `₦${(kobo / 100).toFixed(2)}`;
-  };
 
   return (
     <div className="space-y-6">

@@ -62,6 +62,8 @@ export function RoutersTable({
   const { userRole } = useAuthStore()
   const isSuperAdmin = userRole === "superadmin"
   const [dialogMode, setDialogMode] = useState<"create" | "edit">("create")
+  // Bumped on every open so the router dialog mounts fresh from what it was opened for.
+  const [dialogSession, setDialogSession] = useState(0)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [selectedRouter, setSelectedRouter] = useState<Router | null>(null)
@@ -80,12 +82,14 @@ export function RoutersTable({
   const handleCreate = () => {
     setSelectedRouter(null)
     setDialogMode("create")
+    setDialogSession((n) => n + 1)
     setDialogOpen(true)
   }
 
   const handleEdit = (routerToEdit: Router) => {
     setSelectedRouter(routerToEdit)
     setDialogMode("edit")
+    setDialogSession((n) => n + 1)
     setDialogOpen(true)
   }
 
@@ -269,6 +273,7 @@ export function RoutersTable({
       {!isSuperAdmin && (
         <>
           <RouterDialog
+            key={dialogSession}
             mode={dialogMode}
             open={dialogOpen}
             onOpenChange={setDialogOpen}

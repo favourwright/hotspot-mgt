@@ -831,9 +831,7 @@ export function profileSweepIntervalMinutes(
  */
 export async function pushProfileExpiryScript(
   config: RouterConfig,
-  profileName: string,
-  routerDurationValue: number,
-  routerDurationUnit: "h" | "d"
+  profileName: string
 ): Promise<MikrotikResult<void>> {
   const scriptName = profileExpiryScriptName(profileName);
 
@@ -983,7 +981,7 @@ export async function pushProfileLoginScript(
   }
 
   // Push per-profile expiry checker script
-  const expiryScriptResult = await pushProfileExpiryScript(config, profileName, routerDurationValue, routerDurationUnit);
+  const expiryScriptResult = await pushProfileExpiryScript(config, profileName);
   if (!expiryScriptResult.success) {
     return { success: false, error: expiryScriptResult.error };
   }

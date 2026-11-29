@@ -26,36 +26,22 @@ import {
   VoucherCredential,
 } from "@/types/schemas";
 
-/**
- * Helper to convert Firestore Timestamp to Date
- */
-function timestampToDate(value: unknown): Date {
-  if (value instanceof Date) return value;
-  if (value && typeof value === "object" && "toDate" in value) {
-    return (value as Timestamp).toDate();
-  }
-  return new Date();
+/** Any Timestamp in a value, however deeply nested, as a Date. */
+function convertValue(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  if (value instanceof Timestamp) return value.toDate();
+  if (Array.isArray(value)) return value.map(convertValue);
+  const result: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value)) result[key] = convertValue(inner);
+  return result;
 }
 
 /**
- * Recursively convert all Timestamp fields to Date in an object
+ * A document's fields with every Timestamp as a Date, ready for a schema to
+ * parse. A missing document's `data()` is undefined, which comes back empty.
  */
-function convertTimestamps(data: any): any {
-  if (!data || typeof data !== "object") return data;
-
-  if (data instanceof Timestamp) {
-    return data.toDate();
-  }
-
-  if (Array.isArray(data)) {
-    return data.map(convertTimestamps);
-  }
-
-  const result: any = {};
-  for (const [key, value] of Object.entries(data)) {
-    result[key] = convertTimestamps(value);
-  }
-  return result;
+function convertTimestamps(data: Record<string, unknown> | undefined): Record<string, unknown> {
+  return data ? (convertValue(data) as Record<string, unknown>) : {};
 }
 
 /**

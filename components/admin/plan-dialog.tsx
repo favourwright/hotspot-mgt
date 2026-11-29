@@ -1,7 +1,7 @@
 "use client";
 
 import { useErrorState } from "@/components/system/use-error-state";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -79,6 +79,95 @@ const planSchema = z.object({
   path: ["dataLimitValue"],
 });
 
+/** What the form starts from: the plan being edited, or a blank plan at the given location. */
+function planFormValues(
+  mode: "create" | "edit",
+  plan: PlanDialogProps["plan"],
+  locationId: string | undefined,
+  locationName: string | undefined
+): PlanFormData {
+  if (mode === "edit" && plan) {
+    // Parse router duration to value + unit
+    const routerDurationValue = plan.routerDurationValue ?? 1;
+    const routerDurationUnit: "h" | "d" = plan.routerDurationUnit ?? "h";
+    
+    // For display duration, convert to hours or days
+    let durationValue = 24;
+    let durationUnit: "hours" | "days" = "hours";
+    if (routerDurationUnit === "d") {
+      durationValue = routerDurationValue;
+      durationUnit = "days";
+    } else {
+      durationValue = routerDurationValue;
+      durationUnit = "hours";
+    }
+
+    // Parse dataLimit back to value + unit + unlimited flag
+    let dataLimitUnlimited = true;
+    let dataLimitValue = 10;
+    let dataLimitUnit: "MB" | "GB" = "GB";
+    if (plan.dataLimit && plan.dataLimit !== "Unlimited") {
+      dataLimitUnlimited = false;
+      const match = plan.dataLimit.match(/^(\d+)(MB|GB)$/);
+      if (match) {
+        dataLimitValue = parseInt(match[1]);
+        dataLimitUnit = match[2] as "MB" | "GB";
+      }
+    }
+
+    return {
+      locationId: plan.locationId,
+      locationName: plan.locationName,
+      name: plan.name,
+      price: plan.price / 100, // Convert kobo to Naira
+      duration: plan.duration,
+      dataLimit: plan.dataLimit ?? "",
+      dataLimitUnlimited,
+      mikrotikProfile: plan.mikrotikProfile,
+      active: plan.active,
+      sameCredentials: plan.sameCredentials ?? true,
+      durationValue,
+      durationUnit,
+      routerDurationValue,
+      routerDurationUnit,
+      dataLimitValue,
+      dataLimitUnit,
+      newProfileName: "",
+      newProfileRateLimit: "",
+      newProfileRateLimitUpload: undefined,
+      newProfileRateLimitDownload: undefined,
+      newProfileRateLimitUnit: "Mbps",
+      newProfileKeepaliveTimeout: DEFAULT_KEEPALIVE_TIMEOUT,
+      newProfileSharedUsers: "1",
+    };
+  }
+  return {
+    locationId: locationId || "",
+    locationName: locationName || "",
+    name: "",
+    price: 0,
+    duration: "",
+    dataLimit: "",
+    dataLimitUnlimited: true,
+    mikrotikProfile: "",
+    active: true,
+    sameCredentials: true,
+    durationValue: 24,
+    durationUnit: "hours",
+    routerDurationValue: 24,
+    routerDurationUnit: "h",
+    dataLimitValue: 10,
+    dataLimitUnit: "GB",
+    newProfileName: "",
+    newProfileRateLimit: "",
+    newProfileRateLimitUpload: undefined,
+    newProfileRateLimitDownload: undefined,
+    newProfileRateLimitUnit: "Mbps",
+    newProfileKeepaliveTimeout: DEFAULT_KEEPALIVE_TIMEOUT,
+    newProfileSharedUsers: "1",
+  };
+}
+
 export function PlanDialog({
   mode,
   open,
@@ -97,31 +186,9 @@ export function PlanDialog({
 
   const form = useForm<PlanFormData>({
     resolver: zodResolver(planSchema),
-    defaultValues: {
-      locationId: locationId || "",
-      locationName: locationName || "",
-      name: "",
-      price: 0,
-      duration: "",
-      dataLimit: "",
-      dataLimitUnlimited: true,
-      mikrotikProfile: "",
-      active: true,
-      sameCredentials: true,
-      durationValue: 24,
-      durationUnit: "hours",
-      routerDurationValue: 24,
-      routerDurationUnit: "h",
-      dataLimitValue: 10,
-      dataLimitUnit: "GB",
-      newProfileName: "",
-      newProfileRateLimit: "",
-      newProfileRateLimitUpload: undefined,
-      newProfileRateLimitDownload: undefined,
-      newProfileRateLimitUnit: "Mbps",
-      newProfileKeepaliveTimeout: DEFAULT_KEEPALIVE_TIMEOUT,
-      newProfileSharedUsers: "1",
-    },
+    // The parent gives each opening a new `key` (plans-table.tsx), so these
+    // are read once per opening and nothing has to reset the form in an effect.
+    defaultValues: planFormValues(mode, plan, locationId, locationName),
   });
 
   // The same query key the picker in PlanFormFields uses, so this reads the
@@ -140,93 +207,6 @@ export function PlanDialog({
   });
   const { data: routerProfiles } = useProfiles(selectedLocationId || null);
 
-  // Reset form when plan changes (edit mode)
-  useEffect(() => {
-    if (mode === "edit" && plan) {
-      // Parse router duration to value + unit
-      let routerDurationValue = plan.routerDurationValue ?? 1;
-      let routerDurationUnit: "h" | "d" = plan.routerDurationUnit ?? "h";
-      
-      // For display duration, convert to hours or days
-      let durationValue = 24;
-      let durationUnit: "hours" | "days" = "hours";
-      if (routerDurationUnit === "d") {
-        durationValue = routerDurationValue;
-        durationUnit = "days";
-      } else {
-        durationValue = routerDurationValue;
-        durationUnit = "hours";
-      }
-
-      // Parse dataLimit back to value + unit + unlimited flag
-      let dataLimitUnlimited = true;
-      let dataLimitValue = 10;
-      let dataLimitUnit: "MB" | "GB" = "GB";
-      if (plan.dataLimit && plan.dataLimit !== "Unlimited") {
-        dataLimitUnlimited = false;
-        const match = plan.dataLimit.match(/^(\d+)(MB|GB)$/);
-        if (match) {
-          dataLimitValue = parseInt(match[1]);
-          dataLimitUnit = match[2] as "MB" | "GB";
-        }
-      }
-
-      form.reset({
-        locationId: plan.locationId,
-        locationName: plan.locationName,
-        name: plan.name,
-        price: plan.price / 100, // Convert kobo to Naira
-        duration: plan.duration,
-        dataLimit: plan.dataLimit ?? "",
-        dataLimitUnlimited,
-        mikrotikProfile: plan.mikrotikProfile,
-        active: plan.active,
-        sameCredentials: plan.sameCredentials ?? true,
-        durationValue,
-        durationUnit,
-        routerDurationValue,
-        routerDurationUnit,
-        dataLimitValue,
-        dataLimitUnit,
-        newProfileName: "",
-        newProfileRateLimit: "",
-        newProfileRateLimitUpload: undefined,
-        newProfileRateLimitDownload: undefined,
-        newProfileRateLimitUnit: "Mbps",
-        newProfileKeepaliveTimeout: DEFAULT_KEEPALIVE_TIMEOUT,
-        newProfileSharedUsers: "1",
-      });
-      setProfileTab("select");
-    } else if (mode === "create" && !open) {
-      // Reset form when dialog closes in create mode
-      form.reset({
-        locationId: locationId || "",
-        locationName: locationName || "",
-        name: "",
-        price: 0,
-        duration: "",
-        dataLimit: "",
-        dataLimitUnlimited: true,
-        mikrotikProfile: "",
-        active: true,
-        sameCredentials: true,
-        durationValue: 24,
-        durationUnit: "hours",
-        routerDurationValue: 24,
-        routerDurationUnit: "h",
-        dataLimitValue: 10,
-        dataLimitUnit: "GB",
-        newProfileName: "",
-        newProfileRateLimit: "",
-        newProfileRateLimitUpload: undefined,
-        newProfileRateLimitDownload: undefined,
-        newProfileRateLimitUnit: "Mbps",
-        newProfileKeepaliveTimeout: DEFAULT_KEEPALIVE_TIMEOUT,
-        newProfileSharedUsers: "1",
-      });
-      setProfileTab("select");
-    }
-  }, [mode, plan, open, form, locationId, locationName]);
 
   const onSubmit = async (data: PlanFormData) => {
     setError("");

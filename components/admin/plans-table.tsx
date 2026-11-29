@@ -15,7 +15,6 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
-  AlertDialogMedia,
   AlertDialogTitle,
 } from "@/components/system/alert-dialog"
 import {
@@ -83,13 +82,11 @@ interface Location {
 interface PlansTableProps {
   initialPlans: Plan[];
   initialLocations: Location[];
-  tenantSlug: string;
 }
 
 export function PlansTable({
   initialPlans,
   initialLocations,
-  tenantSlug,
 }: PlansTableProps) {
   // Seeded with the server component's fetch for an instant first paint -
   // every mutation below invalidates this query, which refetches just this
@@ -101,6 +98,8 @@ export function PlansTable({
   const togglePlan = useTogglePlan()
   const deletePlan = useDeletePlan()
   const [dialogMode, setDialogMode] = useState<"create" | "edit">("create")
+  // Bumped on every open so the plan dialog mounts fresh from what it was opened for.
+  const [dialogSession, setDialogSession] = useState(0)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [selectedLocation, setSelectedLocation] = useState<Location | null>(
@@ -126,6 +125,7 @@ export function PlansTable({
   const handleEditClick = (plan: Plan) => {
     setSelectedPlan(plan)
     setDialogMode("edit")
+    setDialogSession((n) => n + 1)
     setDialogOpen(true)
   }
 
@@ -263,6 +263,7 @@ export function PlansTable({
                 onClick={() => {
                   setSelectedLocation(currentLocation || null)
                   setDialogMode("create")
+                  setDialogSession((n) => n + 1)
                   setDialogOpen(true)
                 }}
                 disabled={!currentLocation}
@@ -320,6 +321,7 @@ export function PlansTable({
                     onClick={() => {
                       setSelectedLocation(currentLocation || null)
                       setDialogMode("create")
+                      setDialogSession((n) => n + 1)
                       setDialogOpen(true)
                     }}
                     disabled={!currentLocation}
@@ -419,6 +421,7 @@ export function PlansTable({
 
       {!isSuperAdmin && selectedLocation && dialogMode === "create" && (
         <PlanDialog
+          key={dialogSession}
           mode="create"
           open={dialogOpen}
           onOpenChange={setDialogOpen}
@@ -430,6 +433,7 @@ export function PlansTable({
 
       {!isSuperAdmin && dialogMode === "edit" && (
         <PlanDialog
+          key={dialogSession}
           mode="edit"
           open={dialogOpen}
           onOpenChange={setDialogOpen}

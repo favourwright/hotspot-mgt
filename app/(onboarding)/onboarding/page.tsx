@@ -60,7 +60,7 @@ export default function OnboardingPage() {
     <SurfaceCard>
       <SurfaceCardHeader>
         <SurfaceCardTitle>
-          Welcome! Let's set up your hotspot business
+          Welcome! Let&apos;s set up your hotspot business
         </SurfaceCardTitle>
         <SurfaceCardDescription>Step {currentStep} of 4</SurfaceCardDescription>
         <StepIndicator
@@ -79,11 +79,7 @@ export default function OnboardingPage() {
         )}
 
         {currentStep === 1 && (
-          <Step1BusinessInfo
-            state={state}
-            updateField={updateField}
-            setError={setError}
-          />
+          <Step1BusinessInfo state={state} updateField={updateField} />
         )}
 
         {currentStep === 2 && (

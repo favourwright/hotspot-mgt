@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { listHotspotProfiles, createHotspotProfile } from "@/lib/mikrotik";
 import { getRouterForLocation } from "@/lib/router-config";
 import {

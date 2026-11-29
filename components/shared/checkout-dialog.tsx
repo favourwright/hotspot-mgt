@@ -1,7 +1,7 @@
 "use client";
 
 import { useErrorState } from "@/components/system/use-error-state";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useAuth } from "@/providers/auth-provider";
 import { leaveForCheckout } from "@/lib/checkout-return";
 import {
@@ -58,18 +58,9 @@ export function CheckoutDialog({ open, onOpenChange, plan, locationName, tenantS
   // null, which the server reads as the default.
   const [intent, setIntent] = useState<PurchaseIntent | null>(null);
 
-  useEffect(() => {
-    // Reset state when dialog opens/closes
-    if (!open) {
-      setError(null);
-      setLeaving(false);
-    } else if (plan) {
-      setChargeAmount(plan.price);
-      setIntent(null);
-    }
-    // `setError` is useErrorState's memoised setter, stable for a literal
-    // title, so naming it changes nothing about when this runs.
-  }, [open, plan, setError]);
+  // Nothing to reset on open or close: the parent gives each opening a new
+  // `key` (customer-home.tsx), so every purchase starts from the initial
+  // state above, with the charge at this plan's price and no choice made.
 
   const handlePay = async () => {
     if (!plan || !user) return;

@@ -15,7 +15,6 @@ import {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { setUser, setUserRole, setLoading, setTenant, setTenantId } = useAuthStore();
-  const router = useRouter();
   // One attempt per mount. A failed restore must not be retried on every
   // subsequent signed-out event, and a *successful* sign-out must not be
   // undone by one.

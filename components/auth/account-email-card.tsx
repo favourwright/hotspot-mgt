@@ -4,7 +4,6 @@ import { useState } from "react";
 import { EmailAuthProvider, reauthenticateWithCredential } from "@firebase/auth";
 import { CircleCheck, TriangleAlert } from "lucide-react";
 
-import { auth } from "@/lib/firebase";
 import { useAuth } from "@/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Button as SystemButton } from "@/components/system/button";

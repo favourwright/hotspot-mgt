@@ -45,6 +45,8 @@ export function AddonsClient({ initialAddons, catalog }: AddonsClientProps) {
   const [addons, setAddons] = useState(initialAddons)
   const [editing, setEditing] = useState<Addon | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+  // Bumped on every open so the dialog mounts fresh from `editing`.
+  const [dialogSession, setDialogSession] = useState(0)
 
   const gatesFor = (key: string) =>
     catalog.find((entry) => entry.key === key)?.gates ?? []
@@ -108,6 +110,7 @@ export function AddonsClient({ initialAddons, catalog }: AddonsClientProps) {
                 size="sm"
                 onClick={() => {
                   setEditing(addon)
+                  setDialogSession((n) => n + 1)
                   setDialogOpen(true)
                 }}
               >
@@ -119,6 +122,7 @@ export function AddonsClient({ initialAddons, catalog }: AddonsClientProps) {
       </div>
 
       <AddonDialog
+        key={dialogSession}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         addon={editing}

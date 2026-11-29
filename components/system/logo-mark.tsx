@@ -14,7 +14,10 @@ import { cn } from "@/lib/utils";
  * docs sidebar and in dark mode. Size and corners come from `className`.
  */
 export function LogoMark({ className }: { className?: string }) {
+  // A small SVG, which Next does not optimise: next/image would add a
+  // wrapper and nothing else.
   return (
+    // eslint-disable-next-line @next/next/no-img-element
     <img src={logo.src} alt="" className={cn("shrink-0 bg-white", className)} />
   );
 }
