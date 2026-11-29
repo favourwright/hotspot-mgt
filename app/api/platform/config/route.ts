@@ -32,6 +32,8 @@ const UpdatePlatformConfigSchema = z.object({
   requireServerCheckout: z.boolean().optional(),
   /** Overflow billing: "off" or "shadow" (records, never charges). */
   overflowBilling: z.enum(["off", "shadow"]).optional(),
+  /** Plan changes prorated and booked (on) or immediate as before (off). */
+  fairPlanChanges: z.boolean().optional(),
   voucherGeneration: z
     .object({
       maxBatchSize: z.number().int().min(1).max(500).optional(),
@@ -97,6 +99,7 @@ export async function PATCH(request: NextRequest) {
             ? (currentConfig.serverCheckoutRequiredSince ?? new Date())
             : null,
       overflowBilling: validation.data.overflowBilling ?? currentConfig.overflowBilling,
+      fairPlanChanges: validation.data.fairPlanChanges ?? currentConfig.fairPlanChanges,
       voucherGeneration: {
         ...currentConfig.voucherGeneration,
         ...validation.data.voucherGeneration,

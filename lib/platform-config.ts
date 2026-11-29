@@ -43,6 +43,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   planFeeGraceDays: 3,
   serverCheckoutRequiredSince: null,
   overflowBilling: "off",
+  fairPlanChanges: true,
   voucherGeneration: { maxBatchSize: 200, maxUnusedPerRouter: 5000, creditPriceKobo: 0, minCreditPurchase: 50 },
 };
 

@@ -120,7 +120,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await verifySuperAdmin(request.headers.get("authorization"));
+    const admin = await verifySuperAdmin(request.headers.get("authorization"));
     const { id: tenantId } = await params;
 
     const validation = patchSchema.safeParse(await request.json());
@@ -152,7 +152,7 @@ export async function PATCH(
     // The same write as every other plan change (lib/plan-change-apply.ts),
     // which also drops any move the owner had booked and refreshes the
     // cached tenant document the portal reads.
-    const { paidThrough } = await applyPlanChangeNow(tenantId, plan);
+    const { paidThrough } = await applyPlanChangeNow(tenantId, plan, new Date(), admin.uid);
 
     return NextResponse.json({
       success: true,

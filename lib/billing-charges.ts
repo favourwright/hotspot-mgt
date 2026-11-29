@@ -37,7 +37,7 @@ import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { paymentDocId } from "@/lib/voucher-fulfilment";
 import { formatDay, formatNaira } from "@/lib/utils";
 import { getBillingPlanById } from "@/lib/billing-plans";
-import { afterPlanChange, planChangeWrite } from "@/lib/plan-change-apply";
+import { afterPlanChange, writePlanChange } from "@/lib/plan-change-apply";
 import { chargeRevenue, revenueEntryId } from "@/lib/platform-revenue";
 import { addPurchasedCredits } from "@/lib/voucher-generation";
 
@@ -389,7 +389,7 @@ async function applyPlanCharge(charge: BillingCharge, paidAt: Date): Promise<Con
 /**
  * An upgrade's top-up: the tenant moves to the plan it was for, in the transaction
  * that flips the charge to `applied`, with its revenue entry. The fields written are
- * the same as any plan change (`planChangeWrite`), and the paid-until date stays
+ * the same as any plan change (`writePlanChange`), and the paid-until date stays
  * where it was: the top-up paid for the higher fee up to it.
  *
  * Held for a person, not applied, when the move no longer makes sense: the tenant
@@ -419,8 +419,7 @@ async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promi
       };
     }
     const now = new Date();
-    const { paidThrough, update } = planChangeWrite(tenant, plan, now);
-    tx.update(tenantRef, update);
+    const { paidThrough } = writePlanChange(tx, { tenantId, tenant, plan, now, by: charge.uid });
     tx.update(chargeRef, { status: "applied", appliedAt: now });
     writeChargeRevenue(tx, charge, tenantId, paidAt);
     return {

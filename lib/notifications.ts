@@ -33,6 +33,8 @@ import {
 } from "@/lib/utils";
 import { missingLoginList } from "@/lib/missing-logins";
 import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
+import { generatedCodesNote } from "@/lib/overflow";
+import { getGenerationOption } from "@/lib/generation-option";
 
 /**
  * A date as an email should say it: long month, Lagos time.
@@ -550,6 +552,7 @@ export async function notifyLimitReached(
       limit_type: PLAN_LIMIT_CATALOG[limitType].limitName,
       limit_value: limitValue !== undefined ? String(limitValue) : "",
       subscription_plan: tenant.planName,
+      generation_note: generatedCodesNote(await getGenerationOption(tenantId)),
       billing_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },
   });
@@ -578,6 +581,7 @@ export async function notifyLimitStillReached(
       // Null only if the stamp's server timestamp was never read back, which
       // a reminder days later cannot meet; the wording still holds without it.
       reached_since: reachedSince ? emailDay(reachedSince) : "a few days ago",
+      generation_note: generatedCodesNote(await getGenerationOption(tenantId)),
       billing_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },
   });
@@ -904,6 +908,70 @@ export async function notifyPlanChanged(params: {
       previous_plan: params.previousPlanName || "your previous plan",
       subscription_plan: params.plan.name,
       fee_note: planFeeSentence(params.plan, new Date()),
+      settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
+    },
+  });
+}
+
+/**
+ * The overflow notice (phase 4 of docs/plans/overflow-billing.md): from
+ * `startsAt`, customers beyond the limit can buy, at the rate the tenant was
+ * given. The sentences are worked out by the caller from the tenant's own
+ * shadow numbers (`shadowSummaryNote`, `upgradeNote` in lib/overflow.ts),
+ * because an email cannot branch.
+ */
+export async function notifyOverflowNotice(params: {
+  tenantId: string;
+  limitValue: number;
+  feePercent: number;
+  startsAt: Date;
+  shadowSummary: string;
+  upgradeNote: string;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+
+  await sendEmail("owner.overflow_notice", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      subscription_plan: tenant.planName,
+      limit_value: String(params.limitValue),
+      fee_percent: String(params.feePercent),
+      starts_on: emailDay(params.startsAt),
+      shadow_summary: params.shadowSummary,
+      upgrade_note: params.upgradeNote,
+      settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
+    },
+  });
+}
+
+/** The monthly overflow statement, for a tenant with overflow sales in `monthLabel`. */
+export async function notifyOverflowStatement(params: {
+  tenantId: string;
+  monthLabel: string;
+  overflowSales: number;
+  commissionKobo: number;
+  feePercent: number;
+  upgradeNote: string;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+
+  await sendEmail("owner.overflow_statement", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      subscription_plan: tenant.planName,
+      month: params.monthLabel,
+      overflow_sales: String(params.overflowSales),
+      overflow_amount: formatNaira(params.commissionKobo),
+      fee_percent: String(params.feePercent),
+      upgrade_note: params.upgradeNote,
       settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },
   });

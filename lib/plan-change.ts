@@ -179,8 +179,14 @@ export function planChangeTiming(input: {
   /** When a waiver of the whole fee ends, or null when none is live. */
   freeUntil: Date | null;
   now: Date;
+  /**
+   * `PlatformConfig.fairPlanChanges`. False is the escape hatch: every move is
+   * made at once, as before this existed. Defaults to true.
+   */
+  enabled?: boolean;
 }): PlanChangeTiming {
   const { currentMonthlyFee, newMonthlyFee, paidThrough, freeUntil, now } = input;
+  if (input.enabled === false) return { kind: "now" };
   if (!paidThrough || paidThrough.getTime() <= now.getTime()) return { kind: "now" };
   if (newMonthlyFee === currentMonthlyFee) return { kind: "now" };
   if (newMonthlyFee < currentMonthlyFee) return { kind: "scheduled", effectiveAt: paidThrough };

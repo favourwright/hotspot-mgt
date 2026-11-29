@@ -95,6 +95,11 @@ export const PublicPaymentSchema = z
       45000,
       "The business's share, in kobo; null when the payment provider reported no split"
     ),
+    commissionBasis: f(
+      z.enum(["plan", "overflow"]).nullable(),
+      "plan",
+      "Why the platform's commission on this sale is what it is: \"plan\" is the business's plan rate, \"overflow\" a sale to a customer beyond the plan's customer limit. Null on sales from before it was recorded"
+    ),
     customerUid: f(z.string(), "u_9fK2mP7qR1"),
     customerEmail: f(z.string(), "ada@example.com"),
     planId: f(z.string(), "pln_8Hq2LmZ0aB3c"),

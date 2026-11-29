@@ -11,6 +11,14 @@
  * Run: npm run test:overflow-classify
  */
 import {
+  generatedCodesNote,
+  OVERFLOW_TERMS_VERSION,
+  parseOverflowTerms,
+  shadowSummaryNote,
+  startsAtIfAhead,
+  tenantOverflowState,
+  termsAfterPlanChange,
+  upgradeNote,
   assignInitialSeats,
   classifySale,
   holdsLiveSeat,
@@ -122,6 +130,60 @@ check("first seats: earliest to join, up to the limit", [...assignInitialSeats(j
 check("first seats: no join date goes last", [...assignInitialSeats(joined, 4)].includes("d"), true);
 check("first seats: limit 0 seats nobody", assignInitialSeats(joined, 0).size, 0);
 check("first seats: room for all", assignInitialSeats(joined, 10).size, 4);
+
+/* ------------------------------------------------------------ terms */
+
+const terms = (over: Record<string, unknown> = {}) =>
+  parseOverflowTerms({ mode: "overflow", feePercent: 12, maxCustomers: 100, termsVersion: "v", startsAt: ago(-5), ...over });
+const started = terms({ startsAt: ago(1) });
+
+check("terms: unreadable mode is no terms", parseOverflowTerms({ mode: "maybe" }), null);
+check("terms: absent is no terms", parseOverflowTerms(null), null);
+check("terms: a Firestore timestamp is read",
+  parseOverflowTerms({ mode: "hard_cap", startsAt: { toDate: () => ago(2) } })?.startsAt?.toISOString(), ago(2).toISOString());
+
+check("state: platform off", tenantOverflowState({ platform: "off", terms: started, now: NOW }), "off");
+check("state: platform shadow, whatever the tenant", tenantOverflowState({ platform: "shadow", terms: started, now: NOW }), "shadow");
+check("state: suspended sells at the plan rate", tenantOverflowState({ platform: "suspended", terms: started, now: NOW }), "suspended");
+check("state: live, start date passed", tenantOverflowState({ platform: "live", terms: started, now: NOW }), "live");
+check("state: live, before the start date: still only recorded",
+  tenantOverflowState({ platform: "live", terms: terms(), now: NOW }), "shadow");
+check("state: live, never told: only recorded", tenantOverflowState({ platform: "live", terms: null, now: NOW }), "shadow");
+check("state: live, chose the hard cap", tenantOverflowState({ platform: "live", terms: terms({ mode: "hard_cap", startsAt: ago(1) }), now: NOW }), "hard_cap");
+check("state: live, plan has no overflow fee", tenantOverflowState({ platform: "live", terms: terms({ feePercent: null, startsAt: ago(1) }), now: NOW }), "hard_cap");
+
+const moved = termsAfterPlanChange(started!, { overflowFeePercent: 15, billingModel: "flat", limits: { maxCustomers: 300 } });
+check("plan change: the new plan's rate and limit", [moved.feePercent, moved.maxCustomers], [15, 300]);
+check("plan change: the owner's choice and start date kept", [moved.mode, moved.startsAt?.toISOString()], ["overflow", ago(1).toISOString()]);
+check("plan change: today's terms version", moved.termsVersion, OVERFLOW_TERMS_VERSION);
+check("plan change to a free plan: no overflow fee",
+  termsAfterPlanChange(started!, { overflowFeePercent: 15, billingModel: "free", limits: { maxCustomers: 50 } }).feePercent, null);
+
+check("starts ahead: shown", startsAtIfAhead(terms(), NOW)?.toISOString(), ago(-5).toISOString());
+check("started: not shown", startsAtIfAhead(started, NOW), null);
+
+/* ------------------------------------------------------------ what tenants are told */
+
+check("generated codes: has some", generatedCodesNote("generate").includes("still work for new customers"), true);
+check("generated codes: none left says credits", generatedCodesNote("buy_credits").includes("buy credits"), true);
+check("generated codes: no addon names it", generatedCodesNote("addon").includes("Voucher Generation addon"), true);
+
+check("summary: their sales and what it would have been",
+  shadowSummaryNote({ periodLabel: "the last 30 days", overflowSales: 23, wouldBeCommissionKobo: 414_000, refusals: 9, feePercent: 12 }),
+  "In the last 30 days, 23 sales came from customers beyond your limit. At 12%, that would have been ₦4,140.00. 9 new customers were turned away before they could pay.");
+check("summary: one sale, one refusal, singular",
+  shadowSummaryNote({ periodLabel: "November", overflowSales: 1, wouldBeCommissionKobo: 6000, refusals: 1, feePercent: 12 }),
+  "In November, 1 sale came from customers beyond your limit. At 12%, that would have been ₦60.00. 1 new customer was turned away before they could pay.");
+check("summary: none at all",
+  shadowSummaryNote({ periodLabel: "November", overflowSales: 0, wouldBeCommissionKobo: 0, refusals: 0, feePercent: 12 }),
+  "In November, no sales came from customers beyond your limit.");
+
+check("upgrade: costs less than the overflow",
+  upgradeNote({ overflowCommissionKobo: 800_000, next: { name: "Business", monthlyFee: 1_100_000, extraFeeKobo: 600_000 } }).startsWith("That is more than moving to Business"), true);
+check("upgrade: costs more than the overflow",
+  upgradeNote({ overflowCommissionKobo: 100_000, next: { name: "Business", monthlyFee: 1_100_000, extraFeeKobo: 600_000 } }).startsWith("Moving to Business costs"), true);
+check("upgrade: no bigger plan, still a true sentence",
+  upgradeNote({ overflowCommissionKobo: 100_000, next: null }).includes("while you are over your limit"), true);
 
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

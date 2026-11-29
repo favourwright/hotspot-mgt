@@ -76,6 +76,7 @@ interface PlanOption extends OnboardingPlan {
   }[];
   /** Null for the plan they are on. */
   change: PlanChange | null;
+  overflowFeePercent?: number | null;
 }
 
 /** What a plan costs from now on, as one phrase. */
@@ -101,6 +102,7 @@ export function PlanChangeDialog({
   const [error, setError] = useState<string | null>(null);
   const [plans, setPlans] = useState<PlanOption[]>([]);
   const [scheduled, setScheduled] = useState<{ planId: string; planName: string; effectiveAt: string } | null>(null);
+  const [hasOverflowTerms, setHasOverflowTerms] = useState(false);
   const [selectedId, setSelectedId] = useState(currentPlanId);
   const [accepted, setAccepted] = useState(false);
 
@@ -130,6 +132,7 @@ export function PlanChangeDialog({
       if (!json.success) throw new Error(json.error || "Couldn't load plans");
       setPlans(json.data.plans);
       setScheduled(json.data.scheduled ?? null);
+      setHasOverflowTerms(json.data.hasOverflowTerms === true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load plans");
     } finally {
@@ -252,6 +255,15 @@ export function PlanChangeDialog({
               heading="Pick a plan"
               description="Your current plan is selected"
             />
+
+            {selected && !unchanged && hasOverflowTerms && selected.limits.maxCustomers !== null && (
+              // Moving plan takes on its overflow terms (lib/plan-change-apply.ts).
+              <p className="text-xs text-muted-foreground">
+                {selected.overflowFeePercent !== null && selected.overflowFeePercent !== undefined && selected.billingModel !== "free"
+                  ? `On ${selected.name}, customers beyond your ${selected.limits.maxCustomers} can still buy, with ${selected.overflowFeePercent}% of their sales to OgaWiFi, unless you choose to stop taking new customers.`
+                  : `On ${selected.name}, new customers are turned away once you reach ${selected.limits.maxCustomers}.`}
+              </p>
+            )}
 
             {selected && change?.kind === "top-up" && (
               <Panel className="space-y-1 text-sm">

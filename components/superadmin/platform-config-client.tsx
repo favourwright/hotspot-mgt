@@ -78,6 +78,7 @@ export function PlatformConfigClient({
           voucherGeneration: config.voucherGeneration,
           requireServerCheckout: config.serverCheckoutRequiredSince !== null,
           overflowBilling: config.overflowBilling,
+          fairPlanChanges: config.fairPlanChanges,
         }),
       })
 
@@ -415,6 +416,36 @@ export function PlatformConfigClient({
               after deploying server-side checkout, so nobody with the old page
               still open is caught. Charges paid before the moment it was
               switched on are always honoured.
+            </p>
+          </SurfaceCardContent>
+        </SurfaceCard>
+
+        <SurfaceCard>
+          <SurfaceCardHeader>
+            <SurfaceCardTitle>Plan changes</SurfaceCardTitle>
+            <SurfaceCardDescription>
+              How an owner&apos;s move to another plan treats time they have paid for
+            </SurfaceCardDescription>
+          </SurfaceCardHeader>
+          <SurfaceCardContent className="flex-1 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <Label>Charge upgrades, book downgrades</Label>
+                <p className="text-xs text-muted-foreground">
+                  {config.fairPlanChanges
+                    ? "On. Upgrades pay the difference for the paid time left; cheaper plans start when it runs out."
+                    : "Off. Every move happens at once and nothing is prorated, as before."}
+                </p>
+              </div>
+              <Switch
+                checked={config.fairPlanChanges}
+                onCheckedChange={(checked) => setConfig((prev) => ({ ...prev, fairPlanChanges: checked }))}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              An escape hatch: switching it off affects only requests from then on.
+              Moves owners have already booked still happen on their dates, and
+              upgrade payments already made are still applied.
             </p>
           </SurfaceCardContent>
         </SurfaceCard>

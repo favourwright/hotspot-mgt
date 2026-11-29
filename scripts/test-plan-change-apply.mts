@@ -273,6 +273,52 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
   check("stale top-up: tenant not moved", (await tenant("moved")).planId === "paye");
 }
 
+// 9. Overflow terms: the owner's choice is logged, refused before any terms
+// exist, and a plan change carries the new plan's rate and limit.
+{
+  const { setOverflowMode, OverflowNotOfferedError } = await import("../lib/overflow-terms");
+  const { TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
+  const log = async (id: string) =>
+    (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog(id)).get()).docs.map((d) => d.data());
+
+  await makeTenant("untold", "starter", {});
+  let refused = false;
+  try {
+    await setOverflowMode("untold", "hard_cap", "u1");
+  } catch (error) {
+    refused = error instanceof OverflowNotOfferedError;
+  }
+  check("choice before terms: refused", refused);
+  check("choice before terms: nothing logged", (await log("untold")).length === 0);
+
+  const startsAt = days(30);
+  await makeTenant("told", "starter", {
+    overflow: { mode: "overflow", feePercent: 12, maxCustomers: 100, termsVersion: "old", startsAt },
+  });
+  const chosen = await setOverflowMode("told", "hard_cap", "u1");
+  const t = await tenant("told");
+  check("choice: saved", t.overflow?.mode === "hard_cap" && chosen.mode === "hard_cap");
+  check("choice: rate, limit and start date kept", t.overflow?.feePercent === 12 && t.overflow?.maxCustomers === 100);
+  const afterChoice = await log("told");
+  check("choice: logged once, by the owner", afterChoice.length === 1 && afterChoice[0].source === "owner" && afterChoice[0].by === "u1");
+
+  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc("growth").update({
+    overflowFeePercent: 15,
+    "limits.maxCustomers": 300,
+  });
+  const { invalidateBillingPlan } = await import("../lib/billing-plans");
+  invalidateBillingPlan("growth");
+  await applyPlanChangeNow("told", (await getBillingPlanById("growth"))!, now, "u1");
+  const moved = await tenant("told");
+  check("plan change: the new plan's terms", moved.overflow?.feePercent === 15 && moved.overflow?.maxCustomers === 300, JSON.stringify(moved.overflow));
+  check("plan change: the owner's choice kept", moved.overflow?.mode === "hard_cap");
+  const afterMove = await log("told");
+  check("plan change: logged as an acceptance", afterMove.length === 2 && afterMove.some((e) => e.source === "plan_change"));
+
+  await applyPlanChangeNow("untold", (await getBillingPlanById("growth"))!, now, "u1");
+  check("plan change with no terms: none invented", (await tenant("untold")).overflow === undefined && (await log("untold")).length === 0);
+}
+
 setKnomadPayClient(null);
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

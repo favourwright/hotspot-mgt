@@ -26,6 +26,7 @@ const ADMIN = join(ROOT, "app/api/admin");
 const EXEMPT: Record<string, string> = {
   "app/api/admin/billing/plan/route.ts:PATCH": "changing plan is a way out of the lock",
   "app/api/admin/billing/plan/route.ts:DELETE": "cancelling a booked plan change only keeps the plan they are on",
+  "app/api/admin/billing/overflow/route.ts:PATCH": "choosing not to be charged overflow must always be possible",
   "app/api/admin/billing/payment/route.ts:POST": "paying is the way out of the lock",
   "app/api/admin/billing/charges/[reference]/route.ts:POST": "applies a payment already made",
   "app/api/admin/notifications/route.ts:PATCH": "muting an email is not a privilege to withhold",

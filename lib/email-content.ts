@@ -604,6 +604,9 @@ const DEFS: Def[] = [
         text: CUSTOMER_LIMIT.atLimit,
       },
       { kind: "rows", title: "Your limit", rows: [["Limit", "{{limit_value}}"], ["Plan", "{{subscription_plan}}"]] },
+      // Generated codes never count against this limit: the one way a full
+      // tenant can still sell to someone new without upgrading.
+      { kind: "callout", tone: "normal", text: "{{generation_note}}" },
     ],
     button: { label: "Upgrade your plan", url: "{{billing_url}}" },
   },
@@ -620,6 +623,7 @@ const DEFS: Def[] = [
         text: "Every brand-new customer since then has been turned away before they could pay, and you will not see them in your dashboard. Existing customers can still buy as normal.",
       },
       { kind: "rows", title: "Your limit", rows: [["Limit", "{{limit_value}}"], ["Plan", "{{subscription_plan}}"]] },
+      { kind: "callout", tone: "normal", text: "{{generation_note}}" },
       {
         kind: "callout",
         tone: "normal",
@@ -704,6 +708,63 @@ const DEFS: Def[] = [
         kind: "callout",
         tone: "normal",
         text: "{{fee_note}} Your vouchers, customers and routers are as they were.",
+      },
+    ],
+    button: { label: "View billing", url: "{{settings_url}}" },
+  },
+  {
+    key: "owner.overflow_notice",
+    subject: "From {{starts_on}}, you can keep selling past your customer limit",
+    preheader: "New customers beyond your limit will be able to buy. You can keep turning them away instead.",
+    heading: "Keep selling past your limit",
+    lead: `Today, once ${EM("business_name")} reaches {{limit_value}} customers, new ones are turned away before they can pay. From {{starts_on}}, they can buy instead, and {{fee_percent}}% of each of their sales goes to OgaWiFi.`,
+    blocks: [
+      {
+        kind: "rows",
+        title: "What changes",
+        rows: [
+          ["Your plan", "{{subscription_plan}}"],
+          ["Customer limit", "{{limit_value}}"],
+          ["On sales beyond it", "{{fee_percent}}%"],
+          ["From", "{{starts_on}}"],
+        ],
+      },
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "Customers within your limit are exactly as before, and nothing extra is charged on their sales. You only pay while you are over your limit, and only on those customers' sales. Nothing is charged before {{starts_on}}.",
+      },
+      { kind: "callout", tone: "normal", text: "{{shadow_summary}}" },
+      { kind: "callout", tone: "normal", text: "{{upgrade_note}}" },
+      {
+        kind: "callout",
+        tone: "alert",
+        text: "Prefer to keep turning new customers away? Choose \u201cStop taking new customers\u201d in your settings, before {{starts_on}} or any time after.",
+      },
+    ],
+    button: { label: "Choose in your settings", url: "{{settings_url}}" },
+  },
+  {
+    key: "owner.overflow_statement",
+    subject: "Your sales beyond your customer limit in {{month}}",
+    preheader: "{{overflow_sales}} sales from customers beyond your limit, {{overflow_amount}} to OgaWiFi.",
+    heading: "Your overflow sales",
+    lead: `In {{month}}, ${EM("business_name")} sold to customers beyond the customer limit on the ${EM("subscription_plan")} plan, instead of turning them away.`,
+    blocks: [
+      {
+        kind: "rows",
+        title: "Summary",
+        rows: [
+          ["Sales beyond your limit", "{{overflow_sales}}"],
+          ["Rate", "{{fee_percent}}%"],
+          ["To OgaWiFi", "{{overflow_amount}}"],
+        ],
+      },
+      { kind: "callout", tone: "normal", text: "{{upgrade_note}}" },
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "It was taken from each of those sales as it happened, so there is nothing to pay. You can stop taking new customers beyond your limit from your settings at any time.",
       },
     ],
     button: { label: "View billing", url: "{{settings_url}}" },

@@ -30,6 +30,8 @@ import {
   parseScheduledPlanChange,
   type ScheduledPlanChange,
 } from "@/lib/plan-change";
+import { parseOverflowTerms, termsAfterPlanChange } from "@/lib/overflow";
+import { writeTermsLogEntry } from "@/lib/overflow-terms";
 import type { BillingPlan } from "@/types/schemas";
 
 function toDate(value: unknown): Date | null {
@@ -72,6 +74,38 @@ export function planChangeWrite(
 }
 
 /**
+ * Writes a move to `plan` inside the caller's transaction, which must already
+ * have read `tenant`: the plan fields (`planChangeWrite`) and, for a tenant who
+ * has overflow terms, the new plan's rate and limit with a `billingTermsLog`
+ * entry. Moving plan is accepting the new plan's terms, which its card states;
+ * the tenant's choice at the limit and their start date are kept.
+ */
+export function writePlanChange(
+  tx: FirebaseFirestore.Transaction,
+  input: {
+    tenantId: string;
+    tenant: FirebaseFirestore.DocumentData;
+    plan: BillingPlan;
+    now: Date;
+    /** The uid that asked, or "system" for a booked move coming due. */
+    by: string;
+  }
+): { paidThrough: Date | null } {
+  const { tenantId, tenant, plan, now } = input;
+  const { paidThrough, update } = planChangeWrite(tenant, plan, now);
+  const terms = parseOverflowTerms(tenant.overflow);
+  const nextTerms = terms ? termsAfterPlanChange(terms, plan) : null;
+  tx.update(
+    adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId),
+    nextTerms ? { ...update, overflow: nextTerms } : update
+  );
+  if (nextTerms) {
+    writeTermsLogEntry(tx, tenantId, { terms: nextTerms, source: "plan_change", by: input.by, at: now });
+  }
+  return { paidThrough };
+}
+
+/**
  * After any plan change. The tenant document is cached for the portal and
  * every admin page, and the billing lock's answer may have changed either way.
  *
@@ -107,14 +141,14 @@ function refreshTenantCache(slug: string | undefined): void {
 export async function applyPlanChangeNow(
   tenantId: string,
   plan: BillingPlan,
-  now: Date = new Date()
+  now: Date = new Date(),
+  by: string = "system"
 ): Promise<{ paidThrough: Date | null }> {
   const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
   const { paidThrough, slug } = await adminDb.runTransaction(async (tx) => {
     const tenant = (await tx.get(tenantRef)).data();
     if (!tenant) throw new Error(`tenant ${tenantId} not found`);
-    const { paidThrough, update } = planChangeWrite(tenant, plan, now);
-    tx.update(tenantRef, update);
+    const { paidThrough } = writePlanChange(tx, { tenantId, tenant, plan, now, by });
     return { paidThrough, slug: tenant.slug as string | undefined };
   });
   await afterPlanChange(tenantId, slug);
@@ -194,7 +228,7 @@ export async function applyDueScheduledPlanChange(
       tx.update(tenantRef, { scheduledPlanChange: null, updatedAt: now });
       return { applied: false, slug, previousPlanName: "" };
     }
-    tx.update(tenantRef, planChangeWrite(tenant, plan, now).update);
+    writePlanChange(tx, { tenantId, tenant, plan, now, by: "system" });
     return { applied: true, slug, previousPlanName: String(tenant.planName ?? "") };
   });
   if (!result) return false;

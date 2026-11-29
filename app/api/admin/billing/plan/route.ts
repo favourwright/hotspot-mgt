@@ -58,6 +58,8 @@ import { getPlanFeeState, type PlanFeeState } from "@/lib/fee-waivers";
 import { startBillingCharge } from "@/lib/billing-charges";
 import { notifyPlanChangeScheduled } from "@/lib/notifications";
 import { formatDay } from "@/lib/utils";
+import { getPlatformConfig } from "@/lib/platform-config";
+import { parseOverflowTerms } from "@/lib/overflow";
 import type { BillingPlan } from "@/types/schemas";
 
 const patchSchema = z.object({
@@ -82,8 +84,9 @@ function readUsage(tenantId: string): Promise<TenantUsage> {
 }
 
 /** When moving to `plan` would happen for this tenant, and what it costs now. */
-function timingFor(state: PlanFeeState, plan: BillingPlan, now: Date): PlanChangeTiming {
+function timingFor(state: PlanFeeState, plan: BillingPlan, now: Date, enabled: boolean): PlanChangeTiming {
   return planChangeTiming({
+    enabled,
     currentMonthlyFee: state.monthlyFee,
     newMonthlyFee: plan.monthlyFee,
     paidThrough: state.paidThrough,
@@ -135,12 +138,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const [plans, usage] = await Promise.all([
+    const [plans, usage, config] = await Promise.all([
       // Archived plans excluded: a tenant already on one keeps it, because
       // their `planId` still resolves, but nobody may move onto a tier that
       // has been withdrawn from sale.
       getAllBillingPlans({ activeOnly: true }),
       readUsage(tenantId),
+      getPlatformConfig(),
     ]);
 
     return NextResponse.json({
@@ -148,6 +152,10 @@ export async function GET(request: NextRequest) {
       data: {
         currentPlanId: tenant.planId ?? null,
         usage,
+        // A tenant already given overflow terms takes on a new plan's rate
+        // and limit by moving (lib/plan-change-apply.ts), so the dialog says
+        // what they would be. Before the notice there is nothing to disclose.
+        hasOverflowTerms: parseOverflowTerms(tenant.overflow) !== null,
         scheduled: serializeScheduled(state),
         plans: plans.map((plan) => ({
           ...toPublicBillingPlan(plan),
@@ -157,7 +165,8 @@ export async function GET(request: NextRequest) {
             plan.id === tenant.planId ? [] : describePlanDowngrade(usage, plan),
           // The same function PATCH acts on, so the price and date the
           // dialog shows are the ones the move happens at.
-          change: plan.id === tenant.planId ? null : serializeTiming(timingFor(state, plan, now)),
+          change:
+            plan.id === tenant.planId ? null : serializeTiming(timingFor(state, plan, now, config.fairPlanChanges)),
         })),
       },
     });
@@ -239,7 +248,9 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const timing = timingFor(state, plan, now);
+    // The escape hatch (PlatformConfig.fairPlanChanges) is read here, so
+    // switching it off changes the very next request.
+    const timing = timingFor(state, plan, now, (await getPlatformConfig()).fairPlanChanges);
 
     if (timing.kind === "top-up") {
       // The move happens when this payment is applied, and only if the tenant
@@ -294,7 +305,7 @@ export async function PATCH(request: NextRequest) {
       });
     }
 
-    const { paidThrough } = await applyPlanChangeNow(tenantId, plan, now);
+    const { paidThrough } = await applyPlanChangeNow(tenantId, plan, now, caller.uid);
     return NextResponse.json({
       success: true,
       data: {

@@ -8,6 +8,7 @@ import { getTenantFleet } from "@/lib/tenant-fleet";
 import { EmailVerificationNotice } from "@/components/auth/email-verification-notice";
 import { CustomerLimitBanner } from "@/components/tenant/customer-limit-banner";
 import { getCustomerUsage } from "@/lib/plan-usage";
+import { getGenerationOption } from "@/lib/generation-option";
 
 /**
  * Everything standing between a tenant owner and a clean page, resolved once
@@ -61,6 +62,12 @@ export async function AdminNotices({ tenantSlug }: { tenantSlug: string }) {
     }),
   ]);
 
+  // Only while new customers are being turned away: generated codes still
+  // reach them (lib/generation-option.ts). Asked then and only then, so an
+  // ordinary page load costs nothing for it.
+  const atLimit = customers?.state === "at" || customers?.state === "over";
+  const generation = atLimit ? await getGenerationOption(tenant.id) : null;
+
   // Order is severity, and it is decided here rather than in NoticeStack so
   // that the stack stays a layout primitive. Money first: an overdue fee can
   // stop the business trading. A router down has stopped it at one
@@ -71,7 +78,12 @@ export async function AdminNotices({ tenantSlug }: { tenantSlug: string }) {
     <NoticeStack>
       <PlanFeeNotice state={planFee} tenantSlug={tenantSlug} />
       <RouterOfflineNotice routers={fleet.offlineRouters} tenantSlug={tenantSlug} />
-      <CustomerLimitBanner line={customers} planName={tenant.planName} tenantSlug={tenantSlug} />
+      <CustomerLimitBanner
+        line={customers}
+        planName={tenant.planName}
+        tenantSlug={tenantSlug}
+        generation={generation}
+      />
       <EmailVerificationNotice audience="owner" />
     </NoticeStack>
   );

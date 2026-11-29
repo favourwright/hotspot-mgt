@@ -73,6 +73,9 @@ export function publicPayment(p: Payment) {
     // The tenant's own share, which is theirs to know. Null means the split
     // is not known (an old sale with none reported): unknown, not zero.
     tenantShareKobo: p.tenantShareKobo ?? null,
+    // Additive and nullable: "plan" for every sale until overflow billing
+    // charges, and null for sales from before it was recorded.
+    commissionBasis: p.commissionBasis ?? null,
     customerUid: p.userId,
     customerEmail: p.userEmail,
     planId: p.planId,

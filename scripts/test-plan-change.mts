@@ -214,6 +214,16 @@ const timingCases: Array<[string, Parameters<typeof planChangeTiming>[0], string
   ["sideways at the same fee: now",
     { currentMonthlyFee: STARTER, newMonthlyFee: STARTER, paidThrough: at(20), freeUntil: null, now: NOW },
     "now"],
+  // The escape hatch: everything at once, as before.
+  ["switched off: an upgrade with paid time ahead moves now",
+    { currentMonthlyFee: STARTER, newMonthlyFee: GROWTH, paidThrough: at(15), freeUntil: null, now: NOW, enabled: false },
+    "now"],
+  ["switched off: a downgrade with paid time ahead moves now",
+    { currentMonthlyFee: GROWTH, newMonthlyFee: STARTER, paidThrough: at(12), freeUntil: null, now: NOW, enabled: false },
+    "now"],
+  ["explicitly on: as the default",
+    { currentMonthlyFee: GROWTH, newMonthlyFee: STARTER, paidThrough: at(12), freeUntil: null, now: NOW, enabled: true },
+    `scheduled ${at(12).toISOString()}`],
 ];
 for (const [name, input, want] of timingCases) {
   const got = describe(planChangeTiming(input));

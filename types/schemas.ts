@@ -371,7 +371,7 @@ export const PaymentSchema = z.object({
   // The commission rate the sale was split at, and why, as its checkout
   // agreed. Null on sales from before it was recorded: unknown, not zero.
   platformFeePercent: z.number().min(0).max(100).nullable().optional(),
-  commissionBasis: z.enum(["plan"]).nullable().optional(),
+  commissionBasis: z.enum(["plan", "overflow"]).nullable().optional(),
   // Overflow billing's shadow decision for this sale (lib/customer-seats.ts):
   // whether it was within the customer limit and what it would have paid if
   // not. Recorded only; nothing was charged at it. Null when off.
@@ -939,6 +939,16 @@ export const PlatformConfigSchema = z.object({
    * and deliberately not a value yet.
    */
   overflowBilling: z.enum(["off", "shadow"]).default("off"),
+  /**
+   * Whether an owner's plan change follows `planChangeTiming`
+   * (lib/plan-change.ts): an upgrade with paid time ahead pays the difference
+   * first, and a cheaper plan waits for the paid time to run out. Off puts
+   * every new request back to how it was before: moved at once, nothing
+   * prorated. An escape hatch for the deploy that introduced it, to be removed
+   * once that has run cleanly. Moves already booked, and top-ups already paid,
+   * are applied either way.
+   */
+  fairPlanChanges: z.boolean().default(true),
   /**
    * Platform-wide bounds on tenant voucher generation (docs/voucher-generation.md).
    * How many a tenant may generate is their plan's allowance plus credits;

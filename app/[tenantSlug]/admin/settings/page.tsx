@@ -23,6 +23,9 @@ import { PlanPayment } from "@/components/tenant/plan-payment";
 import { PayoutAccountCard } from "@/components/tenant/payout-account-card";
 import { PlanChangeDialog } from "@/components/tenant/plan-change-dialog";
 import { ScheduledPlanChangeNotice } from "@/components/tenant/scheduled-plan-change";
+import { OverflowChoice } from "@/components/tenant/overflow-choice";
+import { getTenantDocById } from "@/lib/tenant-cache";
+import { parseOverflowTerms, startsAtIfAhead } from "@/lib/overflow";
 import { PlanUsagePanel } from "@/components/tenant/plan-usage-panel";
 import { getPlanUsage } from "@/lib/plan-usage";
 
@@ -64,6 +67,11 @@ export default async function TenantSettingsPage({
   // from the clock and the tenant's waivers, so it is right the moment a
   // waiver runs out with nothing having to run.
   const planFee = await getPlanFeeState(tenant.id);
+
+  // The overflow terms this tenant was given (lib/overflow-terms.ts). Read
+  // from the raw document: `Tenant` is parsed and drops fields it does not
+  // list. Null until the notice has gone out, and then the choice shows.
+  const overflowTerms = parseOverflowTerms((await getTenantDocById(tenant.id))?.overflow);
 
   // Decides whether the branding controls are live or point at changing
   // plan. The route refuses a save without it regardless.
@@ -210,6 +218,15 @@ export default async function TenantSettingsPage({
             )}
           </Field>
           <Field label="Platform fee">{tenant.platformFeePercent}%</Field>
+          {overflowTerms && overflowTerms.feePercent !== null && overflowTerms.maxCustomers !== null && (
+            <OverflowChoice
+              mode={overflowTerms.mode}
+              feePercent={overflowTerms.feePercent}
+              maxCustomers={overflowTerms.maxCustomers}
+              startsAt={startsAtIfAhead(overflowTerms)?.toISOString() ?? null}
+              canManage={isOwner}
+            />
+          )}
           {planFee?.scheduledChange && (
             <ScheduledPlanChangeNotice
               currentPlanName={planFee.planName || tenant.planName}

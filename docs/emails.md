@@ -257,3 +257,10 @@ A move to a cheaper plan with paid time ahead is booked rather than made
 (`docs/billing-and-payments.md`): `owner.plan_change_scheduled` is the record of it,
 sent when it is booked, and `owner.plan_changed` says it has happened, sent once by
 whichever call applied it.
+
+Overflow billing (`docs/plans/overflow-billing.md`) has two, written and not yet sent by
+anything: `owner.overflow_notice`, which gives a tenant the date, the rate, their own
+shadow-phase numbers and how to keep the hard cap, and `owner.overflow_statement`, the
+monthly summary. Their sentences about money (`shadow_summary`, `upgrade_note`) are
+worked out in `lib/overflow.ts`, because an email cannot branch. The hard-cap limit
+emails carry `generation_note` the same way.

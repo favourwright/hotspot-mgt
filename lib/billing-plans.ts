@@ -307,6 +307,9 @@ export function toPublicBillingPlan(plan: BillingPlan) {
     billingModel: plan.billingModel,
     monthlyFee: plan.monthlyFee,
     platformFeePercent: plan.platformFeePercent,
+    // Public: a tenant moving plan takes on its overflow fee, so the card or
+    // dialog that offers the move must be able to say what it is.
+    overflowFeePercent: plan.overflowFeePercent ?? null,
     transactionFeeFlat: plan.transactionFeeFlat,
     billingInterval: plan.billingInterval,
     trialDays: plan.trialDays,

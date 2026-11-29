@@ -707,7 +707,12 @@ fee they chose to stop paying, and could be locked over it before the next run. 
 transaction re-reads the booking, so racing readers apply it once and one of them emails
 (`owner.plan_changed`).
 
-Every path that changes plan writes the same fields (`planChangeWrite`): the owner's,
+**`PlatformConfig.fairPlanChanges`** (`/superadmin/config`, on by default) is an escape
+hatch for the deploy that introduced this: off, every new request moves at once with
+nothing prorated, as before. Moves already booked, and top-ups already paid, are applied
+either way. Remove it once this has run cleanly.
+
+Every path that changes plan writes the same fields (`writePlanChange`): the owner's,
 the superadmin's (always immediate: the manual override), the top-up and the booked
 move.
 
@@ -777,7 +782,23 @@ above.
   every active customer reads as beyond the limit. Its dry run is also the phase's exit
   check.
 
-`npm run test:overflow-classify`, `npm run test:seat-race` (emulator).
+**Terms (phase 3).** What a tenant is held to is `Tenant.overflow`: the rate and limit
+as they were when they were told, their choice at the limit (`overflow` or `hard_cap`),
+and `startsAt`. Nothing gives a tenant terms yet; the notice will (phase 4), and until
+it has, nothing about overflow is shown to them. Once they have terms, the settings card
+shows the choice (`PATCH /api/admin/billing/overflow`, open while billing-locked so
+declining a charge is always possible) and the change-plan dialog says what each plan's
+overflow terms would be, because moving plan takes them on (`writePlanChange`).
+`tenantOverflowState` (`lib/overflow.ts`) is the one answer to "does overflow apply to
+this tenant now": never before their `startsAt`, never for a hard cap, never with no
+rate.
+
+At a hard cap, the "limit reached" email, its reminder, and the banner on every admin
+page say that generated codes still work for new customers, worded by what the tenant
+has: codes left, none left (buy credits), or no addon (`lib/generation-option.ts`).
+
+`npm run test:overflow-classify`, `npm run test:seat-race` and
+`npm run test:plan-change-apply` (emulator).
 
 ### No cancelling
 

@@ -151,3 +151,173 @@ export function assignInitialSeats(
   });
   return new Set(ordered.slice(0, Math.max(0, limit)).map((c) => c.uid));
 }
+
+/* ------------------------------------------------------------ terms */
+
+/**
+ * The version of the overflow terms a tenant is held to, recorded with every
+ * acceptance (`billingTermsLog`). Bump it when what a tenant is told changes.
+ */
+export const OVERFLOW_TERMS_VERSION = "2026-11-29";
+
+/** The owner's choice at the limit: keep selling with overflow, or turn new customers away. */
+export type OverflowMode = "overflow" | "hard_cap";
+
+/**
+ * What one tenant is held to (`Tenant.overflow`), snapshotted when they were
+ * told: the rate and the limit, so a later edit of their plan cannot change
+ * what they pay (gotcha 1 in the plan). Null until the tenant is given terms,
+ * by the notice (phase 4) or by changing to a plan once overflow is offered.
+ */
+export interface TenantOverflowTerms {
+  mode: OverflowMode;
+  /** Null: the plan has no overflow fee, so this tenant is a hard cap whatever `mode` says. */
+  feePercent: number | null;
+  maxCustomers: number | null;
+  termsVersion: string;
+  /** When charging may begin. Null: told nothing yet. */
+  startsAt: Date | null;
+}
+
+function asDate(value: unknown): Date | null {
+  if (value instanceof Date) return value;
+  if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
+    return (value as { toDate(): Date }).toDate();
+  }
+  return null;
+}
+
+export function parseOverflowTerms(value: unknown): TenantOverflowTerms | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (v.mode !== "overflow" && v.mode !== "hard_cap") return null;
+  return {
+    mode: v.mode,
+    feePercent: typeof v.feePercent === "number" ? v.feePercent : null,
+    maxCustomers: typeof v.maxCustomers === "number" ? v.maxCustomers : null,
+    termsVersion: typeof v.termsVersion === "string" ? v.termsVersion : "",
+    startsAt: asDate(v.startsAt),
+  };
+}
+
+/**
+ * The platform switch's values, including the ones the next phase adds:
+ * "live" charges, "suspended" sells everything at the plan rate without
+ * returning anyone to a hard cap. Only "off" and "shadow" can be set today.
+ */
+export type PlatformOverflowMode = "off" | "shadow" | "live" | "suspended";
+
+/**
+ * How overflow applies to one tenant right now.
+ *
+ *  - `off`: nothing about seats is read or written.
+ *  - `shadow`: recorded, never charged; the customer limit refuses as before.
+ *  - `suspended`: the platform stopped charging: sold at the plan rate, and
+ *    nobody is returned to a hard cap.
+ *  - `hard_cap`: this tenant turns new customers away at the limit, by choice
+ *    or because their plan has no overflow fee.
+ *  - `live`: customers beyond the limit are sold to, at `feePercent`.
+ *
+ * "live" for the platform is only "live" for a tenant once their `startsAt`
+ * has passed; before it, they are still in shadow, so a tenant is never
+ * charged before the date they were told.
+ */
+export type TenantOverflowState = "off" | "shadow" | "suspended" | "hard_cap" | "live";
+
+export function tenantOverflowState(input: {
+  platform: PlatformOverflowMode;
+  terms: TenantOverflowTerms | null;
+  now: Date;
+}): TenantOverflowState {
+  const { platform, terms, now } = input;
+  if (platform === "off" || platform === "shadow" || platform === "suspended") return platform;
+  if (!terms || !terms.startsAt || terms.startsAt.getTime() > now.getTime()) return "shadow";
+  if (terms.mode === "hard_cap" || terms.feePercent === null || terms.maxCustomers === null) return "hard_cap";
+  return "live";
+}
+
+/**
+ * The terms after a move to another plan: the new plan's rate and limit, the
+ * tenant's choice and start date kept. Moving plan is accepting its terms,
+ * which the plan card states, so it is logged as an acceptance.
+ */
+export function termsAfterPlanChange(
+  terms: TenantOverflowTerms,
+  plan: { overflowFeePercent: number | null; billingModel: string; limits: { maxCustomers: number | null } }
+): TenantOverflowTerms {
+  return {
+    ...terms,
+    feePercent: plan.billingModel === "free" ? null : plan.overflowFeePercent,
+    maxCustomers: plan.limits.maxCustomers,
+    termsVersion: OVERFLOW_TERMS_VERSION,
+  };
+}
+
+/** How a tenant can still sell to new customers at a hard cap: generated codes, as far as they have them. */
+export type GenerationOption = "generate" | "buy_credits" | "addon";
+
+/**
+ * One sentence for a tenant at a hard cap, pointing at generated codes, which
+ * never count against the customer limit (docs/voucher-generation.md). Emails
+ * cannot branch, so the call site picks the sentence that is true.
+ */
+export function generatedCodesNote(option: GenerationOption): string {
+  if (option === "generate") {
+    return "Codes you generate and sell for cash still work for new customers, because they do not count against this limit.";
+  }
+  if (option === "buy_credits") {
+    return "Generated codes still work for new customers, because they do not count against this limit. You have none left this cycle: buy credits to generate more.";
+  }
+  return "Generated codes, sold for cash, do not count against this limit. The Voucher Generation addon lets you print them for new customers.";
+}
+
+/** When charging begins, only while that is still ahead; null once it has begun or when unset. */
+export function startsAtIfAhead(terms: TenantOverflowTerms | null, now: Date = new Date()): Date | null {
+  return terms?.startsAt && terms.startsAt.getTime() > now.getTime() ? terms.startsAt : null;
+}
+
+/* ------------------------------------------------------------ what tenants are told */
+
+function naira(kobo: number): string {
+  return `₦${(kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * The notice's sentence about the tenant's own recent numbers, from the
+ * shadow phase. Says what it would have cost, and how many people a hard cap
+ * turned away, so the choice is made on their numbers, not ours.
+ */
+export function shadowSummaryNote(input: {
+  periodLabel: string;
+  overflowSales: number;
+  wouldBeCommissionKobo: number;
+  refusals: number;
+  feePercent: number;
+}): string {
+  const turned =
+    input.refusals > 0
+      ? ` ${input.refusals} new ${input.refusals === 1 ? "customer was" : "customers were"} turned away before they could pay.`
+      : "";
+  if (input.overflowSales === 0) {
+    return `In ${input.periodLabel}, no sales came from customers beyond your limit.${turned}`;
+  }
+  return (
+    `In ${input.periodLabel}, ${input.overflowSales} ${input.overflowSales === 1 ? "sale" : "sales"} came from customers beyond your limit. ` +
+    `At ${input.feePercent}%, that would have been ${naira(input.wouldBeCommissionKobo)}.${turned}`
+  );
+}
+
+/**
+ * The comparison with the next plan up, for the notice and the statement.
+ * Null-safe: with no bigger plan there is still a true sentence to say.
+ */
+export function upgradeNote(input: {
+  overflowCommissionKobo: number;
+  next: { name: string; monthlyFee: number; extraFeeKobo: number } | null;
+}): string {
+  if (!input.next) return "You only pay this while you are over your limit, and only on those customers' sales.";
+  if (input.overflowCommissionKobo > input.next.extraFeeKobo) {
+    return `That is more than moving to ${input.next.name} would cost (${naira(input.next.extraFeeKobo)} a month more), which would cover these customers with no overflow fee.`;
+  }
+  return `Moving to ${input.next.name} costs ${naira(input.next.extraFeeKobo)} a month more and covers more customers with no overflow fee.`;
+}

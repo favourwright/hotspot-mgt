@@ -1,6 +1,6 @@
 # Overflow billing: implementation plan
 
-Status: phases 0, 1 and 2 built 2026-11-29; phases 0 and 1 committed, none deployed; phases 3 to 5 not started.
+Status: phases 0 to 3 built 2026-11-29, none deployed (the user deploys once, after phase 5, and stages the rollout with switches); phases 4 and 5 not started.
 
 ## Objective
 
@@ -236,6 +236,22 @@ counts for every tenant.
 
 Goal: everything a tenant sees and agrees to. No money moves.
 
+Built: `Tenant.overflow` and `billingTermsLog` (lib/overflow-terms.ts),
+`tenantOverflowState` and the tenant-facing sentences (lib/overflow.ts), carrying
+terms through every plan change (`writePlanChange`), the owner's choice
+(`PATCH /api/admin/billing/overflow`, `OverflowChoice`), the overflow line in the
+change-plan dialog, `owner.overflow_notice` and `owner.overflow_statement` (written,
+not sent), the generated-codes note in the hard-cap limit emails and banner, and
+`commissionBasis` in the public API. Also the phase 0 escape hatch,
+`PlatformConfig.fairPlanChanges`. `test:overflow-classify`, `test:plan-change-apply`.
+
+Moved to phase 4, because each only means anything once overflow charges: one count
+everywhere (seats instead of active customers), the overflow-mode versions of the
+approaching and reached emails, the overflow badge and the "this month vs the next
+tier" card. The per-sale payout needed nothing: Transactions and `owner.voucher_sold`
+already show the tenant's share. Plan cards on the pricing page and onboarding move
+to phase 5 with signup acceptance. Still open, and not code: tax and invoicing (below).
+
 - **One count, everywhere** (gotcha): once overflow is live, the usage panel,
   the 80% warning, the reached and reminder emails and the downgrade check all
   read seats, not `getActiveCustomerCount`. Two numbers for one limit is the
@@ -314,7 +330,7 @@ return anyone to a hard cap. "Off" is for before launch only.
 | # | Decision | Default | Blocks |
 | --- | --- | --- | --- |
 | 1 | Measure overflow on customers (accounts) or on sales beyond an allowance? Accounts can be shared via "fresh" codes | **Decided 2026-11-29: customers**, with shadow-phase monitoring; if abuse shows, count every N "fresh" codes an account buys as an extra seat | Done |
-| 2 | Existing tenants: default on after notice with opt-out, or explicit opt-in? Depends on whether the terms of service allow fee changes with notice | Opt-out after 30 days, if the terms allow | Phase 3 |
+| 2 | Existing tenants: default on after notice with opt-out, or explicit opt-in? Depends on whether the terms of service allow fee changes with notice | **Decided 2026-11-29: on by default after notice, with an opt-out.** The terms of service must allow fee changes with notice | Done |
 | 3 | Overflow rate per plan | At or above PAYE, set so overflow past about 1.5x the limit costs more than the next tier | Phase 2 |
 | 4 | Lapsed customers returning while full | Charged as overflow, replacing today's exemption | Phase 2 |
 | 5 | Trials and full waivers | Overflow applies (commission already ignores waivers) | Phase 2 |

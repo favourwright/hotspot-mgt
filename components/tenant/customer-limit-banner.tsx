@@ -6,6 +6,7 @@ import { tenantHref } from "@/lib/tenant-url";
 import { formatDay } from "@/lib/utils";
 import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
 import type { PlanUsageLine } from "@/lib/plan-usage";
+import { generatedCodesNote, type GenerationOption } from "@/lib/overflow";
 
 /**
  * Says, on every admin page, that the tenant is near or at its customer
@@ -24,11 +25,19 @@ export function CustomerLimitBanner({
   line,
   planName,
   tenantSlug,
+  generation = null,
 }: {
   line: PlanUsageLine | null;
   planName: string;
   tenantSlug: string;
+  /**
+   * At the limit: what the tenant can do with generated codes, which never
+   * count against it (lib/generation-option.ts). Null otherwise.
+   */
+  generation?: GenerationOption | null;
 }) {
+  const generationNote = generation ? generatedCodesNote(generation) : null;
+  const generationHref = tenantHref(tenantSlug, generation === "addon" ? "/admin/addons" : "/admin/generate");
   if (!line || line.allowed === null || !needsAttention(line.state)) return null;
 
   const usageHref = `${tenantHref(tenantSlug, "/admin/settings")}#usage`;
@@ -63,8 +72,17 @@ export function CustomerLimitBanner({
           ? `You are over your limit of ${line.allowed} ${noun}${plan}.`
           : `You are at your limit of ${line.allowed} ${noun}${plan}.`}{" "}
         New customers are being turned away. Returning customers can still buy.{frees}{" "}
+        {generationNote ? (
+          <>
+            {generationNote}{" "}
+            <Link href={generationHref} className="underline">
+              {generation === "addon" ? "See addons" : generation === "buy_credits" ? "Buy credits" : "Generate codes"}
+            </Link>
+            {" or "}
+          </>
+        ) : null}
         <Link href={usageHref} className="underline">
-          Upgrade or view usage
+          {generationNote ? "upgrade" : "Upgrade or view usage"}
         </Link>
       </AlertDescription>
     </Alert>
