@@ -12,7 +12,7 @@ import { getEmailDefinition, type EmailKey } from "@/lib/email-catalog";
 
 const BASE = (process.env.NEXT_PUBLIC_APP_URL || "https://example.com").replace(/\/$/, "");
 
-const SAMPLES: Record<string, string> = {
+const SAMPLES: Record<string, unknown> = {
   account_last4: "4821",
   action_url: `${BASE}/sample-hub/admin`,
   addon_name: "Captive portal",
@@ -47,7 +47,10 @@ const SAMPLES: Record<string, string> = {
   last_seen: "27 November, 9:14 am",
   limit_type: "customer",
   limit_value: "100",
-  location_breakdown: "Main hall: 12 vouchers, ₦30,000.00 | Cafe: 7 vouchers, ₦17,500.00",
+  location_breakdown: [
+    ["Main hall", "12 vouchers, ₦30,000.00"],
+    ["Cafe", "7 vouchers, ₦17,500.00"],
+  ],
   location_name: "Main hall",
   locked_since: "27 November 2026",
   locks_at: "3 December 2026",
@@ -71,7 +74,10 @@ const SAMPLES: Record<string, string> = {
   slug: "sample-hub",
   superadmin_url: `${BASE}/superadmin`,
   tenant_admin_url: `${BASE}/superadmin/tenants/sample`,
-  tenant_breakdown: "Sample Hub: 19 vouchers, ₦47,500.00",
+  tenant_breakdown: [
+    ["Sample Hub", "12 vouchers, ₦30,000.00"],
+    ["Corner Cafe", "7 vouchers, ₦17,500.00"],
+  ],
   tenant_count: "1",
   tenant_share: "₦2,250.00",
   verify_url: `${BASE}/auth/action?mode=verifyEmail&oobCode=sample`,
@@ -83,9 +89,9 @@ const SAMPLES: Record<string, string> = {
   webhooks_url: `${BASE}/sample-hub/admin/developers/webhooks`,
 };
 
-export function sampleVariables(key: EmailKey): Record<string, string> {
+export function sampleVariables(key: EmailKey): Record<string, unknown> {
   const definition = getEmailDefinition(key);
-  const result: Record<string, string> = {};
+  const result: Record<string, unknown> = {};
   for (const name of definition?.variables ?? []) {
     result[name] = SAMPLES[name] ?? `[${name}]`;
   }

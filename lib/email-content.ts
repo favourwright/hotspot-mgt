@@ -48,6 +48,14 @@ const FONT =
 type Block =
   | { kind: "steps"; title: string; items: string[] }
   | { kind: "rows"; title: string; rows: [string, string][] }
+  /**
+   * One row per entry of an array variable of `[label, value]` pairs, for
+   * breakdowns whose length is only known at send time. Expanded into a
+   * `rows` block by `expandLists` before anything is filled, each cell as
+   * its own placeholder, so values are escaped exactly like every other one
+   * and a tenant-controlled name cannot smuggle in a `{{placeholder}}`.
+   */
+  | { kind: "list"; title: string; variable: string; empty: string }
   | { kind: "credentials"; title: string; username: string; password: string }
   | { kind: "callout"; tone: "normal" | "alert"; text: string };
 
@@ -76,7 +84,7 @@ function panel(inner: string) {
             </tr>`;
 }
 
-function renderBlock(b: Block): string {
+function renderBlock(b: ExpandedBlock): string {
   if (b.kind === "steps") {
     const items = b.items
       .map(
@@ -122,7 +130,7 @@ function renderBlock(b: Block): string {
   );
 }
 
-function layoutHtml(d: Def): string {
+function layoutHtml(d: ExpandedDef): string {
   const button = d.button
     ? `
             <tr>
@@ -544,9 +552,10 @@ const DEFS: Def[] = [
         ],
       },
       {
-        kind: "rows",
+        kind: "list",
         title: "By location",
-        rows: [["", "{{location_breakdown}}"]],
+        variable: "location_breakdown",
+        empty: "No sales yesterday.",
       },
     ],
     button: { label: "View vouchers", url: "{{vouchers_url}}" },
@@ -917,9 +926,10 @@ const DEFS: Def[] = [
         ],
       },
       {
-        kind: "rows",
+        kind: "list",
         title: "By tenant",
-        rows: [["", "{{tenant_breakdown}}"]],
+        variable: "tenant_breakdown",
+        empty: "No sales yesterday.",
       },
     ],
     button: { label: "Open superadmin", url: "{{superadmin_url}}" },
@@ -1032,7 +1042,7 @@ function fill(
   });
 }
 
-function layoutText(d: Def): string {
+function layoutText(d: ExpandedDef): string {
   const plain = (s: string) => decodeEntities(stripTags(s));
   const parts: string[] = [plain(d.heading), "", plain(d.lead)];
 
@@ -1062,6 +1072,45 @@ function layoutText(d: Def): string {
 
 const BY_KEY = new Map<string, Def>(DEFS.map((d) => [d.key, d]));
 
+type ExpandedBlock = Exclude<Block, { kind: "list" }>;
+type ExpandedDef = Omit<Def, "blocks"> & { blocks: ExpandedBlock[] };
+
+/**
+ * Turn every `list` block into a `rows` block. Each cell becomes a
+ * placeholder of its own (`tenant_breakdown_0_label`), added to the returned
+ * variables, so `fill` escapes it like any other value. A plain string in
+ * the variable renders as one unlabelled row, which keeps an old call site or
+ * a preview sample readable rather than blank.
+ */
+function expandLists(
+  d: Def,
+  variables: Record<string, unknown>
+): { def: ExpandedDef; variables: Record<string, unknown> } {
+  const extra: Record<string, unknown> = {};
+  const blocks = d.blocks.map((b): ExpandedBlock => {
+    if (b.kind !== "list") return b;
+    const raw = variables[b.variable];
+    const entries: [string, string][] = Array.isArray(raw)
+      ? raw.map((e) => (Array.isArray(e) ? [asText(e[0]), asText(e[1])] : ["", asText(e)]))
+      : raw === undefined || raw === null || raw === ""
+        ? []
+        : [["", asText(raw)]];
+    if (entries.length === 0) {
+      return { kind: "rows", title: b.title, rows: [["", b.empty]] };
+    }
+    return {
+      kind: "rows",
+      title: b.title,
+      rows: entries.map(([label, value], i) => {
+        extra[`${b.variable}_${i}_label`] = label;
+        extra[`${b.variable}_${i}_value`] = value;
+        return [`{{${b.variable}_${i}_label}}`, `{{${b.variable}_${i}_value}}`];
+      }),
+    };
+  });
+  return { def: { ...d, blocks }, variables: { ...variables, ...extra } };
+}
+
 export function hasEmailContent(key: string): boolean {
   return BY_KEY.has(key);
 }
@@ -1070,8 +1119,11 @@ export function hasEmailContent(key: string): boolean {
 export function placeholdersIn(key: EmailKey): string[] {
   const d = BY_KEY.get(key);
   if (!d) return [];
-  const source = layoutHtml(d) + d.subject + layoutText(d);
-  return [...new Set([...source.matchAll(PLACEHOLDER)].map((m) => m[1]))];
+  // A list's variable is read by expandLists, not by a placeholder.
+  const lists = d.blocks.flatMap((b) => (b.kind === "list" ? [b.variable] : []));
+  const { def } = expandLists(d, {});
+  const source = layoutHtml(def) + d.subject + layoutText(def);
+  return [...new Set([...lists, ...[...source.matchAll(PLACEHOLDER)].map((m) => m[1])])];
 }
 
 /**
@@ -1083,8 +1135,10 @@ export function renderEmail(
   key: EmailKey,
   variables: Record<string, unknown>
 ): (RenderedEmail & { missing: string[] }) | null {
-  const d = BY_KEY.get(key);
-  if (!d) return null;
+  const found = BY_KEY.get(key);
+  if (!found) return null;
+  const { def: d, variables: filled } = expandLists(found, variables);
+  variables = filled;
 
   const missing = new Set<string>();
   // Static copy is decoded before filling and the values are left alone, so a

@@ -101,6 +101,32 @@ for (const entry of EMAIL_CATALOG) {
   if (rendered?.html.includes("{{")) fail("missing: braces left in html");
 }
 
+// A list block: one row per entry, each cell escaped, and a name that looks
+// like a placeholder stays text rather than pulling in another variable.
+{
+  const rendered = renderEmail("platform.daily_digest", {
+    period: "p",
+    superadmin_url: "u",
+    platform_revenue: "SECRET",
+    tenant_breakdown: [
+      ["<b>Hub</b> & Co", "2 vouchers, N1"],
+      ["{{platform_revenue}}", "1 voucher, N2"],
+    ],
+  });
+  const html = rendered?.html ?? "";
+  const text = rendered?.text ?? "";
+  if (!html.includes("&lt;b&gt;Hub&lt;/b&gt; &amp; Co")) fail("list: label not escaped in html");
+  if (html.includes("<b>Hub")) fail("list: raw markup in html");
+  if (!text.includes("<b>Hub</b> & Co: 2 vouchers, N1")) fail("list: first row missing from text");
+  if (!text.includes("{{platform_revenue}}: 1 voucher, N2")) fail("list: placeholder-like name was filled");
+  if ((text.match(/SECRET/g) ?? []).length !== 1) fail("list: a name pulled in another variable");
+  if (/\|/.test(text)) fail("list: rows joined with a pipe");
+}
+{
+  const rendered = renderEmail("platform.daily_digest", { tenant_breakdown: [] });
+  if (!rendered?.text.includes("No sales yesterday.")) fail("list: empty list has no empty text");
+}
+
 // The switch reading rules in lib/email-switches.ts.
 const switchCases: Array<[string, unknown, boolean]> = [
   ["no entry", undefined, false],

@@ -461,8 +461,8 @@ export async function notifyOwnerSalesDigest(params: {
   voucherCount: number;
   grossKobo: number;
   tenantShareKobo: number | null;
-  /** One line per location, already formatted for the template. */
-  locationBreakdown: string;
+  /** One `[location, summary]` row per location, best seller first. */
+  locationBreakdown: [string, string][];
 }): Promise<void> {
   const tenant = await loadTenant(params.tenantId);
   if (!tenant) return;
@@ -961,8 +961,8 @@ export async function notifyPlatformDailyDigest(params: {
   grossKobo: number;
   platformRevenueKobo: number;
   tenantCount: number;
-  /** One line per tenant that sold something. */
-  tenantBreakdown: string;
+  /** One `[tenant, summary]` row per tenant that sold something. */
+  tenantBreakdown: [string, string][];
   /** What needs a human, already formatted. "Nothing" when all is well. */
   attention: string;
 }): Promise<void> {
@@ -974,7 +974,7 @@ export async function notifyPlatformDailyDigest(params: {
       gross_amount: formatNaira(params.grossKobo),
       platform_revenue: formatNaira(params.platformRevenueKobo),
       tenant_count: String(params.tenantCount),
-      tenant_breakdown: params.tenantBreakdown || "No sales yesterday.",
+      tenant_breakdown: params.tenantBreakdown,
       attention: params.attention,
       superadmin_url: absoluteUrl("/superadmin"),
     },

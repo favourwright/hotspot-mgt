@@ -1061,6 +1061,12 @@ const resolveBuyer = resolveSaleBuyer;
  * Sent only for a day that had at least one sale. A daily "you sold nothing"
  * email is itself a reason to mute us.
  */
+
+/** "19 vouchers, ₦47,500.00", the value half of a digest breakdown row. */
+function salesSummary(count: number, grossKobo: number): string {
+  return `${count} voucher${count === 1 ? "" : "s"}, ${formatNaira(grossKobo)}`;
+}
+
 async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
   const errors: string[] = [];
   let tenantsWithSales = 0;
@@ -1130,18 +1136,12 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
         byLocation.set(name, row);
       }
 
-      const locationBreakdown = [...byLocation.entries()]
+      // One row per location in the email. Pairs, not one joined string:
+      // the template's list block renders each as its own escaped row,
+      // since location names are tenant-controlled.
+      const locationBreakdown: [string, string][] = [...byLocation.entries()]
         .sort((a, b) => b[1].gross - a[1].gross)
-        .map(
-          ([name, row]) =>
-            `${name}: ${row.count} voucher${row.count === 1 ? "" : "s"}, ` +
-            `${formatNaira(row.gross)}`
-        )
-        // Joined with a separator rather than newlines: this lands in a
-        // single escaped Handlebars value in an HTML email, where a newline
-        // collapses to a space and the locations run together. Escaped, not
-        // raw HTML, because location names are tenant-controlled.
-        .join(" | ");
+        .map(([name, row]) => [name, salesSummary(row.count, row.gross)]);
 
       platformVouchers += sales.length;
       platformGross += gross;
@@ -1192,12 +1192,7 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
       tenantCount: platformRows.length,
       tenantBreakdown: platformRows
         .sort((a, b) => b.gross - a.gross)
-        .map(
-          (r) =>
-            `${r.name}: ${r.count} voucher${r.count === 1 ? "" : "s"}, ` +
-            `${formatNaira(r.gross)}`
-        )
-        .join(" | "),
+        .map((r): [string, string] => [r.name, salesSummary(r.count, r.gross)]),
       attention: attentionFailed
         ? "Could not be checked - the scan failed. Check the superadmin dashboard directly."
         : attention.length
