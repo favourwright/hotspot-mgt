@@ -30,7 +30,7 @@
 
 import { parseDataLimitBytes } from "@/lib/mikrotik";
 import type { CommissionBasis } from "@/lib/charge-authority";
-import type { ShadowOverflow } from "@/lib/customer-seats";
+import type { OverflowDecision } from "@/lib/customer-seats";
 import { parseRouterExpiryComment } from "@/lib/hotspot-users";
 import type { RenewalModes } from "@/lib/voucher-renewal";
 import { commissionRevenue, revenueEntryId, type RevenueEntry } from "@/lib/platform-revenue";
@@ -109,7 +109,7 @@ export interface Ledger {
    * writes to `TenantCustomer.seatHeld`; absent or null leaves it alone.
    * Absent on ledgers from before it existed.
    */
-  shadowOverflow?: ShadowOverflow | null;
+  overflowDecision?: OverflowDecision | null;
   seat?: boolean | null;
   /**
    * Whether this sale may log the buyer's device in, decided once when the
@@ -575,6 +575,7 @@ export function saleRevenue(ledger: Ledger, paidAt: Date): { id: string; entry: 
     hasSplit: ledger.payment.hasSplit,
     platformShareKobo: ledger.payment.platformShareKobo,
     paidAt,
+    commissionBasis: ledger.payment.commissionBasis ?? null,
   });
   return entry ? { id: revenueEntryId("sale", ledger.reference), entry } : null;
 }
@@ -607,7 +608,7 @@ export function paymentDocument(ledger: Ledger): Record<string, unknown> {
     tenantShareKobo: payment.hasSplit ? payment.tenantShareKobo : 0,
     platformFeePercent: payment.platformFeePercent ?? null,
     commissionBasis: payment.commissionBasis ?? null,
-    shadowOverflow: ledger.shadowOverflow ?? null,
+    overflowDecision: ledger.overflowDecision ?? null,
     voucherId: ledger.intent.voucherId,
   };
 }

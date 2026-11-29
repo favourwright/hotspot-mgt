@@ -105,7 +105,7 @@ Full superadmin CRUD exists over this collection (`lib/billing-plans.ts`, `app/a
 ```
 Lives at `tenants/{tenantId}/customers/{uid}` - one per (tenant, customer) pair, created the first time a specific customer buys anything from that specific tenant. `BillingPlan.limits.maxCustomers` counts the documents whose `lastPurchaseAt` is within the last 30 days (`lib/active-customers.ts`); a document with no `lastPurchaseAt` has not bought since that field was added and does not count. The document's existence is what lets the purchase flow tell a *returning* customer of a tenant apart from a *brand-new* one (only brand-new customers can ever be blocked by a tenant being at its customer cap - see `docs/billing-and-payments.md`).
 
-`seatHeld` is overflow billing's seat (`docs/billing-and-payments.md`, "Overflow billing"): it counts only while `lastPurchaseAt` is in the window, and is written only by fulfilment, from the checkout's decision. Between checkout and payment a seat is held in `tenants/{id}/seatHolds/{uid}` (`{ uid, expiresAt, createdAt }`), never by writing this document early: having one is what exempts a buyer from the limit. Shadow-phase tallies of turned-away buyers are in `tenants/{id}/overflowShadow/{YYYY-MM}` (`{ refusals }`, Lagos month).
+`seatHeld` is overflow billing's seat (`docs/billing-and-payments.md`, "Overflow billing"): it counts only while `lastPurchaseAt` is in the window, and is written only by fulfilment, from the checkout's decision. Between checkout and payment a seat is held in `tenants/{id}/seatHolds/{uid}` (`{ uid, expiresAt, createdAt }`), never by writing this document early: having one is what exempts a buyer from the limit. Each tenant's overflow month is `tenants/{id}/overflowMonths/{YYYY-MM}` (Lagos): `refusals`, `shadowSales`/`shadowCommissionKobo` (recorded, not charged), `overflowSales`/`overflowCommissionKobo` (charged), `freshSales`, `statementSentAt`. Written by fulfilment's bookkeeping transaction, so exact (`lib/customer-seats.ts`).
 
 `Tenant.overflow` is not in `TenantSchema`, which drops fields it does not list, so readers take it from the raw document (`parseOverflowTerms`). Every change to it writes an entry to `tenants/{id}/billingTermsLog/{autoId}` (`{ terms, source: "notice"|"owner"|"plan_change"|"signup"|"superadmin", by, at }`) in the same transaction: append-only, never deleted, because a dispute is about the terms in force that month.
 
@@ -278,7 +278,7 @@ neither of those to explain it, and cleared when the login is back
   amount, reference, status: "pending"|"success"|"failed", voucherId,
   payeeReference, platformShareKobo, tenantShareKobo,
   platformFeePercent, commissionBasis,  // null on sales from before they were recorded
-  shadowOverflow,           // overflow billing's checkout decision, recorded only (lib/customer-seats.ts); null when off
+  overflowDecision,           // overflow billing's checkout decision, recorded only (lib/customer-seats.ts); null when off
   createdAt,
 }
 ```
@@ -332,7 +332,7 @@ A single document at `platform/config`:
 ```ts
 { feeBearer: "platform"|"tenant", processingFeePassthrough: { enabled, percent, flatFeeKobo, capKobo, waiveFlatFeeBelowKobo },
   wireguard: { serverPublicKey, serverEndpoint, tunnelSubnet }, planFeeGraceDays,
-  serverCheckoutRequiredSince, overflowBilling: "off"|"shadow", fairPlanChanges, voucherGeneration, updatedAt }
+  serverCheckoutRequiredSince, overflowBilling: "off"|"shadow"|"live"|"suspended", fairPlanChanges, voucherGeneration, updatedAt }
 ```
 `feeBearer` is who the payment provider takes its fee from on a split sale, and `processingFeePassthrough` whether the buyer pays an estimate of it on top - see `docs/billing-and-payments.md`, "How a sale splits". The `wireguard` block is this server's own WireGuard identity - every tenant router's tunnel connects back to this one fixed public key/endpoint.
 

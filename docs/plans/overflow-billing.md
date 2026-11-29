@@ -1,6 +1,6 @@
 # Overflow billing: implementation plan
 
-Status: phases 0 to 3 built 2026-11-29, none deployed (the user deploys once, after phase 5, and stages the rollout with switches); phases 4 and 5 not started.
+Status: phases 0 to 4 built 2026-11-29, none deployed (the user deploys once, after phase 5, and stages the rollout with switches); phase 5 not started.
 
 ## Objective
 
@@ -202,7 +202,7 @@ Claiming:
 
 Shadow behaviour:
 
-- Splits unchanged. `Payment.shadowOverflow { basis, feePercent,
+- Splits unchanged. `Payment.overflowDecision { basis, feePercent,
   wouldBeCommissionKobo }` recorded.
 - `noteCustomerLimitRefusal` also counts refusals per tenant per month: on a
   hard-capped tenant, the turned-away customers are the overflow demand.
@@ -287,6 +287,18 @@ to phase 5 with signup acceptance. Still open, and not code: tax and invoicing (
   formal invoice, before the statement email is written.
 
 ## Phase 4: Live, tenant by tenant
+
+Built: `overflowBilling` gains `live` and `suspended`; eligibility sells beyond the limit
+for a live tenant; the split at the snapshotted rate (`chargedCommission`), capped by a
+booked PAYE move; `commission / overflow` on the ledger; one count in seats for the usage
+panel, banner, limit emails (`owner.overflow_approaching`, `owner.overflow_reached`) and
+downgrade warning; the month tally in fulfilment's bookkeeping; the notice
+(`lib/overflow-notice.ts`) and `/superadmin/overflow`; the statement from `plan-fee-due`;
+the "Beyond limit" badge; this month against the next plan on the settings card;
+`npm run overflow:reconcile`. `test:overflow-live`, `test:overflow-classify`.
+
+Defaults taken: 30 days' notice; lapsed customers returning while full are overflow;
+overflow applies during trials; a booked PAYE move charges the lower rate; no new cron.
 
 1. Internal tenant first: real sales, check splits, ledger and statement end
    to end.

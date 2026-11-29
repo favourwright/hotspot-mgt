@@ -182,12 +182,41 @@ async function sendCustomerLimitEmail(
   else await notifyLimitStillReached(tenantId, limit, reachedSince);
 }
 
+/**
+ * For a tenant who sells beyond the limit (overflow billing live for them, or
+ * suspended), the emails say so instead: the same crossings and stamp, counted
+ * in seats, with the overflow versions of approaching and reached. The
+ * three-day reminder is not sent, because nobody is being turned away.
+ */
+async function sendOverflowLimitEmail(
+  tenantId: string,
+  feePercent: number | null,
+  charging: boolean,
+  ...[email, count, limit]: Parameters<CustomerLimitSender>
+): Promise<void> {
+  if (email === "reminder") return;
+  const { notifyOverflowLimit } = await import("@/lib/notifications");
+  await notifyOverflowLimit({ tenantId, level: email, count, limit, feePercent, charging });
+}
+
 /** After a sale by a customer not already counted: re-count, then decide. */
 export async function checkCustomerLimitNotice(
   tenantId: string,
   limit: number,
   send?: CustomerLimitSender
 ): Promise<CustomerLimitEmail | null> {
+  const overflow = await sellsBeyondLimitNow(tenantId);
+  if (overflow) {
+    const { countSeatsTaken } = await import("@/lib/customer-seats");
+    const seats = await countSeatsTaken(tenantId);
+    return applyCustomerLimitNotice(
+      tenantId,
+      overflow.limit,
+      seats,
+      send ??
+        ((...args) => sendOverflowLimitEmail(tenantId, overflow.rate, overflow.state === "live", ...args))
+    );
+  }
   const { getActiveCustomerCount } = await import("@/lib/firestore-helpers");
   const count = await getActiveCustomerCount(tenantId);
   return applyCustomerLimitNotice(
@@ -196,6 +225,31 @@ export async function checkCustomerLimitNotice(
     count,
     send ?? ((...args) => sendCustomerLimitEmail(tenantId, ...args))
   );
+}
+
+/**
+ * This tenant's overflow context if they sell beyond the limit now, else
+ * null. The switch is read first, from its cache, so a tenant document is
+ * read only while overflow is live or suspended. Never throws.
+ */
+async function sellsBeyondLimitNow(tenantId: string) {
+  try {
+    const { getPlatformConfig } = await import("@/lib/platform-config");
+    const { overflowBilling } = await getPlatformConfig();
+    if (overflowBilling !== "live" && overflowBilling !== "suspended") return null;
+    const { adminDb } = await import("@/lib/firebase-admin");
+    const { COLLECTIONS } = await import("@/lib/firebase-collections");
+    const { getBillingPlanById } = await import("@/lib/billing-plans");
+    const { resolveOverflowContext } = await import("@/lib/customer-seats");
+    const { sellsBeyondLimit } = await import("@/lib/overflow");
+    const tenant = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get()).data();
+    if (!tenant?.planId) return null;
+    const context = await resolveOverflowContext({ tenant, billingPlan: await getBillingPlanById(tenant.planId) });
+    return context && sellsBeyondLimit(context.state) ? context : null;
+  } catch (error) {
+    console.error(`[customer-limit] overflow state for ${tenantId} not resolved:`, error);
+    return null;
+  }
 }
 
 /**

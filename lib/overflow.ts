@@ -181,6 +181,11 @@ export interface TenantOverflowTerms {
 
 function asDate(value: unknown): Date | null {
   if (value instanceof Date) return value;
+  // The tenant cache round-trips documents through JSON (lib/tenant-cache.ts).
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
     return (value as { toDate(): Date }).toDate();
   }
@@ -230,10 +235,53 @@ export function tenantOverflowState(input: {
   now: Date;
 }): TenantOverflowState {
   const { platform, terms, now } = input;
-  if (platform === "off" || platform === "shadow" || platform === "suspended") return platform;
+  if (platform === "off" || platform === "shadow") return platform;
   if (!terms || !terms.startsAt || terms.startsAt.getTime() > now.getTime()) return "shadow";
   if (terms.mode === "hard_cap" || terms.feePercent === null || terms.maxCustomers === null) return "hard_cap";
-  return "live";
+  // Suspended keeps selling to a tenant's overflow customers at the plan
+  // rate, so nobody who relied on overflow is turned back into a hard cap
+  // overnight; a tenant who chose the hard cap keeps it.
+  return platform === "suspended" ? "suspended" : "live";
+}
+
+/** Whether a tenant in this state sells to new customers beyond the limit instead of turning them away. */
+export function sellsBeyondLimit(state: TenantOverflowState): boolean {
+  return state === "live" || state === "suspended";
+}
+
+/** Days between the overflow notice and the date charging may begin for that tenant. */
+export const OVERFLOW_NOTICE_DAYS = 30;
+
+/**
+ * The rate an overflow sale is charged at: the tenant's own, unless they have
+ * booked a move to a plan with a lower commission (PAYE, usually), in which
+ * case that one while they wait (decision 7 in the plan). Never more than
+ * they would pay on the plan they chose to move to.
+ */
+export function overflowRate(input: { termsRate: number; bookedPlanRate: number | null }): number {
+  return input.bookedPlanRate === null ? input.termsRate : Math.min(input.termsRate, input.bookedPlanRate);
+}
+
+/**
+ * The plan an upgrade note compares with: the cheapest active, non-free plan
+ * that costs more than the tenant's and allows more customers (or unlimited).
+ * Null when there is none.
+ */
+export function nextPlanUp<
+  P extends { id: string; active: boolean; billingModel: string; monthlyFee: number; limits: { maxCustomers: number | null } },
+>(plans: P[], current: { id: string; monthlyFee: number; limits: { maxCustomers: number | null } }): P | null {
+  const currentLimit = current.limits.maxCustomers;
+  if (currentLimit === null) return null;
+  const bigger = plans.filter(
+    (p) =>
+      p.id !== current.id &&
+      p.active &&
+      p.billingModel !== "free" &&
+      p.monthlyFee > current.monthlyFee &&
+      (p.limits.maxCustomers === null || p.limits.maxCustomers > currentLimit)
+  );
+  bigger.sort((a, b) => a.monthlyFee - b.monthlyFee);
+  return bigger[0] ?? null;
 }
 
 /**
@@ -321,3 +369,48 @@ export function upgradeNote(input: {
   }
   return `Moving to ${input.next.name} costs ${naira(input.next.extraFeeKobo)} a month more and covers more customers with no overflow fee.`;
 }
+
+/* ------------------------------------------------------------ months and charging */
+
+/** `YYYY-MM` in Lagos for `now` and the month before, and how to say the start of that one. */
+export function lagosMonths(now: Date): { current: string; previous: string; sinceLabel: string } {
+  const fmt = (d: Date, opts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", ...opts }).format(d);
+  const year = Number(fmt(now, { year: "numeric" }));
+  const month = Number(fmt(now, { month: "numeric" }));
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: "UTC" }).format(
+    new Date(Date.UTC(prevYear, prevMonth - 1, 15))
+  );
+  return {
+    current: `${year}-${pad(month)}`,
+    previous: `${prevYear}-${pad(prevMonth)}`,
+    sinceLabel: `the period since 1 ${monthName}`,
+  };
+}
+
+/** "November 2026" for "2026-11". */
+export function monthLabel(key: string): string {
+  const [y, m] = key.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(
+    new Date(Date.UTC(y, m - 1, 15))
+  );
+}
+
+/**
+ * The commission a sale is charged at, from its decision: the overflow rate
+ * for a sale beyond the limit by a tenant in the live state, and the plan rate
+ * for everything else (shadow, suspended, a hard cap, a failure).
+ */
+export function chargedCommission(
+  decision: { failed: boolean; mode: string; basis: OverflowBasis; feePercent: number | null } | null,
+  planRate: number
+): { platformFeePercent: number; commissionBasis: "plan" | "overflow" } {
+  if (decision && !decision.failed && decision.mode === "live" && decision.basis === "overflow" && decision.feePercent !== null) {
+    return { platformFeePercent: decision.feePercent, commissionBasis: "overflow" };
+  }
+  return { platformFeePercent: planRate, commissionBasis: "plan" };
+}
+

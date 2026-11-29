@@ -143,7 +143,7 @@ export const TENANT_COLLECTIONS = {
   seatHolds: (tenantId: string) => `tenants/${tenantId}/seatHolds`,
   // Overflow billing's shadow-phase tallies, one document per Lagos month:
   // the turned-away buyers a hard cap never shows as sales.
-  overflowShadow: (tenantId: string) => `tenants/${tenantId}/overflowShadow`,
+  overflowMonths: (tenantId: string) => `tenants/${tenantId}/overflowMonths`,
   // Every overflow terms a tenant was given or chose, append-only and never
   // deleted (lib/overflow-terms.ts): the record a billing dispute needs is the
   // one for that month, and the tenant document only holds the latest.

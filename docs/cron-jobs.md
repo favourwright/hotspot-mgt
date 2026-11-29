@@ -11,7 +11,7 @@ Seven jobs, all in `lib/cron-jobs.ts`, all reached through one route:
 | `voucher-expiry` | every 10 min | Emails customers an hour before access ends, and closes out vouchers whose date has passed |
 | `payment-reconcile` | every 15 min | Asks Knomad Pay what was paid and fulfils anything we never recorded; applies billing payments never reported back; makes missing payees |
 | `sales-digest` | daily, 06:00 UTC (07:00 WAT) | Yesterday's sales to each tenant owner, plus the platform digest to superadmins; stores the dashboards' daily figures for the last two days (`lib/stats-rollup.ts`) |
-| `plan-fee-due` | daily, 07:00 UTC | First applies booked plan changes that have come due (also applied whenever billing state is read, `lib/plan-change-apply.ts`). Then the plan-fee emails: before a free period or paid month ends, when it has, and when the grace window runs out and sales stop; and before an addon's paid period ends |
+| `plan-fee-due` | daily, 07:00 UTC | Last: sends any overflow statements not yet sent for last month (`lib/overflow-statement.ts`). First applies booked plan changes that have come due (also applied whenever billing state is read, `lib/plan-change-apply.ts`). Then the plan-fee emails: before a free period or paid month ends, when it has, and when the grace window runs out and sales stop; and before an addon's paid period ends |
 | `voucher-reap` | daily, 03:30 UTC | Deletes the hotspot users of vouchers that expired more than 14 days ago, and retries the ones a router refused earlier |
 | `webhook-deliver` | every minute | Retries tenants' webhook deliveries that are due, on the backoff in `lib/webhook-events.ts` |
 

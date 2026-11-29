@@ -112,7 +112,7 @@ import { getPendingPurchase } from "@/lib/pending-purchases";
 import { emitVoucherEvents } from "@/lib/webhooks";
 import { invalidateTenantStats } from "@/lib/stats-invalidate";
 import { agreedCommission, chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
-import { seatHoldRef } from "@/lib/customer-seats";
+import { seatHoldRef, tallyOverflowSale, type OverflowDecision } from "@/lib/customer-seats";
 import { UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
 
 export interface FulfilRequest {
@@ -555,8 +555,8 @@ export async function fulfilVoucherPurchase(
       commissionBasis: commission.commissionBasis,
     },
     intent,
-    shadowOverflow: pending?.shadowOverflow ?? null,
-    seat: pending?.shadowOverflow?.seatAfter ?? null,
+    overflowDecision: pending?.overflowDecision ?? null,
+    seat: pending?.overflowDecision?.seatAfter ?? null,
     autoLoginWanted: wantsAutoLogin({
       tenantAutoLogin: tenantData.portalAutoLogin,
       purchaseIntent,
@@ -924,7 +924,10 @@ export async function applyCustomerBookkeeping(
     buyer: { uid: string; email: string };
     amountKobo: number;
     seat: boolean | null | undefined;
-    hadShadowDecision: boolean;
+    /** The checkout's overflow decision, if overflow billing was on. */
+    decision: OverflowDecision | null;
+    /** The sale was charged at the overflow rate. */
+    charged: boolean;
   }
 ): Promise<{ newlyActive: boolean }> {
   const { tenantId, buyer, amountKobo } = params;
@@ -932,7 +935,12 @@ export async function applyCustomerBookkeeping(
   const customer = await tx.get(customerRef);
 
   const seat = typeof params.seat === "boolean" ? { seatHeld: params.seat } : {};
-  if (params.hadShadowDecision) tx.delete(seatHoldRef(tenantId, buyer.uid));
+  if (params.decision) {
+    tx.delete(seatHoldRef(tenantId, buyer.uid));
+    // Exactly once per sale, because this transaction is: the month's tally
+    // is what the notice, the statement and the superadmin view read.
+    tallyOverflowSale(tx, tenantId, params.decision, params.charged, new Date());
+  }
 
   if (customer.exists) {
     tx.update(customerRef, {
@@ -988,7 +996,8 @@ function productionDeps(
           buyer,
           amountKobo,
           seat: ledger.seat,
-          hadShadowDecision: Boolean(ledger.shadowOverflow),
+          decision: ledger.overflowDecision ?? null,
+          charged: ledger.payment.commissionBasis === "overflow",
         });
         tx.update(ledgerRef, { bookkeepingApplied: true });
         return result;

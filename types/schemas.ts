@@ -375,7 +375,7 @@ export const PaymentSchema = z.object({
   // Overflow billing's shadow decision for this sale (lib/customer-seats.ts):
   // whether it was within the customer limit and what it would have paid if
   // not. Recorded only; nothing was charged at it. Null when off.
-  shadowOverflow: z.record(z.string(), z.unknown()).nullable().optional(),
+  overflowDecision: z.record(z.string(), z.unknown()).nullable().optional(),
   createdAt: z.date(),
 });
 
@@ -636,6 +636,11 @@ export const TenantSchema = z.object({
    * (lib/billing-periods.ts). Null for a tenant who has never paid.
    */
   nextBillingDate: z.date().nullable().default(null),
+  // Kept as stored, never parsed here: their readers parse them
+  // (`parseScheduledPlanChange`, lib/plan-change.ts; `parseOverflowTerms`,
+  // lib/overflow.ts). Listed only so `TenantSchema` does not drop them.
+  scheduledPlanChange: z.unknown().optional(),
+  overflow: z.unknown().optional(),
   /**
    * When the owner was last told their unpaid plan fee had paused new sales.
    *
@@ -932,13 +937,15 @@ export const PlatformConfigSchema = z.object({
   serverCheckoutRequiredSince: z.date().nullable().default(null),
   /**
    * Overflow billing (docs/plans/overflow-billing.md). "off": nothing about
-   * seats is read or written. "shadow": every sale is classified as within
-   * the customer limit or beyond it, seats are claimed and the result is
-   * recorded on the payment, but the split is never changed and the customer
-   * limit is enforced exactly as before. Charging ("live") is a later phase
-   * and deliberately not a value yet.
+   * seats is read or written. "shadow": every sale is classified and recorded,
+   * the split is never changed, and the customer limit refuses as before.
+   * "live": a tenant past the start date they were given, who did not choose
+   * the hard cap, sells to customers beyond the limit at their overflow rate.
+   * "suspended": those tenants keep selling beyond the limit, at the plan
+   * rate, so stopping charges never turns anyone back into a hard cap
+   * overnight. Per tenant, `tenantOverflowState` (lib/overflow.ts) decides.
    */
-  overflowBilling: z.enum(["off", "shadow"]).default("off"),
+  overflowBilling: z.enum(["off", "shadow", "live", "suspended"]).default("off"),
   /**
    * Whether an owner's plan change follows `planChangeTiming`
    * (lib/plan-change.ts): an upgrade with paid time ahead pays the difference

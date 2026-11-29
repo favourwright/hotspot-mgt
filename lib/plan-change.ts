@@ -36,7 +36,7 @@
  * naming explicitly rather than lumping in with the others.
  */
 
-import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
+import { CUSTOMER_OVERFLOW, PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
 import { DAY_MS, PLAN_INTERVAL_MS } from "@/lib/billing-periods";
 import type { BillingPlan } from "@/types/schemas";
 
@@ -70,7 +70,13 @@ export interface PlanLimitBreach {
  */
 export function describePlanDowngrade(
   usage: TenantUsage,
-  target: BillingPlan
+  target: BillingPlan,
+  /**
+   * The tenant sells beyond the customer limit (overflow billing live for
+   * them). Then going over it on the new plan means its overflow fee, not new
+   * customers being turned away, and the warning has to say that one.
+   */
+  sellsBeyondCustomerLimit = false
 ): PlanLimitBreach[] {
   const checks: Array<{
     limit: PlanLimitBreach["limit"];
@@ -105,7 +111,14 @@ export function describePlanDowngrade(
       limit: check.limit,
       current: check.current,
       allowed: check.allowed,
-      consequence: PLAN_LIMIT_CATALOG[check.limit].whileOver(check.allowed),
+      consequence:
+        check.limit === "maxCustomers" &&
+        sellsBeyondCustomerLimit &&
+        target.billingModel !== "free" &&
+        target.overflowFeePercent !== null &&
+        target.overflowFeePercent !== undefined
+          ? CUSTOMER_OVERFLOW.whileOver(check.allowed, target.overflowFeePercent)
+          : PLAN_LIMIT_CATALOG[check.limit].whileOver(check.allowed),
     });
   }
 
@@ -218,6 +231,11 @@ export interface ScheduledPlanChange {
 
 function asDate(value: unknown): Date | null {
   if (value instanceof Date) return value;
+  // The tenant cache round-trips documents through JSON (lib/tenant-cache.ts).
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
     return (value as { toDate(): Date }).toDate();
   }

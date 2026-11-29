@@ -11,6 +11,12 @@
  * Run: npm run test:overflow-classify
  */
 import {
+  chargedCommission,
+  lagosMonths,
+  monthLabel,
+  nextPlanUp,
+  overflowRate,
+  sellsBeyondLimit,
   generatedCodesNote,
   OVERFLOW_TERMS_VERSION,
   parseOverflowTerms,
@@ -184,6 +190,46 @@ check("upgrade: costs more than the overflow",
   upgradeNote({ overflowCommissionKobo: 100_000, next: { name: "Business", monthlyFee: 1_100_000, extraFeeKobo: 600_000 } }).startsWith("Moving to Business costs"), true);
 check("upgrade: no bigger plan, still a true sentence",
   upgradeNote({ overflowCommissionKobo: 100_000, next: null }).includes("while you are over your limit"), true);
+
+/* ------------------------------------------------------------ live */
+
+check("suspended: a tenant who chose the hard cap keeps it",
+  tenantOverflowState({ platform: "suspended", terms: terms({ mode: "hard_cap", startsAt: ago(1) }), now: NOW }), "hard_cap");
+check("suspended: before the start date, still only recorded",
+  tenantOverflowState({ platform: "suspended", terms: terms(), now: NOW }), "shadow");
+check("sells beyond the limit: live", sellsBeyondLimit("live"), true);
+check("sells beyond the limit: suspended, at the plan rate", sellsBeyondLimit("suspended"), true);
+check("sells beyond the limit: not at a hard cap", sellsBeyondLimit("hard_cap"), false);
+check("sells beyond the limit: not in shadow", sellsBeyondLimit("shadow"), false);
+
+check("rate: their own", overflowRate({ termsRate: 12, bookedPlanRate: null }), 12);
+check("rate: a booked PAYE move with a lower rate wins", overflowRate({ termsRate: 12, bookedPlanRate: 10 }), 10);
+check("rate: a booked move never raises it", overflowRate({ termsRate: 12, bookedPlanRate: 15 }), 12);
+
+const decision = (over: Record<string, unknown> = {}) => ({ failed: false, mode: "live", basis: "overflow" as const, feePercent: 12, ...over });
+check("charged: live and beyond the limit", chargedCommission(decision(), 0), { platformFeePercent: 12, commissionBasis: "overflow" });
+check("charged: within the limit is the plan rate", chargedCommission(decision({ basis: "plan" }), 3), { platformFeePercent: 3, commissionBasis: "plan" });
+check("charged: shadow is never charged", chargedCommission(decision({ mode: "shadow" }), 3), { platformFeePercent: 3, commissionBasis: "plan" });
+check("charged: suspended is the plan rate", chargedCommission(decision({ mode: "suspended" }), 3), { platformFeePercent: 3, commissionBasis: "plan" });
+check("charged: a failed decision is the plan rate", chargedCommission(decision({ failed: true }), 3), { platformFeePercent: 3, commissionBasis: "plan" });
+check("charged: no rate is the plan rate", chargedCommission(decision({ feePercent: null }), 3), { platformFeePercent: 3, commissionBasis: "plan" });
+check("charged: no decision is the plan rate", chargedCommission(null, 3), { platformFeePercent: 3, commissionBasis: "plan" });
+
+const tiers = [
+  { id: "starter", active: true, billingModel: "flat", monthlyFee: 500_000, limits: { maxCustomers: 100 } },
+  { id: "growth", active: true, billingModel: "flat", monthlyFee: 1_100_000, limits: { maxCustomers: 300 } },
+  { id: "business", active: true, billingModel: "flat", monthlyFee: 2_500_000, limits: { maxCustomers: null } },
+  { id: "old", active: false, billingModel: "flat", monthlyFee: 700_000, limits: { maxCustomers: 500 } },
+  { id: "paye", active: true, billingModel: "usage", monthlyFee: 0, limits: { maxCustomers: null } },
+];
+check("next plan up: the cheapest bigger one", nextPlanUp(tiers, tiers[0])?.id, "growth");
+check("next plan up: unlimited counts as bigger", nextPlanUp(tiers, tiers[1])?.id, "business");
+check("next plan up: none above the top", nextPlanUp(tiers, tiers[2]), null);
+
+check("months: November in Lagos", lagosMonths(new Date("2026-11-29T12:00:00Z")), { current: "2026-11", previous: "2026-10", sinceLabel: "the period since 1 October" });
+check("months: January wraps to December", lagosMonths(new Date("2027-01-05T12:00:00Z")).previous, "2026-12");
+check("months: 23:30 UTC on the 31st is already the 1st in Lagos", lagosMonths(new Date("2026-12-31T23:30:00Z")).current, "2027-01");
+check("month label", monthLabel("2026-11"), "November 2026");
 
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

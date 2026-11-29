@@ -59,7 +59,8 @@ import { startBillingCharge } from "@/lib/billing-charges";
 import { notifyPlanChangeScheduled } from "@/lib/notifications";
 import { formatDay } from "@/lib/utils";
 import { getPlatformConfig } from "@/lib/platform-config";
-import { parseOverflowTerms } from "@/lib/overflow";
+import { parseOverflowTerms, sellsBeyondLimit } from "@/lib/overflow";
+import { resolveOverflowContext } from "@/lib/customer-seats";
 import type { BillingPlan } from "@/types/schemas";
 
 const patchSchema = z.object({
@@ -95,6 +96,15 @@ function timingFor(state: PlanFeeState, plan: BillingPlan, now: Date, enabled: b
     freeUntil: state.status === "waived" ? state.waiverEndsAt : null,
     now,
   });
+}
+
+/** Whether this tenant sells beyond the customer limit now, for the downgrade warning's wording. */
+async function sellsBeyondCustomerLimit(tenant: FirebaseFirestore.DocumentData): Promise<boolean> {
+  if (!tenant.planId) return false;
+  const context = await resolveOverflowContext({ tenant, billingPlan: await getBillingPlanById(tenant.planId) }).catch(
+    () => null
+  );
+  return context !== null && sellsBeyondLimit(context.state);
 }
 
 /** The timing as JSON: dates as ISO strings. */
@@ -147,6 +157,8 @@ export async function GET(request: NextRequest) {
       getPlatformConfig(),
     ]);
 
+    const selling = await sellsBeyondCustomerLimit(tenant);
+
     return NextResponse.json({
       success: true,
       data: {
@@ -162,7 +174,7 @@ export async function GET(request: NextRequest) {
           // Computed per plan rather than left to the browser, so the
           // warning shown and the check that enforces it are the same code.
           breaches:
-            plan.id === tenant.planId ? [] : describePlanDowngrade(usage, plan),
+            plan.id === tenant.planId ? [] : describePlanDowngrade(usage, plan, selling),
           // The same function PATCH acts on, so the price and date the
           // dialog shows are the ones the move happens at.
           change:
@@ -234,7 +246,7 @@ export async function PATCH(request: NextRequest) {
     // the case where the acknowledgement they gave no longer covers what
     // they are agreeing to.
     const usage = await readUsage(tenantId);
-    const breaches = describePlanDowngrade(usage, plan);
+    const breaches = describePlanDowngrade(usage, plan, await sellsBeyondCustomerLimit(tenant));
 
     if (breaches.length > 0 && !validation.data.acceptFrozenLimits) {
       return NextResponse.json(

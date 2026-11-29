@@ -74,6 +74,7 @@ const SAMPLES: Record<string, unknown> = {
   new_plan: "Pay as you earn",
   next_billing_date: "27 December 2026",
   overflow_amount: "₦4,140.00",
+  overflow_note: "New customers can still buy. 12% of each of their sales goes to OgaWiFi while you are over your limit.",
   overflow_sales: "23",
   owner_email: "owner@example.com",
   period: "Wednesday 26 November",

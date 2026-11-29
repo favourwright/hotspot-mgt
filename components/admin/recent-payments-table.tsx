@@ -1,4 +1,5 @@
 import { Payment } from "@/types/schemas";
+import { Badge } from "@/components/ui/badge";
 import { formatDate, formatNaira } from "@/lib/utils";
 import { tenantBasePath } from "@/lib/tenant-url";
 import {
@@ -101,6 +102,11 @@ export function RecentPaymentsTable({
                 {payment.payeeReference
                   ? formatNaira(payment.platformShareKobo || 0)
                   : "N/A"}
+                {payment.commissionBasis === "overflow" && (
+                  <Badge variant="secondary" className="ml-2" title="A customer beyond your customer limit, at your overflow rate">
+                    Beyond limit
+                  </Badge>
+                )}
               </TableCell>
             </TableRow>
           ))}

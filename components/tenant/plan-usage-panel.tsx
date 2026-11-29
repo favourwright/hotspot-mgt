@@ -4,7 +4,7 @@ import { Ban, TriangleAlert } from "lucide-react";
 import { cn, formatDay } from "@/lib/utils";
 import { MeterBar, MeterOpenTrack } from "@/components/system/meter";
 import { tenantHref } from "@/lib/tenant-url";
-import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
+import { CUSTOMER_OVERFLOW, PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
 import type { PlanUsage, PlanUsageLine } from "@/lib/plan-usage";
 
 /**
@@ -101,6 +101,13 @@ function customerStatus(line: PlanUsageLine): string {
   const { allowed, used, state } = line;
   if (allowed === null) return "Your plan has no customer limit.";
   const left = Math.max(allowed - used, 0);
+  // Selling beyond the limit: "turned away" would be false (lib/plan-limit-catalog.ts).
+  if (line.overflow) {
+    const { feePercent, charging } = line.overflow;
+    if (state === "at" || state === "over") return `At your limit. ${CUSTOMER_OVERFLOW.atLimit(feePercent, charging)}`;
+    if (state === "approaching") return `Close to your limit. ${CUSTOMER_OVERFLOW.approaching(left, feePercent, charging)}`;
+    return `${plural(left, "seat", "seats")} left within your limit.`;
+  }
   const room = `${plural(left, "more new customer", "more new customers")} before new ones are turned away.`;
   if (state === "approaching") return `Close to your limit. ${room}`;
   if (state === "at") return "At your limit. New customers are being turned away.";

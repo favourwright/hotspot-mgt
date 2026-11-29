@@ -28,7 +28,7 @@ so a tenant who had stopped paying looked the same as one who had paid.
 | Field | What |
 | --- | --- |
 | `source` | `plan` (a signup is a plan payment), `addon`, `credits`, `commission` |
-| `kind` | Finer: `plan`, `signup` or `plan_change` (an upgrade's top-up), the addon key, `manual`, `split` or `unsplit` |
+| `kind` | Finer: `plan`, `signup` or `plan_change` (an upgrade's top-up), the addon key, `manual`, `split`, `unsplit` or `overflow` (a sale beyond the customer limit at the overflow rate) |
 | `tenantId` | Who paid |
 | `amountKobo` | What the platform keeps: the price. Negative for a refund |
 | `feeKobo` | Processing fee passed on to the payer, kept by the gateway |

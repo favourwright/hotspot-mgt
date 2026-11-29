@@ -30,8 +30,8 @@ const UpdatePlatformConfigSchema = z.object({
    * it on again keeps the original moment.
    */
   requireServerCheckout: z.boolean().optional(),
-  /** Overflow billing: "off" or "shadow" (records, never charges). */
-  overflowBilling: z.enum(["off", "shadow"]).optional(),
+  /** Overflow billing: off, shadow (records), live (charges), suspended. */
+  overflowBilling: z.enum(["off", "shadow", "live", "suspended"]).optional(),
   /** Plan changes prorated and booked (on) or immediate as before (off). */
   fairPlanChanges: z.boolean().optional(),
   voucherGeneration: z

@@ -258,9 +258,11 @@ A move to a cheaper plan with paid time ahead is booked rather than made
 sent when it is booked, and `owner.plan_changed` says it has happened, sent once by
 whichever call applied it.
 
-Overflow billing (`docs/plans/overflow-billing.md`) has two, written and not yet sent by
-anything: `owner.overflow_notice`, which gives a tenant the date, the rate, their own
-shadow-phase numbers and how to keep the hard cap, and `owner.overflow_statement`, the
-monthly summary. Their sentences about money (`shadow_summary`, `upgrade_note`) are
+Overflow billing (`docs/plans/overflow-billing.md`) has four. `owner.overflow_notice`
+gives a tenant the date, the rate, their own numbers and how to keep the hard cap, sent
+from `/superadmin/overflow`. `owner.overflow_statement` is last month's summary, from the
+`plan-fee-due` cron. `owner.overflow_approaching` and `owner.overflow_reached` replace the
+hard-cap limit emails for a tenant who sells beyond the limit, because those say new
+customers are turned away. All four ship off. Their sentences about money (`shadow_summary`, `upgrade_note`) are
 worked out in `lib/overflow.ts`, because an email cannot branch. The hard-cap limit
 emails carry `generation_note` the same way.

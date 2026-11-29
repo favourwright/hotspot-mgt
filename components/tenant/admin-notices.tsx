@@ -65,7 +65,7 @@ export async function AdminNotices({ tenantSlug }: { tenantSlug: string }) {
   // Only while new customers are being turned away: generated codes still
   // reach them (lib/generation-option.ts). Asked then and only then, so an
   // ordinary page load costs nothing for it.
-  const atLimit = customers?.state === "at" || customers?.state === "over";
+  const atLimit = !customers?.overflow && (customers?.state === "at" || customers?.state === "over");
   const generation = atLimit ? await getGenerationOption(tenant.id) : null;
 
   // Order is severity, and it is decided here rather than in NoticeStack so

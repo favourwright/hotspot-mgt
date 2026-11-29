@@ -24,7 +24,8 @@ import {
   BILLING_LOCK_PORTAL_MESSAGE,
   isTenantBillingLocked,
 } from "@/lib/billing-lock";
-import { countShadowRefusal } from "@/lib/customer-seats";
+import { countShadowRefusal, resolveOverflowContext, type OverflowContext } from "@/lib/customer-seats";
+import { sellsBeyondLimit } from "@/lib/overflow";
 import type { BillingPlan, Location, Plan, Tenant, TenantCustomer } from "@/types/schemas";
 
 const UNAVAILABLE = "This plan isn't available right now. Please try another, or check back later.";
@@ -42,6 +43,8 @@ export type Eligibility =
        */
       customer: TenantCustomer | null;
       billingPlan: BillingPlan | null;
+      /** Overflow billing for this tenant now, or null when off (lib/customer-seats.ts). */
+      overflow: OverflowContext | null;
     }
   | { ok: false; status: number; reason: string };
 
@@ -51,7 +54,7 @@ export type Eligibility =
  * The initiate route always passes both.
  */
 export async function checkPurchaseEligibility(args: {
-  tenant: Pick<Tenant, "id" | "planId">;
+  tenant: Pick<Tenant, "id" | "planId"> & { overflow?: unknown; scheduledPlanChange?: unknown };
   uid: string;
   planId?: string | null;
   locationId?: string | null;
@@ -106,7 +109,16 @@ export async function checkPurchaseEligibility(args: {
     getTenantCustomer(tenant.id, uid),
     getBillingPlanById(tenant.planId),
   ]);
-  if (!existingCustomer) {
+  // Never fails the check: an overflow problem is a sale at the plan rate,
+  // decided later, not a refusal (lib/customer-seats.ts).
+  const overflow = await resolveOverflowContext({ tenant, billingPlan: billingPlan ?? null }).catch((error) => {
+    console.error(`[eligibility] overflow context for ${tenant.id} not resolved:`, error);
+    return null;
+  });
+  // A tenant selling beyond the limit (overflow billing live for them, or
+  // suspended) never turns a new customer away for it: the sale goes ahead,
+  // and the checkout decides whether it is beyond the limit.
+  if (!existingCustomer && !(overflow && sellsBeyondLimit(overflow.state))) {
     const maxCustomers = billingPlan?.limits.maxCustomers ?? null;
     if (maxCustomers !== null) {
       const currentCount = await getActiveCustomerCount(tenant.id);
@@ -121,5 +133,5 @@ export async function checkPurchaseEligibility(args: {
     }
   }
 
-  return { ok: true, plan, location, customer: existingCustomer, billingPlan: billingPlan ?? null };
+  return { ok: true, plan, location, customer: existingCustomer, billingPlan: billingPlan ?? null, overflow };
 }

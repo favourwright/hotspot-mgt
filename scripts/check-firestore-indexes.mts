@@ -273,6 +273,15 @@ const CASES: Case[] = [
         .limit(1),
   },
   {
+    where: "overflow:reconcile - a month's overflow sales",
+    build: (t) =>
+      adminDb
+        .collection(`${t}/payments`)
+        .where("commissionBasis", "==", "overflow")
+        .where("createdAt", ">=", SOME_DATE)
+        .limit(1),
+  },
+  {
     where: "countSeatsTaken (seats) - overflow billing at checkout",
     build: (t) =>
       adminDb

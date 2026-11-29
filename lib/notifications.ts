@@ -32,7 +32,7 @@ import {
   formatNaira,
 } from "@/lib/utils";
 import { missingLoginList } from "@/lib/missing-logins";
-import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
+import { CUSTOMER_OVERFLOW, PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
 import { generatedCodesNote } from "@/lib/overflow";
 import { getGenerationOption } from "@/lib/generation-option";
 
@@ -943,6 +943,41 @@ export async function notifyOverflowNotice(params: {
       starts_on: emailDay(params.startsAt),
       shadow_summary: params.shadowSummary,
       upgrade_note: params.upgradeNote,
+      settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
+    },
+  });
+}
+
+/**
+ * The customer-limit emails for a tenant who sells beyond the limit
+ * (lib/customer-limit-notice.ts): near it, and at it. Same crossings and stamp
+ * as the hard-cap ones, different truth: nobody is turned away.
+ */
+export async function notifyOverflowLimit(params: {
+  tenantId: string;
+  level: "approaching" | "reached";
+  count: number;
+  limit: number;
+  feePercent: number | null;
+  charging: boolean;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+  const left = Math.max(params.limit - params.count, 0);
+
+  await sendEmail(params.level === "approaching" ? "owner.overflow_approaching" : "owner.overflow_reached", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      subscription_plan: tenant.planName,
+      current_count: String(params.count),
+      limit_value: String(params.limit),
+      overflow_note:
+        params.level === "approaching"
+          ? CUSTOMER_OVERFLOW.approaching(left, params.feePercent, params.charging)
+          : CUSTOMER_OVERFLOW.atLimit(params.feePercent, params.charging),
       settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },
   });

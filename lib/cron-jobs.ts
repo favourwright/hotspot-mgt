@@ -74,6 +74,7 @@ import { PLAN_MAP_FILE, buildPlanMap } from "@/lib/hotspot-portal";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getPlanFeeState } from "@/lib/fee-waivers";
 import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
+import { sendDueOverflowStatements } from "@/lib/overflow-statement";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
 import {
   activateGeneratedCodes,
@@ -1395,8 +1396,19 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
   } catch (error) {
     errors.push(`newly locked: ${String(error)}`);
   }
+  // Last month's overflow statements, for any not yet sent (lib/overflow-statement.ts).
+  let overflowStatements = 0;
+  try {
+    overflowStatements = await sendDueOverflowStatements(now, errors);
+  } catch (error) {
+    errors.push(`overflow statements: ${String(error)}`);
+  }
 
-  return { ok: errors.length === 0, summary: { warned, due, locked, addonsWarned, planChanges }, errors };
+  return {
+    ok: errors.length === 0,
+    summary: { warned, due, locked, addonsWarned, planChanges, overflowStatements },
+    errors,
+  };
 }
 
 /**

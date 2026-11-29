@@ -122,12 +122,18 @@ export function commissionRevenue(sale: {
   hasSplit: boolean;
   platformShareKobo: number | null;
   paidAt: Date;
+  /**
+   * "overflow": a sale to a customer beyond the customer limit, charged at the
+   * overflow rate (docs/plans/overflow-billing.md), so it can be reported and
+   * reconciled on its own. Absent or "plan" for everything else.
+   */
+  commissionBasis?: "plan" | "overflow" | null;
 }): RevenueEntry | null {
   const share = sale.hasSplit ? sale.platformShareKobo : sale.amountKobo;
   if (typeof share !== "number") return null;
   return {
     source: "commission",
-    kind: sale.hasSplit ? "split" : "unsplit",
+    kind: sale.commissionBasis === "overflow" ? "overflow" : sale.hasSplit ? "split" : "unsplit",
     tenantId: sale.tenantId,
     amountKobo: share,
     // The sale's processing fee is inside the split, borne by whichever

@@ -3,13 +3,14 @@
  * tenant's `maxCustomers` or beyond it, and holding a seat for them until they
  * pay. The rules are pure, in lib/overflow.ts; this is the Firestore half.
  *
- * ## Shadow only, for now
+ * ## Recorded always, charged only when live
  *
- * Phase 2 of docs/plans/overflow-billing.md. While
- * `PlatformConfig.overflowBilling` is "shadow" the decision is made and
- * recorded (`pendingPurchases`, then the `Payment`) and seats are claimed, but
- * the split is never changed and the customer limit is enforced exactly as
- * before (lib/purchase-eligibility.ts). "off" reads and writes nothing.
+ * docs/plans/overflow-billing.md. With `PlatformConfig.overflowBilling` on,
+ * every checkout is decided and the decision recorded (`pendingPurchases`,
+ * then the `Payment`) and seats are claimed. Only a tenant whose state is
+ * "live" (`tenantOverflowState`) has a sale beyond the limit charged at the
+ * overflow rate (`chargedCommission`); in every other state the split is the
+ * plan's. "off" reads and writes nothing.
  *
  * ## It never refuses and never overcharges
  *
@@ -37,6 +38,11 @@ import { DISPLAY_TIME_ZONE } from "@/lib/utils";
 import {
   classifySale,
   holdsLiveSeat,
+  overflowRate,
+  parseOverflowTerms,
+  sellsBeyondLimit,
+  tenantOverflowState,
+  type TenantOverflowState,
   needsSeatLock,
   overflowCommissionKobo,
   seatAfterSale,
@@ -45,16 +51,20 @@ import {
   type SaleClassification,
   type SeatOutcome,
 } from "@/lib/overflow";
+import { getBillingPlanById } from "@/lib/billing-plans";
+export { chargedCommission } from "@/lib/overflow";
+import { parseScheduledPlanChange } from "@/lib/plan-change";
 import type { BillingPlan, TenantCustomer } from "@/types/schemas";
 
 /** What one checkout decided, as stored on its pending purchase and payment. */
-export interface ShadowOverflow {
-  mode: "shadow";
+export interface OverflowDecision {
+  /** The tenant's state when decided. Only "live" charges (`chargedCommission`). */
+  mode: Exclude<TenantOverflowState, "off">;
   basis: OverflowBasis;
   seat: SeatOutcome;
   /** What fulfilment writes to `TenantCustomer.seatHeld`; null leaves it. */
   seatAfter: boolean | null;
-  /** The plan's `maxCustomers` when decided. */
+  /** The limit seats were measured against when decided. */
   limit: number | null;
   /** Other buyers' live seats and holds, when they were counted. */
   seatsTaken: number | null;
@@ -98,23 +108,74 @@ export function seatHoldRef(tenantId: string, uid: string) {
 }
 
 /**
- * The checkout's decision for one buyer, or null when overflow billing is off
- * or the plan has no customer limit (nothing to count against). Never throws.
+ * Where a tenant's overflow stands for one checkout: their state
+ * (`tenantOverflowState`), the limit seats are measured against and the rate
+ * an overflow sale is at. Null when overflow billing is off or there is no
+ * customer limit to count against.
+ *
+ * Once a tenant sells beyond the limit (live, or suspended), the limit and
+ * rate are their own terms, as they were told, never the plan's live values
+ * (gotcha 1 in the plan). While a cheaper move is booked, the rate is the
+ * lower of theirs and the booked plan's commission (decision 7). Before that,
+ * in shadow or at a hard cap, the plan's live values are used: nothing is
+ * charged at them, and the limit is the one eligibility enforces.
+ */
+export interface OverflowContext {
+  state: Exclude<TenantOverflowState, "off">;
+  limit: number;
+  rate: number | null;
+  freePlan: boolean;
+}
+
+export async function resolveOverflowContext(input: {
+  /** The tenant document's `overflow` and `scheduledPlanChange`, as stored. */
+  tenant: { overflow?: unknown; scheduledPlanChange?: unknown };
+  billingPlan: BillingPlan | null;
+  now?: Date;
+}): Promise<OverflowContext | null> {
+  const now = input.now ?? new Date();
+  const config = await getPlatformConfig();
+  const terms = parseOverflowTerms(input.tenant.overflow);
+  const state = tenantOverflowState({ platform: config.overflowBilling, terms, now });
+  if (state === "off" || !input.billingPlan) return null;
+  const freePlan = input.billingPlan.billingModel === "free";
+
+  if (sellsBeyondLimit(state) && terms && terms.maxCustomers !== null && terms.feePercent !== null) {
+    const booked = parseScheduledPlanChange(input.tenant.scheduledPlanChange);
+    const bookedPlan = booked ? await getBillingPlanById(booked.planId) : null;
+    const bookedPlanRate = bookedPlan && bookedPlan.monthlyFee === 0 ? bookedPlan.platformFeePercent : null;
+    return {
+      state,
+      limit: terms.maxCustomers,
+      rate: overflowRate({ termsRate: terms.feePercent, bookedPlanRate }),
+      freePlan,
+    };
+  }
+
+  const limit = input.billingPlan.limits.maxCustomers;
+  if (limit === null) return null;
+  return { state, limit, rate: input.billingPlan.overflowFeePercent ?? null, freePlan };
+}
+
+/**
+ * The checkout's decision for one buyer. Never throws: a failure is recorded
+ * as `failed`, at the plan rate, with the seat left alone.
  */
 export async function decideOverflow(input: {
   tenantId: string;
-  billingPlan: BillingPlan | null;
+  context: OverflowContext;
   /** The buyer's customer document at this tenant, as eligibility read it. */
   customer: TenantCustomer | null;
   uid: string;
   priceKobo: number;
   intent: "reuse" | "fresh";
   now?: Date;
-}): Promise<ShadowOverflow | null> {
+}): Promise<OverflowDecision> {
   const now = input.now ?? new Date();
-  const limit = input.billingPlan?.limits.maxCustomers ?? null;
-  const failure: ShadowOverflow = {
-    mode: "shadow",
+  const { context } = input;
+  const limit = context.limit;
+  const failure: OverflowDecision = {
+    mode: context.state,
     basis: "plan",
     seat: "none",
     seatAfter: null,
@@ -127,18 +188,9 @@ export async function decideOverflow(input: {
   };
 
   try {
-    const config = await getPlatformConfig();
-    if (config.overflowBilling === "off") return null;
-    if (!input.billingPlan || limit === null) return null;
-
-    const plan = input.billingPlan;
-    const rules = {
-      limit,
-      freePlan: plan.billingModel === "free",
-      overflowFeePercent: plan.overflowFeePercent ?? null,
-    };
-    const result = (c: SaleClassification, seatsTaken: number | null): ShadowOverflow => ({
-      mode: "shadow",
+    const rules = { limit, freePlan: context.freePlan, overflowFeePercent: context.rate };
+    const result = (c: SaleClassification, seatsTaken: number | null): OverflowDecision => ({
+      mode: context.state,
       basis: c.basis,
       seat: c.seat,
       seatAfter: seatAfterSale(c.seat, false),
@@ -211,16 +263,61 @@ export function shadowMonth(now: Date): string {
 }
 
 /**
- * Counts a buyer turned away by a full tenant, in shadow mode: the overflow
- * demand a hard cap never shows as sales. Fire-and-forget at the call site,
- * so it never slows or fails the refusal.
+ * One tenant's overflow month (`overflowMonths/{YYYY-MM}`, Lagos time):
+ *
+ *  - `refusals`: brand-new buyers a hard cap turned away;
+ *  - `shadowSales`, `shadowCommissionKobo`: sales beyond the limit recorded
+ *    but not charged (shadow, suspended, hard cap), and what they would have
+ *    paid;
+ *  - `overflowSales`, `overflowCommissionKobo`: sales beyond the limit
+ *    charged at the overflow rate;
+ *  - `freshSales`: codes bought for somebody else, watched because one
+ *    account can buy for many (decision 1);
+ *  - `statementSentAt`: the monthly statement was sent for it.
+ *
+ * Written by fulfilment's bookkeeping transaction, which runs exactly once per
+ * sale, so the counters are exact. The notice, the statement and the
+ * superadmin view read these rather than every payment of the month.
+ */
+export function overflowMonthRef(tenantId: string, month: string) {
+  return adminDb.collection(TENANT_COLLECTIONS.overflowMonths(tenantId)).doc(month);
+}
+
+/** Adds one sale to its month's tally, inside fulfilment's bookkeeping transaction. */
+export function tallyOverflowSale(
+  tx: FirebaseFirestore.Transaction,
+  tenantId: string,
+  decision: OverflowDecision,
+  charged: boolean,
+  now: Date
+): void {
+  const counters: Record<string, unknown> = {};
+  if (decision.basis === "overflow") {
+    const kobo = decision.wouldBeCommissionKobo ?? 0;
+    if (charged) {
+      counters.overflowSales = FieldValue.increment(1);
+      counters.overflowCommissionKobo = FieldValue.increment(kobo);
+    } else {
+      counters.shadowSales = FieldValue.increment(1);
+      counters.shadowCommissionKobo = FieldValue.increment(kobo);
+    }
+  }
+  if (decision.intent === "fresh") counters.freshSales = FieldValue.increment(1);
+  if (Object.keys(counters).length === 0) return;
+  tx.set(overflowMonthRef(tenantId, shadowMonth(now)), { ...counters, updatedAt: now }, { merge: true });
+}
+
+/**
+ * Counts a buyer turned away by a full tenant: the overflow demand a hard cap
+ * never shows as sales. Fire-and-forget at the call site, so it never slows
+ * or fails the refusal.
  */
 export async function countShadowRefusal(tenantId: string, now: Date = new Date()): Promise<void> {
   try {
     const config = await getPlatformConfig();
     if (config.overflowBilling === "off") return;
     await adminDb
-      .collection(TENANT_COLLECTIONS.overflowShadow(tenantId))
+      .collection(TENANT_COLLECTIONS.overflowMonths(tenantId))
       .doc(shadowMonth(now))
       .set({ refusals: FieldValue.increment(1), updatedAt: now }, { merge: true });
   } catch (error) {

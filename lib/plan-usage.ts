@@ -27,6 +27,10 @@ import { planLimitCounted } from "@/lib/plan-resource-limit-check";
 import { getGenerationQuota } from "@/lib/voucher-generation";
 import { hasAddon } from "@/lib/entitlements";
 import { VOUCHER_GENERATION_ADDON } from "@/lib/addon-catalog";
+import { getTenantDocById } from "@/lib/tenant-cache";
+import { countSeatsTaken, resolveOverflowContext, type OverflowContext } from "@/lib/customer-seats";
+import { sellsBeyondLimit } from "@/lib/overflow";
+import { getPlatformConfig } from "@/lib/platform-config";
 import type { TenantUsage } from "@/lib/plan-change";
 import {
   PLAN_LIMIT_CATALOG,
@@ -66,6 +70,14 @@ export interface PlanUsageLine {
   /** Generated codes only. */
   credits?: number;
   cycleEnd?: string;
+  /**
+   * Customers only, for a tenant who sells beyond the limit (overflow billing
+   * live for them, or suspended). Then `used` is seats taken and `allowed` the
+   * limit they were told, because counting every active customer would show
+   * the ones sold to beyond the limit as a breach. `charging` false is the
+   * platform's suspension.
+   */
+  overflow?: { feePercent: number | null; charging: boolean };
 }
 
 export interface PlanUsage {
@@ -89,8 +101,46 @@ async function nextSeatFreesAt(tenantId: string, now: Date): Promise<string | nu
   return at ? new Date(at.getTime() + ACTIVE_CUSTOMER_WINDOW_DAYS * DAY_MS).toISOString() : null;
 }
 
-async function readCustomerLine(tenantId: string, allowed: number | null): Promise<PlanUsageLine> {
+/**
+ * Overflow billing for this tenant now, when they sell beyond the limit;
+ * otherwise null and the customer limit reads as it always has. One count,
+ * everywhere (gotcha 5 in the plan): the panel, the banner and the limit
+ * emails all come through here or `checkCustomerLimitNotice`.
+ */
+async function sellingBeyondLimit(tenantId: string, planId: string): Promise<OverflowContext | null> {
+  try {
+    // The switch first, from its cache: only while overflow is live or
+    // suspended does anyone sell beyond a limit, so only then is the tenant
+    // document read, on what is every admin page.
+    const { overflowBilling } = await getPlatformConfig();
+    if (overflowBilling !== "live" && overflowBilling !== "suspended") return null;
+    const [tenant, plan] = await Promise.all([getTenantDocById(tenantId), getBillingPlanById(planId)]);
+    if (!tenant) return null;
+    const context = await resolveOverflowContext({ tenant, billingPlan: plan });
+    return context && sellsBeyondLimit(context.state) ? context : null;
+  } catch (error) {
+    console.error(`[plan-usage] overflow state for ${tenantId} not resolved:`, error);
+    return null;
+  }
+}
+
+async function readCustomerLine(
+  tenantId: string,
+  allowed: number | null,
+  overflow: OverflowContext | null = null
+): Promise<PlanUsageLine> {
   const now = new Date();
+  if (overflow) {
+    const used = await countSeatsTaken(tenantId, now);
+    return {
+      key: "maxCustomers",
+      used,
+      allowed: overflow.limit,
+      state: planUsageState(used, overflow.limit, PLAN_LIMIT_CATALOG.maxCustomers.warnAt),
+      nextSeatFreesAt: null,
+      overflow: { feePercent: overflow.rate, charging: overflow.state === "live" },
+    };
+  }
   const used = await getActiveCustomerCount(tenantId, now);
   const state = planUsageState(used, allowed, PLAN_LIMIT_CATALOG.maxCustomers.warnAt);
   return {
@@ -117,7 +167,11 @@ export async function getCustomerUsage(
   const plan = planId ? await getBillingPlanById(planId) : null;
   if (!plan) return null;
   const allowed = plan.limits.maxCustomers;
-  return customerCache.get(`${tenantId}:${planId}`, () => readCustomerLine(tenantId, allowed));
+  const overflow = await sellingBeyondLimit(tenantId, plan.id);
+  // Keyed by the state too, so moving into or out of overflow shows at once.
+  return customerCache.get(`${tenantId}:${planId}:${overflow?.state ?? "cap"}`, () =>
+    readCustomerLine(tenantId, allowed, overflow)
+  );
 }
 
 /**
@@ -153,9 +207,11 @@ export async function getPlanUsage(
     };
   };
 
-  customerCache.invalidate(`${tenantId}:${planId}`);
+  const overflow = await sellingBeyondLimit(tenantId, plan.id);
+  const customerKey = `${tenantId}:${planId}:${overflow?.state ?? "cap"}`;
+  customerCache.invalidate(customerKey);
   const [customers, routers, locations, generated] = await Promise.all([
-    customerCache.get(`${tenantId}:${planId}`, () => readCustomerLine(tenantId, limits.maxCustomers)),
+    customerCache.get(customerKey, () => readCustomerLine(tenantId, limits.maxCustomers, overflow)),
     resource("maxRouters"),
     resource("maxLocations"),
     codes(),

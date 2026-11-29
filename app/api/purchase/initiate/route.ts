@@ -33,7 +33,7 @@ import {
 import { parsePurchaseIntent } from "@/lib/voucher-renewal";
 import { rateLimit } from "@/lib/rate-limit";
 import { runPrePurchaseHook } from "@/lib/decision-hooks";
-import { decideOverflow, seatHoldRef } from "@/lib/customer-seats";
+import { chargedCommission, decideOverflow, seatHoldRef } from "@/lib/customer-seats";
 
 const initiateSchema = z.object({
   tenantSlug: z.string().min(1),
@@ -166,6 +166,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Overflow billing: within the customer limit or beyond it, and a seat
+    // held if one is free. After the hook and the payee check, so a refused
+    // buyer never holds a seat, and before the split, because a live tenant's
+    // sale beyond the limit is split at the overflow rate (`chargedCommission`).
+    // Never throws: a failure is a sale at the plan rate (lib/customer-seats.ts).
+    const overflowDecision = eligibility.overflow
+      ? await decideOverflow({
+          tenantId: tenant.id,
+          context: eligibility.overflow,
+          customer: eligibility.customer,
+          uid: purchaser.uid,
+          priceKobo: plan.price,
+          intent,
+        })
+      : null;
+    const commission = chargedCommission(overflowDecision, tenant.platformFeePercent);
+
     const platformConfig = await getPlatformConfig();
     const feeKobo = estimateProcessingFee(plan.price, platformConfig.processingFeePassthrough);
     const amount = plan.price + feeKobo;
@@ -174,7 +191,7 @@ export async function POST(request: NextRequest) {
       amountKobo: amount,
       priceKobo: plan.price,
       feeKobo,
-      platformFeePercent: tenant.platformFeePercent,
+      platformFeePercent: commission.platformFeePercent,
       bearer,
       payeeReference: tenant.knomadPayeeReference,
     });
@@ -182,19 +199,6 @@ export async function POST(request: NextRequest) {
     const deviceMac = validation.data.deviceMac ?? null;
     const deviceIp = validation.data.deviceIp ?? null;
     const reference = mintPurchaseReference();
-
-    // Overflow billing, in shadow: within the customer limit or beyond it, and
-    // a seat held if one is free. Recorded only; the split above is unchanged.
-    // Last before the record, so a refused or hooked-out buyer never holds a
-    // seat. Never throws (lib/customer-seats.ts).
-    const shadowOverflow = await decideOverflow({
-      tenantId: tenant.id,
-      billingPlan: eligibility.billingPlan,
-      customer: eligibility.customer,
-      uid: purchaser.uid,
-      priceKobo: plan.price,
-      intent,
-    });
 
     // Written before the charge exists: a charge that later arrives for this reference
     // is checked against this, and a charge for any other reference has no record at all.
@@ -212,11 +216,11 @@ export async function POST(request: NextRequest) {
       priceKobo: plan.price,
       feeKobo,
       platformShareKobo: division?.platformShareKobo ?? null,
-      // The rate the split above was worked out at. Fulfilment holds the
-      // sale to it, so a plan change while the buyer pays is not a mismatch.
-      platformFeePercent: tenant.platformFeePercent,
-      commissionBasis: "plan",
-      shadowOverflow,
+      // The rate the split above was worked out at, and why. Fulfilment holds
+      // the sale to it, so a plan change while the buyer pays is not a mismatch.
+      platformFeePercent: commission.platformFeePercent,
+      commissionBasis: commission.commissionBasis,
+      overflowDecision,
       currency: "NGN",
       payeeReference: division ? tenant.knomadPayeeReference : null,
       bearer,
@@ -249,7 +253,7 @@ export async function POST(request: NextRequest) {
       // Nothing can be paid without a checkout, so the orphaned record is harmless and
       // ages out with the rest. A seat held for it is given back now rather than
       // in half an hour, so it cannot push the next buyer beyond the limit.
-      if (shadowOverflow?.seat === "take") {
+      if (overflowDecision?.seat === "take") {
         await seatHoldRef(tenant.id, purchaser.uid).delete().catch(() => undefined);
       }
       console.error(

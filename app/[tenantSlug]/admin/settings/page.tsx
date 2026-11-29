@@ -26,6 +26,7 @@ import { ScheduledPlanChangeNotice } from "@/components/tenant/scheduled-plan-ch
 import { OverflowChoice } from "@/components/tenant/overflow-choice";
 import { getTenantDocById } from "@/lib/tenant-cache";
 import { parseOverflowTerms, startsAtIfAhead } from "@/lib/overflow";
+import { getOverflowMonthSummary } from "@/lib/overflow-statement";
 import { PlanUsagePanel } from "@/components/tenant/plan-usage-panel";
 import { getPlanUsage } from "@/lib/plan-usage";
 
@@ -72,6 +73,11 @@ export default async function TenantSettingsPage({
   // from the raw document: `Tenant` is parsed and drops fields it does not
   // list. Null until the notice has gone out, and then the choice shows.
   const overflowTerms = parseOverflowTerms((await getTenantDocById(tenant.id))?.overflow);
+
+  // This month's sales beyond the limit against the next plan up, for a
+  // tenant charged overflow this month (lib/overflow-statement.ts says the
+  // same once the month is over).
+  const overflowMonth = overflowTerms ? await getOverflowMonthSummary(tenant.id, tenant.planId) : null;
 
   // Decides whether the branding controls are live or point at changing
   // plan. The route refuses a save without it regardless.
@@ -226,6 +232,13 @@ export default async function TenantSettingsPage({
               startsAt={startsAtIfAhead(overflowTerms)?.toISOString() ?? null}
               canManage={isOwner}
             />
+          )}
+          {overflowMonth && (
+            <p className="text-xs text-muted-foreground sm:col-span-3">
+              This month, {overflowMonth.sales} {overflowMonth.sales === 1 ? "sale" : "sales"} came from
+              customers beyond your limit, {formatNaira(overflowMonth.commissionKobo)} to OgaWiFi.{" "}
+              {overflowMonth.upgradeNote}
+            </p>
           )}
           {planFee?.scheduledChange && (
             <ScheduledPlanChangeNotice

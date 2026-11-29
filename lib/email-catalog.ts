@@ -507,6 +507,26 @@ export const EMAIL_CATALOG = [
     ],
   },
   {
+    key: "owner.overflow_approaching",
+    name: "Approaching the customer limit (overflow)",
+    audience: "owner",
+    description:
+      "For a tenant who sells beyond their customer limit: they are at 80% of it. The hard-cap version says new customers will be turned away, which would be false here, so this one says what happens instead. Same once-per-crossing stamp (lib/customer-limit-notice.ts).",
+    trigger: "A sale by a customer not already counted, for a tenant with overflow billing live or suspended",
+    status: "wired",
+    variables: ["owner_email", "business_name", "subscription_plan", "current_count", "limit_value", "overflow_note", "settings_url"],
+  },
+  {
+    key: "owner.overflow_reached",
+    name: "Customer limit reached (overflow)",
+    audience: "owner",
+    description:
+      "For a tenant who sells beyond their customer limit: they have reached it, and new customers are now sold to at the overflow rate rather than turned away. No three-day reminder follows, because nobody is being turned away.",
+    trigger: "A sale by a customer not already counted, for a tenant with overflow billing live or suspended",
+    status: "wired",
+    variables: ["owner_email", "business_name", "subscription_plan", "current_count", "limit_value", "overflow_note", "settings_url"],
+  },
+  {
     key: "owner.overflow_statement",
     name: "Monthly overflow statement",
     audience: "owner",

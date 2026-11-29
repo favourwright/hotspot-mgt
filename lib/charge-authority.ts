@@ -72,11 +72,12 @@ export function pendingMismatch(
 }
 
 /**
- * Why a sale's commission rate is what it is. Only `plan` exists today: the
- * tenant's own `platformFeePercent`. Stored per sale so that a later basis
- * (overflow, docs/plans/overflow-billing.md) is a value, not a recomputation.
+ * Why a sale's commission rate is what it is: `plan` is the tenant's own
+ * `platformFeePercent`; `overflow` a sale to a customer beyond the customer
+ * limit, at the tenant's overflow rate (docs/plans/overflow-billing.md).
+ * Stored per sale, so it is a value, never a recomputation.
  */
-export type CommissionBasis = "plan";
+export type CommissionBasis = "plan" | "overflow";
 
 /**
  * The commission terms a sale is held to: the ones written on its checkout

@@ -745,6 +745,34 @@ const DEFS: Def[] = [
     button: { label: "Choose in your settings", url: "{{settings_url}}" },
   },
   {
+    key: "owner.overflow_approaching",
+    subject: "{{business_name}} is close to its customer limit",
+    preheader: "{{current_count}} of {{limit_value}} customers this month.",
+    heading: "Close to your limit",
+    lead: `${EM("business_name")} has {{current_count}} of its {{limit_value}} customers on the ${EM("subscription_plan")} plan.`,
+    blocks: [
+      { kind: "callout", tone: "normal", text: "{{overflow_note}}" },
+      { kind: "rows", title: "Your limit", rows: [["Customers", "{{current_count}} of {{limit_value}}"], ["Plan", "{{subscription_plan}}"]] },
+    ],
+    button: { label: "View billing", url: "{{settings_url}}" },
+  },
+  {
+    key: "owner.overflow_reached",
+    subject: "{{business_name}} has reached its customer limit",
+    preheader: "New customers can still buy.",
+    heading: "You&rsquo;ve reached your limit",
+    lead: `${EM("business_name")} has reached the {{limit_value}} customers on the ${EM("subscription_plan")} plan.`,
+    blocks: [
+      { kind: "callout", tone: "normal", text: "{{overflow_note}}" },
+      {
+        kind: "callout",
+        tone: "normal",
+        text: "You chose to keep selling past your limit. You can stop taking new customers beyond it, or move to a bigger plan, from your settings.",
+      },
+    ],
+    button: { label: "View billing", url: "{{settings_url}}" },
+  },
+  {
     key: "owner.overflow_statement",
     subject: "Your sales beyond your customer limit in {{month}}",
     preheader: "{{overflow_sales}} sales from customers beyond your limit, {{overflow_amount}} to OgaWiFi.",

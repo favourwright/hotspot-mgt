@@ -1,0 +1,92 @@
+/**
+ * The monthly overflow statement (`owner.overflow_statement`): last month's
+ * sales beyond the customer limit, what went to the platform, and how that
+ * compares with the next plan up. The answer to "why was I charged" before
+ * anyone asks (docs/plans/overflow-billing.md, phase 4).
+ *
+ * Run from the daily `plan-fee-due` cron, not a job of its own: a missed day
+ * costs nothing, because it sends for last month whenever it has not yet, and
+ * there is no new job to register on cron-job.org. Read from the month's
+ * tally (`overflowMonths`), claimed in a transaction before sending
+ * (`statementSentAt`), so it goes once per tenant per month however many
+ * runs overlap.
+ */
+
+import { adminDb } from "@/lib/firebase-admin";
+import { COLLECTIONS } from "@/lib/firebase-collections";
+import { getAllBillingPlans, getBillingPlanById } from "@/lib/billing-plans";
+import { overflowMonthRef } from "@/lib/customer-seats";
+import { notifyOverflowStatement } from "@/lib/notifications";
+import { lagosMonths, monthLabel, nextPlanUp, parseOverflowTerms, upgradeNote } from "@/lib/overflow";
+
+/**
+ * This month so far, for the settings card: null with no overflow sales yet.
+ * The upgrade sentence is the statement's, so the two never disagree.
+ */
+export async function getOverflowMonthSummary(
+  tenantId: string,
+  planId: string | null | undefined,
+  now: Date = new Date()
+): Promise<{ sales: number; commissionKobo: number; upgradeNote: string } | null> {
+  try {
+    const tally = (await overflowMonthRef(tenantId, lagosMonths(now).current).get()).data();
+    const sales = Number(tally?.overflowSales ?? 0);
+    if (sales <= 0) return null;
+    const commissionKobo = Number(tally?.overflowCommissionKobo ?? 0);
+    const plan = planId ? await getBillingPlanById(planId) : null;
+    const next = plan ? nextPlanUp(await getAllBillingPlans({ activeOnly: true }), plan) : null;
+    return {
+      sales,
+      commissionKobo,
+      upgradeNote: upgradeNote({
+        overflowCommissionKobo: commissionKobo,
+        next: next && plan ? { name: next.name, monthlyFee: next.monthlyFee, extraFeeKobo: next.monthlyFee - plan.monthlyFee } : null,
+      }),
+    };
+  } catch (error) {
+    console.error(`[overflow] month summary for ${tenantId} not read:`, error);
+    return null;
+  }
+}
+
+export async function sendDueOverflowStatements(now: Date, errors: string[]): Promise<number> {
+  const month = lagosMonths(now).previous;
+  const tenants = await adminDb.collection(COLLECTIONS.TENANTS).get();
+  const plans = await getAllBillingPlans({ activeOnly: true });
+  let sent = 0;
+
+  for (const doc of tenants.docs) {
+    const t = doc.data();
+    const terms = parseOverflowTerms(t.overflow);
+    // Only tenants who were ever given terms can have been charged.
+    if (!terms) continue;
+    try {
+      const ref = overflowMonthRef(doc.id, month);
+      const claimed = await adminDb.runTransaction(async (tx) => {
+        const tally = (await tx.get(ref)).data();
+        if (!tally || Number(tally.overflowSales ?? 0) <= 0 || tally.statementSentAt) return null;
+        tx.update(ref, { statementSentAt: now });
+        return { sales: Number(tally.overflowSales), commissionKobo: Number(tally.overflowCommissionKobo ?? 0) };
+      });
+      if (!claimed) continue;
+
+      const plan = t.planId ? await getBillingPlanById(t.planId) : null;
+      const next = plan ? nextPlanUp(plans, plan) : null;
+      await notifyOverflowStatement({
+        tenantId: doc.id,
+        monthLabel: monthLabel(month),
+        overflowSales: claimed.sales,
+        commissionKobo: claimed.commissionKobo,
+        feePercent: terms.feePercent ?? 0,
+        upgradeNote: upgradeNote({
+          overflowCommissionKobo: claimed.commissionKobo,
+          next: next && plan ? { name: next.name, monthlyFee: next.monthlyFee, extraFeeKobo: next.monthlyFee - plan.monthlyFee } : null,
+        }),
+      });
+      sent++;
+    } catch (error) {
+      errors.push(`overflow statement ${doc.id}: ${String(error)}`);
+    }
+  }
+  return sent;
+}

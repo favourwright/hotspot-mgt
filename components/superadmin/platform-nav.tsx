@@ -1,6 +1,6 @@
 "use client";
 
-import { Blocks, Building2, ChartColumn, CircleAlert, CreditCard, LayoutDashboard, Mail, MessageSquareText, Settings, Tags, Ticket } from "lucide-react";
+import { Blocks, Building2, ChartColumn, CircleAlert, CreditCard, LayoutDashboard, Mail, MessageSquareText, Settings, Tags, Ticket, Users } from "lucide-react";
 
 import { useAuth } from "@/providers/auth-provider";
 import { LogoMark } from "@/components/system/logo-mark";
@@ -25,6 +25,7 @@ export function SuperAdminNav() {
   // already uses for Help.
   const overflow: NavItem[] = [
     { label: "Payment reviews", href: "/superadmin/payment-reviews", icon: CircleAlert },
+    { label: "Overflow billing", href: "/superadmin/overflow", icon: Users },
     { label: "Addons", href: "/superadmin/addons", icon: Blocks },
     { label: "Promo codes", href: "/superadmin/coupons", icon: Ticket },
     { label: "Emails", href: "/superadmin/emails", icon: Mail },

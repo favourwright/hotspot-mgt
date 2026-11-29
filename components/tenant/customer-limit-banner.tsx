@@ -4,7 +4,7 @@ import { Ban, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { tenantHref } from "@/lib/tenant-url";
 import { formatDay } from "@/lib/utils";
-import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
+import { CUSTOMER_OVERFLOW, PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
 import type { PlanUsageLine } from "@/lib/plan-usage";
 import { generatedCodesNote, type GenerationOption } from "@/lib/overflow";
 
@@ -46,6 +46,24 @@ export function CustomerLimitBanner({
   const frees = line.nextSeatFreesAt
     ? ` The next seat frees on ${formatDay(line.nextSeatFreesAt)}.`
     : "";
+
+  // Selling beyond the limit: nobody is turned away, so the notice says what
+  // happens instead, and only once they are at it (lib/plan-limit-catalog.ts).
+  if (line.overflow) {
+    if (line.state !== "at" && line.state !== "over") return null;
+    return (
+      <Alert>
+        <TriangleAlert className="h-4 w-4" />
+        <AlertDescription>
+          You are at your limit of {line.allowed} {noun}
+          {plan}. {CUSTOMER_OVERFLOW.atLimit(line.overflow.feePercent, line.overflow.charging)}{" "}
+          <Link href={usageHref} className="underline">
+            Upgrade or view usage
+          </Link>
+        </AlertDescription>
+      </Alert>
+    );
+  }
 
   if (line.state === "approaching") {
     const left = line.allowed - line.used;

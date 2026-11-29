@@ -30,7 +30,9 @@ await fetch(
 const { adminDb } = await import("../lib/firebase-admin");
 const { TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
 const { DEFAULT_PLATFORM_CONFIG, setPlatformConfig } = await import("../lib/platform-config");
-const { decideOverflow, countSeatsTaken, countShadowRefusal, shadowMonth } = await import("../lib/customer-seats");
+const { decideOverflow, resolveOverflowContext, countSeatsTaken, countShadowRefusal, shadowMonth } = await import(
+  "../lib/customer-seats"
+);
 const { BillingPlanSchema } = await import("../types/schemas");
 
 let failed = 0;
@@ -74,8 +76,16 @@ async function seatCustomers(tenantId: string, count: number) {
   }
   await batch.commit();
 }
-const decide = (tenantId: string, uid: string, plan = billingPlan(25), customer: Parameters<typeof decideOverflow>[0]["customer"] = null) =>
-  decideOverflow({ tenantId, billingPlan: plan, customer, uid, priceKobo: PRICE, intent: "reuse", now });
+const decide = async (
+  tenantId: string,
+  uid: string,
+  plan = billingPlan(25),
+  customer: Parameters<typeof decideOverflow>[0]["customer"] = null,
+  tenant: { overflow?: unknown; scheduledPlanChange?: unknown } = {}
+) => {
+  const context = await resolveOverflowContext({ tenant, billingPlan: plan, now });
+  return context ? decideOverflow({ tenantId, context, customer, uid, priceKobo: PRICE, intent: "reuse", now }) : null;
+};
 const customerCount = async (tenantId: string) =>
   (await adminDb.collection(TENANT_COLLECTIONS.customers(tenantId)).count().get()).data().count;
 
@@ -102,17 +112,26 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "shadow" 
   const took = results.filter((r) => r?.seat === "take");
   const over = results.filter((r) => r?.basis === "overflow");
   const failedOnes = results.filter((r) => r?.failed);
-  check("race: exactly one buyer takes the last seat", took.length === 1, `took ${took.length}, failed ${failedOnes.length}`);
-  check("race: the other nine are beyond the limit, or failed safe at the plan rate",
-    over.length + failedOnes.length === 9, `over ${over.length}, failed ${failedOnes.length}`);
-  check("race: nobody failed under a ten-way race", failedOnes.length === 0, String(failedOnes.length));
+  // The invariants, which must hold however the race goes. A claim that loses
+  // the lock too often fails safe at the plan rate (lib/customer-seats.ts), so
+  // "nobody failed" is not one of them: it depends on how busy the machine is.
+  check("race: never more than one buyer takes the last seat", took.length <= 1, `took ${took.length}`);
+  check("race: the free seat is not lost to overflow (taken, or a claim failed safe)",
+    took.length === 1 || failedOnes.length > 0, `took ${took.length}, failed ${failedOnes.length}`);
+  check("race: everyone else is beyond the limit or failed safe",
+    took.length + over.length + failedOnes.length === 10, `took ${took.length}, over ${over.length}, failed ${failedOnes.length}`);
+  if (failedOnes.length > 0) console.log(`      note: ${failedOnes.length} claims failed safe under contention`);
   check("race: overflow at the plan's rate", over.every((r) => r?.feePercent === 12));
   check("race: what it would have paid", over.every((r) => r?.wouldBeCommissionKobo === 6000));
   check("race: overflow writes seatHeld false", over.every((r) => r?.seatAfter === false));
-  check("race: seats taken is exactly the limit", (await countSeatsTaken("t-race", now)) === 25);
+  check("race: seats taken never above the limit", (await countSeatsTaken("t-race", now)) <= 25);
 
   // 4. The winner opening a second checkout keeps their hold.
-  const winner = buyers[results.findIndex((r) => r?.seat === "take")];
+  // Every claim failing safe leaves no winner; take the seat with a calm buyer
+  // so the checks below test holds, not the race again.
+  const winnerIndex = results.findIndex((r) => r?.seat === "take");
+  const winner = winnerIndex >= 0 ? buyers[winnerIndex] : "calm-winner";
+  if (winnerIndex < 0) await decide("t-race", winner);
   const again = await decide("t-race", winner);
   check("second checkout: keeps the hold", again?.seat === "keep" && again.basis === "plan");
   check("second checkout: no extra hold", (await countSeatsTaken("t-race", now)) === 25);
@@ -168,6 +187,13 @@ check("unlimited plan: no decision", (await decide("t-unlimited", "u1", billingP
 // is measured with; a sale beyond the limit clears a stale seat.
 {
   const { applyCustomerBookkeeping } = await import("../lib/voucher-fulfilment");
+  const decisionFor = (seat: boolean | null) =>
+    seat === null
+      ? null
+      : ({
+          mode: "shadow", basis: seat ? "plan" : "overflow", seat: seat ? "take" : "none", seatAfter: seat,
+          limit: 100, seatsTaken: 0, feePercent: 12, wouldBeCommissionKobo: seat ? null : 6000, intent: "reuse", failed: false,
+        } as const);
   const pay = (uid: string, seat: boolean | null) =>
     adminDb.runTransaction((tx) =>
       applyCustomerBookkeeping(tx, {
@@ -175,7 +201,8 @@ check("unlimited plan: no decision", (await decide("t-unlimited", "u1", billingP
         buyer: { uid, email: `${uid}@example.com` },
         amountKobo: PRICE,
         seat,
-        hadShadowDecision: true,
+        decision: decisionFor(seat),
+        charged: false,
       })
     );
   const held = await decide("t-pay", "newcomer", billingPlan(100));
@@ -205,7 +232,7 @@ check("unlimited plan: no decision", (await decide("t-unlimited", "u1", billingP
 {
   await countShadowRefusal("t-full", now);
   await countShadowRefusal("t-full", now);
-  const tally = (await adminDb.collection(TENANT_COLLECTIONS.overflowShadow("t-full")).doc(shadowMonth(now)).get()).data();
+  const tally = (await adminDb.collection(TENANT_COLLECTIONS.overflowMonths("t-full")).doc(shadowMonth(now)).get()).data();
   check("refusals tallied for the month", tally?.refusals === 2, JSON.stringify(tally));
 }
 

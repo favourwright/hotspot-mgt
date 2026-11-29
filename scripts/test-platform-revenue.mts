@@ -57,6 +57,13 @@ check("credit grant: no gateway fee", grant.feeKobo, 0);
 check("credit grant: recorded by hand", grant.method, "manual");
 
 const sale = { reference: "hs_1", tenantId: "t1", amountKobo: 50750, paidAt };
+// A sale beyond the customer limit at the overflow rate is its own kind, so it
+// can be reported and reconciled on its own (docs/plans/overflow-billing.md).
+const overflowSale = commissionRevenue({ ...sale, hasSplit: true, platformShareKobo: 6000, commissionBasis: "overflow" });
+check("overflow sale: commission source", overflowSale?.source, "commission");
+check("overflow sale: its own kind", overflowSale?.kind, "overflow");
+check("overflow sale: the platform's share", overflowSale?.amountKobo, 6000);
+check("plan-rate sale: still split", commissionRevenue({ ...sale, hasSplit: true, platformShareKobo: 5000, commissionBasis: "plan" })?.kind, "split");
 check("commission: split, the platform's side", commissionRevenue({ ...sale, hasSplit: true, platformShareKobo: 5000 })?.amountKobo, 5000);
 check("commission: unsplit, the whole sale", commissionRevenue({ ...sale, hasSplit: false, platformShareKobo: null })?.amountKobo, 50750);
 check("commission: split unknown, no entry rather than a zero", commissionRevenue({ ...sale, hasSplit: true, platformShareKobo: null }), null);

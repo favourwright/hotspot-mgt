@@ -464,6 +464,14 @@ function TransactionsTable({ payments }: { payments: Payment[] }) {
                   ? "N/A"
                   : formatNaira(payment.platformShareKobo)
                 : "-"}
+              {/* A sale to a customer beyond the customer limit, at the
+                  overflow rate (docs/plans/overflow-billing.md): said here so
+                  a bigger cut on the same voucher never reads as an error. */}
+              {payment.commissionBasis === "overflow" && (
+                <Badge variant="secondary" className="ml-2" title="A customer beyond your customer limit, at your overflow rate">
+                  Beyond limit
+                </Badge>
+              )}
             </TableCell>
           </TableRow>
         ))}

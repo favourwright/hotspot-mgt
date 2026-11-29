@@ -72,7 +72,7 @@ interface World {
   superseded: string[];
   payments: Map<string, Record<string, unknown>>;
   /** platformRevenue, by entry id. */
-  revenue: Map<string, { amountKobo: number; source: string }>;
+  revenue: Map<string, { amountKobo: number; source: string; kind?: string }>;
   emails: string[];
   events: number;
   /** Whether the buyer's device already has a session; null is a failed lookup. */
@@ -187,7 +187,13 @@ function depsFor(world: World, crashAt: number | null) {
       // together, so they are one step here and cannot be split by a crash.
       const id = world.ledger.reference;
       if (!world.payments.has(id)) world.payments.set(id, data);
-      if (revenue) world.revenue.set(revenue.id, { amountKobo: revenue.entry.amountKobo, source: revenue.entry.source });
+      if (revenue) {
+        world.revenue.set(revenue.id, {
+          amountKobo: revenue.entry.amountKobo,
+          source: revenue.entry.source,
+          kind: revenue.entry.kind,
+        });
+      }
     },
     notify: {
       voucherPending: async () => { step(); world.emails.push("pending"); },
@@ -505,17 +511,28 @@ await crashEverywhere("router document gone", MINT, { status: "failed", emails: 
     limit: 25, seatsTaken: 25, feePercent: 12, wouldBeCommissionKobo: 6000, intent: "reuse" as const, failed: false,
   };
   const world = freshWorld(MINT, (w) => {
-    w.ledger.shadowOverflow = decision;
+    w.ledger.overflowDecision = decision;
     w.ledger.seat = false;
   });
   await runFulfilment(structuredClone(world.ledger), depsFor(world, null).deps, { firstAttempt: true });
-  const recorded = world.payments.get(world.ledger.reference)?.shadowOverflow as typeof decision | undefined;
+  const recorded = world.payments.get(world.ledger.reference)?.overflowDecision as typeof decision | undefined;
   check("shadow overflow: recorded on the payment", recorded?.wouldBeCommissionKobo, 6000);
   check("shadow overflow: the split is untouched", world.payments.get(world.ledger.reference)?.platformShareKobo, 5000);
 
   const none = freshWorld(MINT);
   await runFulfilment(structuredClone(none.ledger), depsFor(none, null).deps, { firstAttempt: true });
-  check("no shadow decision: payment says null", none.payments.get(none.ledger.reference)?.shadowOverflow === null, true);
+  check("no shadow decision: payment says null", none.payments.get(none.ledger.reference)?.overflowDecision === null, true);
+}
+
+{
+  // A sale charged at the overflow rate is recorded as such on the ledger.
+  const world = freshWorld(MINT, (w) => {
+    w.ledger.payment.commissionBasis = "overflow";
+    w.ledger.payment.platformFeePercent = 12;
+  });
+  await runFulfilment(structuredClone(world.ledger), depsFor(world, null).deps, { firstAttempt: true });
+  check("overflow sale: revenue entry of kind overflow", world.revenue.get(`sale_${world.ledger.reference}`)?.kind, "overflow");
+  check("overflow sale: payment says why", world.payments.get(world.ledger.reference)?.commissionBasis, "overflow");
 }
 
 console.log(`\n${total - failed}/${total} passed`);

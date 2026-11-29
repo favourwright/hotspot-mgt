@@ -31,6 +31,7 @@ export function PlatformConfigClient({
 }: PlatformConfigClientProps) {
   const [config, setConfig] = useState(initialConfig)
   const [saving, setSaving] = useState(false)
+  const [confirmLive, setConfirmLive] = useState(false)
   const [error, setError] = useState("")
 
   const updateWireguard = (field: string, value: string) => {
@@ -458,28 +459,64 @@ export function PlatformConfigClient({
             </SurfaceCardDescription>
           </SurfaceCardHeader>
           <SurfaceCardContent className="flex-1 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <Label>Shadow mode</Label>
-                <p className="text-xs text-muted-foreground">
-                  {config.overflowBilling === "shadow"
-                    ? "On. Each sale is recorded as within the limit or beyond it."
-                    : "Off. Nothing about seats is read or written."}
-                </p>
-              </div>
-              <Switch
-                checked={config.overflowBilling === "shadow"}
-                onCheckedChange={(checked) =>
-                  setConfig((prev) => ({ ...prev, overflowBilling: checked ? "shadow" : "off" }))
-                }
-              />
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  ["off", "Off"],
+                  ["shadow", "Recording"],
+                  ["live", "Charging"],
+                  ["suspended", "Suspended"],
+                ] as const
+              ).map(([value, label]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  scale="sm"
+                  tone={config.overflowBilling === value ? "action" : "raised"}
+                  onClick={() => {
+                    // Charging takes money: confirmed in place before it is chosen.
+                    if (value === "live" && config.overflowBilling !== "live") {
+                      setConfirmLive(true)
+                      return
+                    }
+                    setConfirmLive(false)
+                    setConfig((prev) => ({ ...prev, overflowBilling: value }))
+                  }}
+                >
+                  {label}
+                </Button>
+              ))}
             </div>
+            {confirmLive && (
+              <Alert>
+                <AlertDescription className="space-y-2">
+                  <span className="block">
+                    Charging starts the overflow fee for every business whose start date has passed and
+                    who did not choose the hard cap. It applies once you save.
+                  </span>
+                  <Button
+                    type="button"
+                    scale="sm"
+                    tone="action"
+                    onClick={() => {
+                      setConfirmLive(false)
+                      setConfig((prev) => ({ ...prev, overflowBilling: "live" }))
+                    }}
+                  >
+                    Yes, start charging
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
             <p className="text-xs text-muted-foreground">
-              Nothing is charged in shadow mode, and the customer limit still
-              turns new customers away exactly as before. It records what each
-              sale would have paid at its plan&apos;s overflow fee, and counts the
-              buyers a full business turned away. Run `npm run seats:backfill`
-              before switching it on.
+              {config.overflowBilling === "off"
+                ? "Nothing about seats is read or written."
+                : config.overflowBilling === "shadow"
+                  ? "Every sale is recorded as within the limit or beyond it, with what it would have paid. Nothing is charged, and full businesses still turn new customers away."
+                  : config.overflowBilling === "live"
+                    ? "Businesses past their start date, who did not choose the hard cap, sell to customers beyond their limit at their overflow fee. Everyone else is recorded only."
+                    : "Charging is paused: businesses who were selling beyond their limit keep doing so, at their usual rate. Nobody is turned back into a hard cap."}{" "}
+              Run `npm run seats:backfill` before first leaving Off. Notices are sent from Overflow billing.
             </p>
           </SurfaceCardContent>
         </SurfaceCard>

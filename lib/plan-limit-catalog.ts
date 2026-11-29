@@ -185,3 +185,22 @@ export function planUsageState(
 export function needsAttention(state: PlanUsageState): boolean {
   return state === "approaching" || state === "at" || state === "over";
 }
+
+/**
+ * The customer limit's wording for a tenant who sells beyond it (overflow
+ * billing live for them, or suspended: docs/plans/overflow-billing.md). The
+ * hard-cap wording above ("turned away") would be false for them. `charging`
+ * false is the platform's suspension: they still sell, at the plan rate.
+ */
+export const CUSTOMER_OVERFLOW = {
+  atLimit: (feePercent: number | null, charging: boolean): string =>
+    charging && feePercent !== null
+      ? `New customers can still buy. ${feePercent}% of each of their sales goes to OgaWiFi while you are over your limit.`
+      : "New customers can still buy. The overflow fee is paused, so their sales are at your usual rate.",
+  approaching: (left: number, feePercent: number | null, charging: boolean): string =>
+    charging && feePercent !== null
+      ? `After ${left} more new ${left === 1 ? "customer" : "customers"}, new customers can still buy, with ${feePercent}% of their sales going to OgaWiFi.`
+      : `After ${left} more new ${left === 1 ? "customer" : "customers"}, new customers can still buy.`,
+  whileOver: (allowed: number, feePercent: number): string =>
+    `Customers you already have keep buying as normal. While more than ${allowed} have bought in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days, new customers can still buy, with ${feePercent}% of their sales going to OgaWiFi.`,
+};
