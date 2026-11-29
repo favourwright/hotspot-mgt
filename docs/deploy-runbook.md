@@ -377,8 +377,8 @@ cannot finish the job. → `docs/auth-and-security.md`
 
 Overflow billing (`docs/billing-and-payments.md`, "Overflow billing") ships in one
 deploy and is rolled out afterwards by switches, in this order. **Each step waits for the
-one before it to look right.** Nothing here charges anyone until step 9, and even then
-only tenants whose own start date has passed.
+one before it to look right.** Nothing here charges anyone until step 9, and then only
+tenants who have been sent the notice: it starts overflow for them at once.
 
 What changes on deploy day with no switch: plan changes charge an upgrade the
 difference for paid time left and book a cheaper plan for when it runs out, and each sale
@@ -404,14 +404,14 @@ upgrades, book downgrades" at `/superadmin/config`: new requests move at once as
    `owner.overflow_notice`, `owner.overflow_statement`, `owner.overflow_approaching` and
    `owner.overflow_reached`.
 7. **Your own business first.** Send the notice to an internal tenant from
-   `/superadmin/overflow`, set its start date to now in Firestore if you do not want to
-   wait 30 days, and buy past its limit with real money: check the split, the ledger, the
+   `/superadmin/overflow`, and buy past its limit with real money: check the split, the ledger, the
    "Beyond limit" badge and `npm run overflow:reconcile`.
-8. **The notice.** Preview it for every eligible business at `/superadmin/overflow`, read
-   what each will be told, and send. Their start dates are 30 days away.
-9. **Charging.** Set Overflow billing to **Charging**. It charges nobody before their own
-   start date. Run `npm run overflow:reconcile` daily (it exits 1 on any disagreement),
-   and check `/superadmin/overflow`.
+8. **Charging.** Set Overflow billing to **Charging**. It charges nobody yet: no business
+   has terms until it is sent the notice.
+9. **The notice.** Preview it for every eligible business at `/superadmin/overflow`, read
+   what each will be told, and send. Overflow starts for each business the moment its
+   notice goes, and the email says so. From then, run `npm run overflow:reconcile` daily
+   (it exits 1 on any disagreement), and check `/superadmin/overflow`.
 
 To stop charging at any point: **Suspended**, never Off. Suspended keeps everyone who was
 selling beyond their limit selling, at their usual rate; Off would turn them back into a

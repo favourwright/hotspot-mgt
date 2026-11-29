@@ -1,12 +1,12 @@
 /**
- * The overflow notice: telling one tenant that, from a date
- * `OVERFLOW_NOTICE_DAYS` ahead, customers beyond their limit can buy instead
+ * The overflow notice: telling one tenant that, from now, customers beyond
+ * their limit can buy instead
  * of being turned away (docs/billing-and-payments.md, "Overflow billing").
  *
  * Sending it is what gives a tenant terms (`Tenant.overflow`): their plan's
  * overflow rate and customer limit as of today, "keep selling" as the default
- * (overflow decision D2: on by default after notice, with an opt-out), and the start
- * date. Logged as source "notice". The email carries their own numbers from
+ * (overflow decision D2: on from the notice, with an opt-out at any time), and a
+ * start date of now. Logged as source "notice". The email carries their own numbers from
  * the shadow phase (`overflowMonths`), so the choice is made on their data.
  *
  * Once only: a tenant who already has terms is left alone. A dry run returns
@@ -22,15 +22,12 @@ import { notifyOverflowNotice } from "@/lib/notifications";
 import {
   lagosMonths,
   nextPlanUp,
-  OVERFLOW_NOTICE_DAYS,
   OVERFLOW_TERMS_VERSION,
   parseOverflowTerms,
   shadowSummaryNote,
   upgradeNote,
   type TenantOverflowTerms,
 } from "@/lib/overflow";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type NoticeOutcome =
   | { status: "sent" | "preview"; terms: TenantOverflowTerms; shadowSummary: string; upgradeNote: string }
@@ -63,7 +60,9 @@ export async function sendOverflowNotice(input: {
     feePercent: plan.overflowFeePercent,
     maxCustomers: plan.limits.maxCustomers,
     termsVersion: OVERFLOW_TERMS_VERSION,
-    startsAt: new Date(now.getTime() + OVERFLOW_NOTICE_DAYS * DAY_MS),
+    // From now: the notice informs, and overflow starts with it (decision D2).
+    // The tenant can choose the hard cap at any time from Settings.
+    startsAt: now,
   };
 
   // Their numbers since the start of last month, from the shadow tallies.

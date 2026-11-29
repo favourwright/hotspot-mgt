@@ -220,7 +220,7 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   const startsAt = t.overflow?.startsAt?.toDate?.() as Date | undefined;
   check("notice: sent", sent.status === "sent");
   check("notice: on by default, at the plan's rate", t.overflow?.mode === "overflow" && t.overflow?.feePercent === 15);
-  check("notice: starts 30 days on", startsAt !== undefined && Math.round((startsAt.getTime() - now.getTime()) / DAY) === 30);
+  check("notice: starts at once", startsAt !== undefined && startsAt.getTime() === now.getTime());
   const log = (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog("to-tell")).get()).docs.map((d) => d.data());
   check("notice: logged as the notice, by the admin", log.length === 1 && log[0].source === "notice" && log[0].by === "admin");
   check("notice again: already told", (await sendOverflowNotice({ tenantId: "to-tell", by: "admin", dryRun: false, now })).status === "already");

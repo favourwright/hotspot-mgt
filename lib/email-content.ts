@@ -714,10 +714,10 @@ const DEFS: Def[] = [
   },
   {
     key: "owner.overflow_notice",
-    subject: "From {{starts_on}}, you can keep selling past your customer limit",
-    preheader: "New customers beyond your limit will be able to buy. You can keep turning them away instead.",
+    subject: "You can now keep selling past your customer limit",
+    preheader: "New customers beyond your limit can now buy. You can keep turning them away instead.",
     heading: "Keep selling past your limit",
-    lead: `Today, once ${EM("business_name")} reaches {{limit_value}} customers, new ones are turned away before they can pay. From {{starts_on}}, they can buy instead, and {{fee_percent}}% of each of their sales goes to OgaWiFi.`,
+    lead: `Today, once ${EM("business_name")} reaches {{limit_value}} customers, new ones are turned away before they can pay. From today, {{starts_on}}, they can buy instead, and {{fee_percent}}% of each of their sales goes to OgaWiFi.`,
     blocks: [
       {
         kind: "rows",
@@ -732,14 +732,14 @@ const DEFS: Def[] = [
       {
         kind: "callout",
         tone: "normal",
-        text: "Customers within your limit are exactly as before, and nothing extra is charged on their sales. You only pay while you are over your limit, and only on those customers' sales. Nothing is charged before {{starts_on}}.",
+        text: "Customers within your limit are exactly as before, and nothing extra is charged on their sales. You only pay while you are over your limit, and only on those customers' sales.",
       },
       { kind: "callout", tone: "normal", text: "{{shadow_summary}}" },
       { kind: "callout", tone: "normal", text: "{{upgrade_note}}" },
       {
         kind: "callout",
         tone: "alert",
-        text: "Prefer to keep turning new customers away? Choose \u201cStop taking new customers\u201d in your settings, before {{starts_on}} or any time after.",
+        text: "Prefer to keep turning new customers away? Choose \u201cStop taking new customers\u201d in your settings, at any time. It applies straight away.",
       },
     ],
     button: { label: "Choose in your settings", url: "{{settings_url}}" },

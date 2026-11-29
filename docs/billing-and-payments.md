@@ -776,7 +776,7 @@ when they were told (a plan edit does not reach them), their choice at the limit
 
 - **The notice** (`lib/overflow-notice.ts`, from `/superadmin/overflow`, always previewed
   first): their plan's rate and limit today, "keep selling" by default (D2), `startsAt`
-  `OVERFLOW_NOTICE_DAYS` (30) away, and `owner.overflow_notice` with their own numbers
+  now, so overflow starts with it, and `owner.overflow_notice` with their own numbers
   from the tally. Once only.
 - **Signing up** while overflow is offered (`live` or `suspended`) on a plan that has an
   overflow fee: the plan card says so (`overflowCardLine`, on the pricing page, at signup
@@ -850,8 +850,10 @@ given back.
 - **D1** Overflow is measured on customers (accounts), not sales. One account buying
   "fresh" codes for others is one seat, so those are tallied (`freshSales`); if that is
   abused, count every N of them as an extra seat.
-- **D2** Existing tenants are on by default after the 30-day notice, with an opt-out at
-  any time. This needs the terms of service to allow fee changes with notice.
+- **D2** Existing tenants are on from the moment the notice is sent: it informs, and
+  overflow starts with it (decided 2026-11-29, replacing a 30-day notice period). The
+  opt-out, "Stop taking new customers" in Settings, applies at any time. The terms of
+  service have to allow a fee change on notice.
 - **D3** Each plan has its own overflow rate, never below PAYE's.
 - **D4** A lapsed customer returning while the tenant is full is overflow.
 - **D5** Overflow applies during trials and fee waivers: the commission ignores waivers.

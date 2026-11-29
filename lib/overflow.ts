@@ -249,9 +249,6 @@ export function sellsBeyondLimit(state: TenantOverflowState): boolean {
   return state === "live" || state === "suspended";
 }
 
-/** Days between the overflow notice and the date charging may begin for that tenant. */
-export const OVERFLOW_NOTICE_DAYS = 30;
-
 /**
  * The rate an overflow sale is charged at: the tenant's own, unless they have
  * booked a move to a plan with a lower commission (PAYE, usually), in which

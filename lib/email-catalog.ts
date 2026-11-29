@@ -491,7 +491,7 @@ export const EMAIL_CATALOG = [
     name: "Overflow billing is coming",
     audience: "owner",
     description:
-      "The notice that, from a set date, customers beyond the tenant's customer limit can buy instead of being turned away, with a share of their sales going to the platform (docs/billing-and-payments.md). On by default after the notice period, so this email is what makes that fair: it gives the date, the rate, the tenant's own recent numbers, and how to keep the hard cap instead.",
+      "The notice that, from today, customers beyond the tenant's customer limit can buy instead of being turned away, with a share of their sales going to the platform (docs/billing-and-payments.md). On by default after the notice period, so this email is what makes that fair: it gives the date, the rate, the tenant's own recent numbers, and how to keep the hard cap instead.",
     trigger: "Sending the overflow notice from /superadmin/overflow (lib/overflow-notice.ts), which also sets their terms and start date",
     status: "wired",
     variables: [

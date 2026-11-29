@@ -134,7 +134,7 @@ export function OverflowClient({
           <SurfaceCardTitle>Businesses with a customer limit</SurfaceCardTitle>
           <SurfaceCardDescription>
             Seats should match active customers for anyone within their limit. A notice gives a business
-            its terms and a start date 30 days away; nothing is charged before it.
+            its terms, and overflow starts for it at once; the email tells it so.
           </SurfaceCardDescription>
         </SurfaceCardHeader>
         <SurfaceCardContent>
@@ -210,7 +210,7 @@ export function OverflowClient({
           <DialogHeader>
             <DialogTitle>What each business will be told</DialogTitle>
             <DialogDescription>
-              Sending sets their terms and emails them. Nothing is charged before each start date, and they
+              Sending sets their terms, starts overflow for them at once, and emails them. They
               can choose to keep turning new customers away.
             </DialogDescription>
           </DialogHeader>
