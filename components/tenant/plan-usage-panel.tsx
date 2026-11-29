@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Ban, TriangleAlert } from "lucide-react";
 
 import { cn, formatDay } from "@/lib/utils";
-import { MeterBar } from "@/components/system/meter";
+import { MeterBar, MeterOpenTrack } from "@/components/system/meter";
 import { tenantHref } from "@/lib/tenant-url";
 import { PLAN_LIMIT_CATALOG, needsAttention } from "@/lib/plan-limit-catalog";
 import type { PlanUsage, PlanUsageLine } from "@/lib/plan-usage";
@@ -44,7 +44,8 @@ function toneFor(line: PlanUsageLine): Tone {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function Bar({ line, tone }: { line: PlanUsageLine; tone: Tone }) {
-  if (line.allowed === null || line.allowed === 0) return null;
+  if (line.allowed === null) return <MeterOpenTrack />;
+  if (line.allowed === 0) return null;
   return (
     <MeterBar
       role="meter"
@@ -60,8 +61,9 @@ function Bar({ line, tone }: { line: PlanUsageLine; tone: Tone }) {
 function Figure({ line }: { line: PlanUsageLine }) {
   if (line.allowed === null) {
     return (
-      <span className="text-sm">
-        {line.used} <span className="text-muted-foreground">· Unlimited</span>
+      <span className="text-sm tabular-nums">
+        <span className="font-medium">{line.used}</span>
+        <span className="text-muted-foreground"> · Unlimited</span>
       </span>
     );
   }
@@ -124,10 +126,16 @@ function CustomersRow({ line, tenantSlug }: { line: PlanUsageLine; tenantSlug: s
       <Bar line={line} tone={tone} />
       <StatusLine tone={tone}>{customerStatus(line)}</StatusLine>
       <p className="text-xs text-muted-foreground">
-        {def.counts} Returning customers can always buy
-        {line.nextSeatFreesAt
-          ? `, and the next seat frees on ${formatDay(line.nextSeatFreesAt)}.`
-          : "."}
+        {def.counts}
+        {/* Who can still buy only means something when there is a limit. */}
+        {line.allowed !== null && (
+          <>
+            {" "}Returning customers can always buy
+            {line.nextSeatFreesAt
+              ? `, and the next seat frees on ${formatDay(line.nextSeatFreesAt)}.`
+              : "."}
+          </>
+        )}
       </p>
     </div>
   );

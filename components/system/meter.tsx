@@ -69,6 +69,27 @@ export function MeterBar({
 }
 
 /**
+ * What stands in the bar's place when there is no limit: a dashed rule in
+ * the bar's hue, the same height as `MeterBar`.
+ *
+ * Not an empty track: with nothing to divide by there is no ratio, and an
+ * empty bar beside a count of 37 would read as "none used". Not a gap
+ * either: in a row of meters the unlimited one would sit out of line with
+ * its neighbours. A line with no end says "no ceiling" by its shape.
+ * Decorative only; the figure beside it says "Unlimited" in words.
+ */
+export function MeterOpenTrack({ className }: { className?: string }) {
+  return (
+    <div className={cn("flex h-2 items-center", className)} aria-hidden>
+      <div
+        className="w-full border-t-2 border-dashed"
+        style={{ borderColor: "color-mix(in oklch, var(--chart-4) 35%, transparent)" }}
+      />
+    </div>
+  )
+}
+
+/**
  * A single ratio against a limit.
  *
  * Deliberately a meter and not a chart: one value against one limit is the
