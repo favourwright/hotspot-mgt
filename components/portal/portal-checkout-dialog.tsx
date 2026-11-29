@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberCheckoutAnswer, resumableCheckout } from "@/lib/checkout-resume-client";
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 
@@ -47,8 +48,9 @@ interface PortalCheckoutDialogProps {
  * be the guest branch, on the reasoning that someone behind a paywall cannot
  * sign up because the confirmation email is on the far side of the internet
  * they are buying. That reasoning does not apply here: registration is plain
- * email and password with no verification step, so it only talks to Firebase,
- * and `*.googleapis.com` is already in the walled garden. PortalPlans sends
+ * email and password with no verification step, sent to our own
+ * /api/auth/signup (this app's domain is in the walled garden, as is
+ * `*.googleapis.com` for signing in). PortalPlans sends
  * anyone without an account to `/auth?next=` before this dialog ever opens.
  *
  * The device MAC still travels with the purchase, but as a *label* rather
@@ -59,6 +61,9 @@ interface PortalCheckoutDialogProps {
  * charge itself is created by /api/purchase/initiate, which works the amount
  * out again and records it; fulfilment checks the payment against that.
  */
+const SIGN_IN_AGAIN =
+  "Your sign-in has expired. Please sign out, sign in again, then choose your plan.";
+
 export function PortalCheckoutDialog({
   open,
   onOpenChange,
@@ -109,7 +114,13 @@ export function PortalCheckoutDialog({
         if (cancelled) return;
 
         if (!response.ok || !data.success) {
-          setBlockedReason("We couldn't check availability. Please try again.");
+          // A 401 is this sign-in, not the network's availability: saying
+          // "availability" sent buyers to tap again and again on 2026-11-29.
+          setBlockedReason(
+            response.status === 401
+              ? SIGN_IN_AGAIN
+              : "We couldn't check availability. Please try again."
+          );
           return;
         }
 
@@ -171,9 +182,13 @@ export function PortalCheckoutDialog({
           // The buyer's own answer, so the webhook and the reconciliation
           // cron fulfil it the way this browser would.
           intent,
+          // A checkout an earlier tap could not start because the payment
+          // provider did not answer; the server resumes it if it still can.
+          resumeReference: resumableCheckout(tenantSlug, plan.id, plan.locationId),
         }),
       });
       const result = await response.json();
+      rememberCheckoutAnswer(tenantSlug, plan.id, plan.locationId, result.data?.resumeReference);
 
       if (!response.ok || !result.success) {
         setLinkHref(result.data?.canLink ? linkStartHref(tenantSlug) : null);

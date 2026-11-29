@@ -418,6 +418,14 @@ To stop charging at any point: **Suspended**, never Off. Suspended keeps everyon
 selling beyond their limit selling, at their usual rate; Off would turn them back into a
 hard cap overnight.
 
+## 5f. The payment outage alert - once, after the deploy that ships it
+
+At `/superadmin/emails`, switch on `platform.payment_start_failing`. Like every new
+email it ships off (`docs/emails.md`), and until it is on, a payment provider outage is
+only `[alert]` lines in the journal. Send yourself the test send from the same page
+first: the sending account has been hitting its daily limit (2026-11-28 onwards), and an
+alert that cannot be delivered is no alert.
+
 ## 6. WireGuard manager - separate from everything above, only when `vps/wg-manager/app.py` changed
 
 ```bash

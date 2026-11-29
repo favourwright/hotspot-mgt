@@ -45,6 +45,7 @@ const SAMPLES: Record<string, unknown> = {
   expected_share: "₦2,250.00",
   expires_at: "28 November, 6:30 pm",
   failed_queue_url: `${BASE}/sample-hub/admin/failed`,
+  failure_count: "3",
   failure_reason: "Router did not respond",
   fee_note: "It has no monthly fee. Instead, 10% of each voucher sale goes to OgaWiFi, from 14 December 2026.",
   fee_percent: "12",
@@ -111,6 +112,7 @@ const SAMPLES: Record<string, unknown> = {
   vouchers_url: `${BASE}/sample-hub/admin/vouchers`,
   users_url: `${BASE}/sample-hub/admin/users`,
   webhooks_url: `${BASE}/sample-hub/admin/developers/webhooks`,
+  window_minutes: "5",
 };
 
 export function sampleVariables(key: EmailKey): Record<string, unknown> {

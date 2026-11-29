@@ -27,9 +27,13 @@ import { resolveFeeBearer } from "@/lib/billing-plans";
 import { estimateProcessingFee } from "@/lib/processing-fees";
 import { knomadPaySplit, startKnomadPayCharge, tenantPaymentReturnUrl } from "@/lib/knomad-pay";
 import {
+  clearStartUnclear,
   createPendingPurchase,
+  getPendingPurchase,
+  markStartUnclear,
   mintPurchaseReference,
 } from "@/lib/pending-purchases";
+import { resumeRefusal, type CheckoutFacts } from "@/lib/checkout-resume";
 import { parsePurchaseIntent } from "@/lib/voucher-renewal";
 import { rateLimit } from "@/lib/rate-limit";
 import { runPrePurchaseHook } from "@/lib/decision-hooks";
@@ -56,6 +60,12 @@ const initiateSchema = z.object({
     .regex(/^\d{1,3}(\.\d{1,3}){3}$/)
     .nullable()
     .optional(),
+  /**
+   * The checkout an earlier tap could not start because the payment provider
+   * did not answer. Resumed only if it is this buyer's and nothing it agreed
+   * to has changed (lib/checkout-resume.ts); otherwise ignored.
+   */
+  resumeReference: z.string().regex(/^hs_\d+_[0-9a-f]{16}$/).nullable().optional(),
 });
 
 /**
@@ -198,12 +208,10 @@ export async function POST(request: NextRequest) {
 
     const deviceMac = validation.data.deviceMac ?? null;
     const deviceIp = validation.data.deviceIp ?? null;
-    const reference = mintPurchaseReference();
 
-    // Written before the charge exists: a charge that later arrives for this reference
-    // is checked against this, and a charge for any other reference has no record at all.
-    await createPendingPurchase({
-      reference,
+    // What this checkout agrees to, compared field by field when a tap asks
+    // to resume an earlier one (lib/checkout-resume.ts).
+    const facts: CheckoutFacts = {
       tenantId: tenant.id,
       userId: purchaser.uid,
       userEmail: purchaser.email,
@@ -224,31 +232,74 @@ export async function POST(request: NextRequest) {
       currency: "NGN",
       payeeReference: division ? tenant.knomadPayeeReference : null,
       bearer,
-      hookDecision:
-        decision.hookId && decision.requestId
-          ? { hookId: decision.hookId, requestId: decision.requestId, outcome: decision.outcome }
-          : null,
-    });
-    const started = await startKnomadPayCharge({
-      reference,
-      amountKobo: amount,
-      currency: "NGN",
-      customer: { email: purchaser.email },
-      description: `${plan.name} wifi voucher`.slice(0, 100),
-      callbackUrl: tenantPaymentReturnUrl(tenant.slug, reference, "voucher"),
-      // They let Knomad Pay's event and the reconcile cron find the sale; the pending
-      // record decides it.
-      metadata: {
-        planId,
-        locationId,
-        tenantId: tenant.id,
-        userId: purchaser.uid,
-        intent,
-        ...(deviceMac ? { deviceMac } : {}),
-        ...(deviceIp ? { deviceIp } : {}),
-      },
-      ...(division ? { split: division.split } : {}),
-    });
+    };
+
+    // Written before the charge exists: a charge that later arrives for this reference
+    // is checked against this, and a charge for any other reference has no record at all.
+    const freshCheckout = async (): Promise<string> => {
+      const reference = mintPurchaseReference();
+      await createPendingPurchase({
+        reference,
+        ...facts,
+        hookDecision:
+          decision.hookId && decision.requestId
+            ? { hookId: decision.hookId, requestId: decision.requestId, outcome: decision.outcome }
+            : null,
+      });
+      return reference;
+    };
+
+    const start = (reference: string) =>
+      startKnomadPayCharge({
+        reference,
+        amountKobo: amount,
+        currency: "NGN",
+        customer: { email: purchaser.email },
+        description: `${plan.name} wifi voucher`.slice(0, 100),
+        callbackUrl: tenantPaymentReturnUrl(tenant.slug, reference, "voucher"),
+        // They let Knomad Pay's event and the reconcile cron find the sale; the pending
+        // record decides it.
+        metadata: {
+          planId,
+          locationId,
+          tenantId: tenant.id,
+          userId: purchaser.uid,
+          intent,
+          ...(deviceMac ? { deviceMac } : {}),
+          ...(deviceIp ? { deviceIp } : {}),
+        },
+        ...(division ? { split: division.split } : {}),
+      });
+
+    // The checkout an earlier tap could not start, when nothing it agreed to
+    // has changed: Knomad Pay resumes the same charge rather than a new one,
+    // which is its rule for an unclear answer. Otherwise a new checkout.
+    let reference: string | null = null;
+    const resumeReference = validation.data.resumeReference ?? null;
+    if (resumeReference) {
+      const refusal = resumeRefusal(await getPendingPurchase(resumeReference), facts, new Date());
+      if (refusal) {
+        console.info(`[initiate] not resuming ${resumeReference}: ${refusal}`);
+      } else {
+        reference = resumeReference;
+      }
+    }
+    const resumed = reference !== null;
+    reference ??= await freshCheckout();
+
+    let started = await start(reference);
+    // The resumed charge turned out to be over (the gateway gave up on it) or
+    // was refused: that one cannot be paid, so start a new one once.
+    if (
+      resumed &&
+      ((started.ok && (started.charge.status === "failed" || started.charge.status === "expired")) ||
+        (!started.ok && !started.unclear))
+    ) {
+      console.info(`[initiate] ${reference} cannot be resumed (${started.ok ? started.charge.status : started.code}); starting a new checkout`);
+      reference = await freshCheckout();
+      started = await start(reference);
+    }
+
     if (!started.ok || !started.charge.checkoutUrl) {
       // Nothing can be paid without a checkout, so the orphaned record is harmless and
       // ages out with the rest. A seat held for it is given back now rather than
@@ -261,9 +312,32 @@ export async function POST(request: NextRequest) {
           started.ok ? "no checkout" : `${started.code} ${started.message} (after ${started.attempts} tries)`
         }`
       );
+      if (!started.ok && started.unclear) {
+        // The provider did not answer. Nothing was charged, and the buyer's
+        // next tap resumes this same checkout (lib/checkout-resume.ts), so
+        // tapping again later does not pile up new ones.
+        await markStartUnclear(reference, started.code).catch((error: Error) =>
+          console.error(`[initiate] could not mark ${reference} resumable: ${error.message}`)
+        );
+        return NextResponse.json(
+          {
+            success: false,
+            code: "PROVIDER_UNAVAILABLE",
+            error:
+              "The payment provider isn't answering right now. You have not been charged. Please try again in a few minutes.",
+            data: { resumeReference: reference },
+          },
+          { status: 503 }
+        );
+      }
       return NextResponse.json(
         { success: false, error: "We couldn't start the payment. Please try again in a moment." },
         { status: 502 }
+      );
+    }
+    if (resumed) {
+      await clearStartUnclear(reference).catch((error: Error) =>
+        console.error(`[initiate] could not clear ${reference}: ${error.message}`)
       );
     }
     return NextResponse.json({

@@ -66,7 +66,16 @@ async function resolveUserFromDocument(
   const userDoc = await adminDb.collection(COLLECTIONS.USERS).doc(uid).get();
 
   if (!userDoc.exists) {
-    throw new AuthError("User not found", 401);
+    // A valid Firebase login with no profile: the account was made and the
+    // step that makes the profile never ran. Refusing it is what stopped
+    // buyers at gex on 2026-11-29 with "Unable to check availability", and
+    // nothing ever repaired it until they happened to sign in again. Make
+    // the customer profile now instead, as signup would have.
+    if (!tokenEmail) throw new AuthError("User not found", 401);
+    const { createCustomerProfile } = await import("@/lib/user-profile");
+    const outcome = await createCustomerProfile(uid, tokenEmail);
+    console.warn(`[auth] ${uid} had no profile; ${outcome === "created" ? "created it" : "another request created it"}`);
+    return { uid, email: tokenEmail, role: "customer", tenantId: null };
   }
 
   const userData = userDoc.data()!;

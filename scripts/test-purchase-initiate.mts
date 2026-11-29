@@ -18,6 +18,7 @@ import {
   pendingMismatch,
 } from "../lib/charge-authority";
 import { saleShares } from "../lib/processing-fees";
+import { resumeRefusal, RESUME_WINDOW_MS } from "../lib/checkout-resume";
 import { rateLimit, resetRateLimits } from "../lib/rate-limit";
 
 let failed = 0;
@@ -158,6 +159,37 @@ check("a non-finite stored rate is not trusted",
   const fromTenantNow = saleShares({ ...split, platformFeePercent: 0 }).tenantShareKobo;
   check("rate change mid-payment: expected share matches the split sent", held, sent);
   check("rate change mid-payment: the old rule would have mismatched", fromTenantNow !== sent, true);
+}
+
+/* ------------------------------------------ resuming a checkout the provider never answered */
+// On 2026-11-27 one buyer's seven taps left seven references while Monnify was
+// silent. A tap may now resume the earlier one, but only when it is exactly
+// the checkout the record agreed to: anything else is a new checkout.
+{
+  const NOW = new Date("2026-11-27T19:30:00.000Z");
+  const facts = {
+    tenantId: "t1", userId: "u1", userEmail: "b@example.com", planId: "p1", locationId: "l1",
+    intent: "fresh" as const, deviceMac: null, deviceIp: null, amountKobo: 200_000, priceKobo: 200_000, feeKobo: 0,
+    platformShareKobo: 20_000, platformFeePercent: 10, commissionBasis: "plan" as const, overflowDecision: null,
+    currency: "NGN" as const, payeeReference: "payee-1", bearer: "platform" as const,
+  };
+  const stored = { ...facts, createdAt: new Date("2026-11-27T19:27:00.000Z"), startUnclearAt: new Date("2026-11-27T19:27:10.000Z") };
+
+  check("resume: the same checkout, unanswered, minutes ago", resumeRefusal(stored, facts, NOW), null);
+  check("resume: no such record", resumeRefusal(null, facts, NOW), "no such checkout");
+  check("resume: a start that got a checkout may have been paid", resumeRefusal({ ...stored, startUnclearAt: null }, facts, NOW), "its start did not fail unclearly");
+  check("resume: another buyer's checkout", resumeRefusal(stored, { ...facts, userId: "u2" }, NOW), "userId changed");
+  check("resume: the price changed", resumeRefusal(stored, { ...facts, amountKobo: 250_000, priceKobo: 250_000 }, NOW), "amountKobo changed");
+  check("resume: the rate changed", resumeRefusal(stored, { ...facts, platformFeePercent: 8 }, NOW), "platformFeePercent changed");
+  check("resume: a different device", resumeRefusal(stored, { ...facts, deviceMac: "AA:BB:CC:DD:EE:FF" }, NOW), "deviceMac changed");
+  check("resume: a different plan", resumeRefusal(stored, { ...facts, planId: "p2" }, NOW), "planId changed");
+  check("resume: an unrecorded field reads the same as null", resumeRefusal({ ...stored, deviceIp: undefined as unknown as null }, facts, NOW), null);
+  check("resume: too long ago", resumeRefusal(stored, facts, new Date(stored.createdAt.getTime() + RESUME_WINDOW_MS + 1)), "too old");
+  check(
+    "resume: the overflow decision compared by value",
+    resumeRefusal({ ...stored, overflowDecision: { seat: "take" } as never }, { ...facts, overflowDecision: { seat: "none" } as never }, NOW),
+    "overflowDecision changed"
+  );
 }
 
 console.log(`\n${total - failed}/${total} passed`);

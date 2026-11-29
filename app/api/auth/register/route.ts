@@ -5,7 +5,7 @@ import { normalizeRole } from "@/lib/auth-claims";
 import { syncUserClaims } from "@/lib/auth-claims-admin";
 import { z } from "zod";
 import { FieldValue } from "firebase-admin/firestore";
-import { notifyCustomerWelcome } from "@/lib/notifications";
+import { createCustomerProfile } from "@/lib/user-profile";
 import { reconcileEmail } from "@/lib/email-identity";
 import { superadminIdentity } from "@/lib/superadmin-identity";
 
@@ -253,37 +253,31 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    let role: "superadmin" | "owner" | "customer" = "customer";
     if (mayElevate) {
-      role = "superadmin";
-    }
-
-    // Create user document
-    await adminDb
-      .collection(COLLECTIONS.USERS)
-      .doc(uid)
-      .set({
+      // The operator account: no welcome email, it is not a signup.
+      await adminDb.collection(COLLECTIONS.USERS).doc(uid).set({
         uid,
         email,
-        role,
+        role: "superadmin",
         tenantId: null,
         createdAt: FieldValue.serverTimestamp(),
       });
-
-    await syncUserClaims(uid, role, null);
-
-    // Only here, on the branch that actually created the document. This route
-    // is also called on every subsequent sign-in to re-sync custom claims,
-    // and that path returns far above - putting this any higher would mail a
-    // "welcome" on every single login. The superadmin is skipped: it is an
-    // operator account, not a signup.
-    if (role !== "superadmin") {
-      await notifyCustomerWelcome(email);
+      await syncUserClaims(uid, "superadmin", null);
+      return NextResponse.json({
+        success: true,
+        data: { role: "superadmin", tenantId: null },
+      });
     }
+
+    // Shared with /api/auth/signup and verifyAuthToken's repair, which can
+    // race this for the same new account: only the first write sends the
+    // welcome email. The welcome is only ever sent from the branch that made
+    // the document, never from the every-sign-in path above.
+    await createCustomerProfile(uid, email);
 
     return NextResponse.json({
       success: true,
-      data: { role, tenantId: null },
+      data: { role: "customer", tenantId: null },
     });
   } catch (error) {
     console.error("Registration error:", error);

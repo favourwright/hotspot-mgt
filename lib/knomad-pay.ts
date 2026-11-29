@@ -19,6 +19,7 @@ import {
 import { saleShares, type FeeBearer } from "@/lib/processing-fees";
 import { tenantUrl } from "@/lib/tenant-url";
 import { standingOfCharge, UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
+import { reportPaymentStartFailure } from "@/lib/payment-start-alert";
 
 /**
  * A charge as fulfilment, payment reviews and billing read it: successful only once Knomad
@@ -70,7 +71,18 @@ type ChargeInput = Parameters<KnomadPayClient["createCharge"]>[0];
 
 export type StartedCharge =
   | { ok: true; charge: Charge }
-  | { ok: false; code: string; message: string; attempts: number };
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      attempts: number;
+      /**
+       * No clear answer (the provider did not answer, or the gateway could not
+       * be reached), as opposed to a refusal. The same reference can still be
+       * resumed later, and the buyer is told it is an outage, not their card.
+       */
+      unclear: boolean;
+    };
 
 /** How long one click may spend on a start, retries included, and the waits between tries. */
 export const START_BUDGET_MS = 25_000;
@@ -105,7 +117,12 @@ export async function startKnomadPayCharge(
       ERRORS[result.code as keyof typeof ERRORS]?.action === "retry";
     const pause = START_WAITS_MS[attempt - 1];
     if (!retryable || pause === undefined || now() - began + pause > START_BUDGET_MS) {
-      return { ok: false, code: result.code, message: result.message, attempts: attempt };
+      // Counted towards the outage alert (lib/payment-start-alert.ts) from
+      // every caller, voucher sales and billing alike.
+      if (retryable) {
+        await reportPaymentStartFailure({ reference: input.reference, code: result.code, message: result.message });
+      }
+      return { ok: false, code: result.code, message: result.message, attempts: attempt, unclear: retryable };
     }
     console.warn(`[knomad-pay] ${input.reference}: ${result.code} on try ${attempt}; same request again in ${pause / 1000}s`);
     await wait(pause);

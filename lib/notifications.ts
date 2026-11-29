@@ -1225,6 +1225,26 @@ export async function notifyPlatformSplitMismatch(params: {
 }
 
 /**
+ * Charges keep failing to start because the payment provider is not answering
+ * (lib/payment-start-alert.ts decides when, at most once every 30 minutes).
+ */
+export async function notifyPlatformPaymentStartFailing(params: {
+  failures: number;
+  windowMinutes: number;
+  lastCode: string;
+  lastMessage: string;
+}): Promise<void> {
+  await sendEmail("platform.payment_start_failing", {
+    to: await platformRecipients(),
+    variables: {
+      failure_count: String(params.failures),
+      window_minutes: String(params.windowMinutes),
+      last_error: `${params.lastCode}: ${params.lastMessage}`.slice(0, 200),
+    },
+  });
+}
+
+/**
  * A charge cleared and fulfilment could not honour it. The customer has been
  * told support is on it, so this email is the only thing that makes that
  * true: without it the money sits in a `paymentReviews` document nobody

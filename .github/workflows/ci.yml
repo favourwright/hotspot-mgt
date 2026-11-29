@@ -99,6 +99,11 @@ jobs:
           npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-limits "npx tsx scripts/test-capacity-race.mts"
           npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-customer-limit "npx tsx scripts/test-customer-limit.mts"
 
+      # No login is ever left without a profile: signup makes both in one
+      # request, and a login that has none is given one on first use.
+      - name: Signup (Auth and Firestore emulators)
+        run: npx --yes firebase-tools@15 emulators:exec --only auth,firestore --project demo-signup "npx tsx scripts/test-signup.mts"
+
       # Every email is drawn in code at send time (lib/email-content.ts), so a
       # body that uses a variable its call site never passes, a value that is
       # not escaped, or a dash would otherwise reach a real inbox first.

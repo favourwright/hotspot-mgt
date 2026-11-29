@@ -1141,6 +1141,21 @@ const DEFS: Def[] = [
       { kind: "callout", tone: "alert", text: "On the superadmin payment reviews page: fulfil a voucher sale anyway, or refund it on Monnify's dashboard and mark it refunded there. A billing payment can only be refunded. The reconcile job will not retry it." },
     ],
   },
+  {
+    key: "platform.payment_start_failing",
+    subject: "Payments are failing to start",
+    preheader: "The payment provider is not answering. Buyers are being turned away.",
+    heading: "Payments are failing to start",
+    lead: "{{failure_count}} checkouts in the last {{window_minutes}} minutes could not be started, because the payment provider did not answer. Buyers are being told nothing was charged and to try again in a few minutes.",
+    blocks: [
+      {
+        kind: "rows",
+        title: "Last failure",
+        rows: [["Error", "{{last_error}}"]],
+      },
+      { kind: "callout", tone: "alert", text: "Check Knomad Pay's log and Monnify's status. Nothing is lost: no buyer was charged, and a buyer who taps Pay again resumes the same checkout. This email will not repeat for 30 minutes." },
+    ],
+  },
 ];
 
 // ------------------------------------------------------------------ render

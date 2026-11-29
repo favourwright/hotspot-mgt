@@ -69,7 +69,7 @@ app/
   superadmin/                       Superadmin-only area - tenants, billing, billing plans, config
                                      (WireGuard, payment fee defaults, unpaid-fee grace window)
   api/
-    auth/                           register, session (cookie mint/clear), check-slug
+    auth/                           signup, register, session (cookie mint/clear), check-slug
     onboarding/                     banks, payment, plans, create-tenant, verify-account
     admin/                          Every tenant-owner-scoped mutation/query (routers, locations,
                                      plans, vouchers, stats) - all require an authenticated owner

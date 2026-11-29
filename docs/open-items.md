@@ -47,6 +47,15 @@ access the code does not have.
 7. **The legal wording is a draft.** `LICENSE` and the acceptable-use clause need a
    lawyer's review before anyone relies on them.
 
+## Emails dropped at the provider's daily limit
+
+*Confirmed 2026-11-29.* From 2026-11-28 21:23 UTC the sending account answers "Your
+account has reached its daily sending limit" and the email is dropped (14 in two days,
+among them a customer's `voucher_ready` and the `platform.new_tenant` for a signup).
+`sendEmail` never throws, so nothing else fails and nothing retries. Needs a bigger plan
+or fewer emails (`owner.voucher_sold` per sale is the obvious candidate for the digest).
+Find them with `journalctl -u hotspot-mgt | grep 'daily sending limit'`.
+
 ## Limits audit (2026-11-27): steps after the deploy
 
 The fixes are in code; these need a person, once.

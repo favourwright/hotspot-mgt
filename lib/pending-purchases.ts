@@ -66,6 +66,12 @@ export interface PendingPurchase {
   bearer: FeeBearer;
   /** Which hook call allowed this checkout, for tracing; null if none ran. */
   hookDecision: { hookId: string; requestId: string; outcome: string } | null;
+  /**
+   * Set when starting the charge got no clear answer from Knomad Pay, and
+   * cleared once a later tap resumes it with a checkout. Only such a record
+   * can be resumed (lib/checkout-resume.ts). Null otherwise.
+   */
+  startUnclearAt: Date | null;
   createdAt: Date;
   expiresAt: Date;
 }
@@ -75,7 +81,7 @@ export function mintPurchaseReference(now = Date.now()): string {
 }
 
 export async function createPendingPurchase(
-  record: Omit<PendingPurchase, "createdAt" | "expiresAt">
+  record: Omit<PendingPurchase, "createdAt" | "expiresAt" | "startUnclearAt">
 ): Promise<void> {
   const now = Date.now();
   // create(), not set(): a reference is minted once, and a collision would
@@ -89,6 +95,26 @@ export async function createPendingPurchase(
       expiresAt: new Date(now + CHECKOUT_WINDOW_MS),
       deleteAt: new Date(now + RETENTION_MS),
     });
+}
+
+/**
+ * The charge for this record could not be started and the answer was unclear,
+ * so the buyer's next tap may resume it (lib/checkout-resume.ts). Only these
+ * two fields ever change on a record: what was agreed never does.
+ */
+export async function markStartUnclear(reference: string, code: string): Promise<void> {
+  await adminDb.collection(COLLECTIONS.PENDING_PURCHASES).doc(reference).update({
+    startUnclearAt: FieldValue.serverTimestamp(),
+    startUnclearCode: code,
+  });
+}
+
+/** A resumed start that got its checkout: no longer resumable. */
+export async function clearStartUnclear(reference: string): Promise<void> {
+  await adminDb.collection(COLLECTIONS.PENDING_PURCHASES).doc(reference).update({
+    startUnclearAt: null,
+    startUnclearCode: null,
+  });
 }
 
 /** The pending purchases started since `sinceMs`, for reconciliation. */
@@ -125,6 +151,7 @@ function fromStored(d: Record<string, unknown>): PendingPurchase {
     commissionBasis: d.commissionBasis === "plan" || d.commissionBasis === "overflow" ? d.commissionBasis : null,
     overflowDecision:
       d.overflowDecision && typeof d.overflowDecision === "object" ? (d.overflowDecision as OverflowDecision) : null,
+    startUnclearAt: d.startUnclearAt ? toDate(d.startUnclearAt) : null,
     createdAt: toDate(d.createdAt),
     expiresAt: toDate(d.expiresAt),
   };

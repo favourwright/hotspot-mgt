@@ -6,7 +6,7 @@ import { safeRedirect } from "@/lib/safe-redirect";
 import { useErrorState } from "@/components/system/use-error-state";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { createUserWithEmailAndPassword } from "@firebase/auth";
+import { signInWithCustomToken, signInWithEmailAndPassword } from "@firebase/auth";
 import { auth } from "@/lib/firebase";
 import { beginSignIn, establishSession } from "@/lib/session-client";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,55 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 
 interface RegisterFormProps {
   onSuccess?: () => void;
+}
+
+type SignupAnswer =
+  | { ok: true; token: string }
+  | { ok: false; code: string; error: string };
+
+/** Waits between tries when the answer is lost or the server has a bad moment. */
+const SIGNUP_WAITS_MS = [1_000, 3_000];
+
+/**
+ * POST /api/auth/signup, tried again when no clear answer comes back. Safe to
+ * repeat: a try that did create the account makes the next one answer
+ * EMAIL_EXISTS, which the caller signs in through. The behind-the-paywall
+ * connection this runs on drops requests often enough that one try is not
+ * enough.
+ */
+async function requestSignup(email: string, password: string): Promise<SignupAnswer> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const body = await response.json().catch(() => null);
+      if (body?.success && typeof body.data?.token === "string") {
+        return { ok: true, token: body.data.token };
+      }
+      // A clear refusal (4xx), or the account made with no token: no retry.
+      if (response.status < 500 || body?.code === "TOKEN_FAILED") {
+        return {
+          ok: false,
+          code: body?.code ?? "UNKNOWN",
+          error: body?.error ?? "Failed to register. Please try again.",
+        };
+      }
+    } catch {
+      // No answer at all: the request may or may not have arrived.
+    }
+    const wait = SIGNUP_WAITS_MS[attempt];
+    if (wait === undefined) {
+      return {
+        ok: false,
+        code: "NO_ANSWER",
+        error: "We couldn't reach the server. Check your connection and try again.",
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
 }
 
 export function RegisterForm({ onSuccess }: RegisterFormProps) {
@@ -55,38 +104,46 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
     const signUpDone = beginSignIn();
 
     try {
-      // Step 1: Create Firebase Auth user first
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
+      // The server makes the login, the profile and the claims in one
+      // request (app/api/auth/signup/route.ts), so there is no moment where
+      // this browser is signed in to an account with no profile. Doing it
+      // here in two steps is what left five gex buyers unable to buy on
+      // 2026-11-29: Firebase made the login and the second call never
+      // arrived.
+      const signup = await requestSignup(email, password);
 
-      // Step 2: Get the ID token from the newly created user
-      const idToken = await user.getIdToken();
-
-      // Step 3: Call the API with the token and uid to create Firestore document
-      const response = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ uid: user.uid, email }),
-      });
-
-      const data = await response.json();
-
-      if (!data.success) {
-        throw new Error(data.error || "Failed to complete registration");
+      let user;
+      let userRole: string = "customer";
+      if (signup.ok) {
+        user = (await signInWithCustomToken(auth, signup.token)).user;
+      } else if (signup.code === "EMAIL_EXISTS" || signup.code === "TOKEN_FAILED") {
+        // Usually our own earlier try, whose answer was lost on the way back,
+        // so the password is the one just typed. Signing in with it is the
+        // honest test: a wrong password means somebody else's address.
+        try {
+          user = (await signInWithEmailAndPassword(auth, email, password)).user;
+        } catch {
+          throw new Error("An account with this email already exists");
+        }
+        // The sign-in path: re-syncs claims and resolves the role this
+        // account really has, exactly as the login form does.
+        const resolved = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${await user.getIdToken()}`,
+          },
+          body: JSON.stringify({ uid: user.uid }),
+        })
+          .then((response) => response.json())
+          .catch(() => null);
+        userRole = resolved?.data?.role || "customer";
+      } else {
+        throw new Error(signup.error);
       }
 
-      // Step 4: Get user role from response
-      const userRole = data.data?.role || "customer";
-
-      // Force a token refresh so onIdTokenChanged re-reads the Firestore user
-      // doc this request just created - otherwise AuthProvider's listener
-      // (which fired the instant Auth created the user, before this doc
-      // existed) leaves userRole stuck at null for the rest of the session,
-      // and no role guard (e.g. superadmin -> /superadmin, onboarding's
-      // superadmin redirect) will ever match.
+      // Fresh, so the cookie below is minted from a token that carries the
+      // claims the server just set.
       const freshToken = await user.getIdToken(true);
 
       // Mint the server-readable session cookie so admin/superadmin pages

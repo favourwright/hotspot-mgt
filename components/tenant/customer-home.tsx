@@ -94,8 +94,12 @@ export function TenantCustomerHome({
       const data = await response.json()
 
       if (!response.ok || !data.success) {
+        // A 401 is this sign-in, not the business's availability: saying
+        // "availability" sent buyers to tap again and again on 2026-11-29.
         setBlockedMessage(
-          "Unable to check availability right now. Please try again."
+          response.status === 401
+            ? "Your sign-in has expired. Please sign out, sign in again, then choose your plan."
+            : "Unable to check availability right now. Please try again."
         )
         return
       }

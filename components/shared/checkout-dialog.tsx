@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberCheckoutAnswer, resumableCheckout } from "@/lib/checkout-resume-client";
 import { useErrorState } from "@/components/system/use-error-state";
 import { useState } from "react";
 import { useAuth } from "@/providers/auth-provider";
@@ -89,9 +90,13 @@ export function CheckoutDialog({ open, onOpenChange, plan, locationName, tenantS
           // and the reconciliation cron fulfil it the way this browser
           // would have. Null means nothing was asked.
           intent,
+          // A checkout an earlier tap could not start because the payment
+          // provider did not answer; the server resumes it if it still can.
+          resumeReference: resumableCheckout(tenantSlug, plan.id, plan.locationId),
         }),
       });
       const result = await response.json();
+      rememberCheckoutAnswer(tenantSlug, plan.id, plan.locationId, result.data?.resumeReference);
 
       if (!response.ok || !result.success) {
         setLinkHref(result.data?.canLink ? linkStartHref(tenantSlug) : null);

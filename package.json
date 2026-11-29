@@ -80,6 +80,7 @@
     "check:api-index": "tsx scripts/generate-api-index.mts --check",
     "test:api-docs": "tsx scripts/test-api-docs.mts",
     "test:register-claims": "tsx scripts/test-register-claims.mts",
+    "test:signup": "firebase emulators:exec --only auth,firestore --project demo-signup \"tsx scripts/test-signup.mts\"",
     "test:post-login": "tsx scripts/test-post-login-destination.mts",
     "test:session-reconcile": "tsx scripts/test-session-reconcile.mts",
     "auth:action-url": "tsx scripts/auth-action-url.mts",

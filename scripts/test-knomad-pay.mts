@@ -162,6 +162,8 @@ for (const feeKobo of [0, 1_500]) {
 
     const refused = await startWith([{ ok: false, code: "PROVIDER_REFUSED" }]);
     check("a clear refusal is not sent again", !refused.result.ok && refused.sent.length === 1 && refused.result.code === "PROVIDER_REFUSED");
+    check("an outage is reported as unclear, so the buyer can resume it", !outage.result.ok && outage.result.unclear === true);
+    check("a refusal is not unclear: that checkout is over", !refused.result.ok && refused.result.unclear === false);
 
     const invalid = await startWith([{ ok: false, code: "INVALID_SPLIT" }]);
     check("a request the gateway rejects is not sent again", !invalid.result.ok && invalid.sent.length === 1);
@@ -172,6 +174,32 @@ for (const feeKobo of [0, 1_500]) {
   } finally {
     console.warn = quiet;
   }
+}
+
+// 4. Charge starts that keep getting no answer raise one alert per outage, not one per tap.
+{
+  const { notePaymentStartFailure, resetPaymentStartAlerts, ALERT_QUIET_MS, ALERT_WINDOW_MS } = await import(
+    "../lib/payment-start-alert"
+  );
+  resetPaymentStartAlerts();
+  const T = 1_000_000_000;
+  check("one failure is not an outage", !notePaymentStartFailure(T).alert);
+  check("two are not either", !notePaymentStartFailure(T + 10_000).alert);
+  check("the third within five minutes raises the alert", notePaymentStartFailure(T + 20_000).alert);
+  check("the fourth, in the same outage, does not raise it again", !notePaymentStartFailure(T + 30_000).alert);
+
+  resetPaymentStartAlerts();
+  notePaymentStartFailure(T);
+  notePaymentStartFailure(T + 1_000);
+  check("three spread wider than the window are not an outage", !notePaymentStartFailure(T + ALERT_WINDOW_MS + 2_000).alert);
+
+  resetPaymentStartAlerts();
+  for (const at of [T, T + 1, T + 2]) notePaymentStartFailure(at);
+  const later = T + ALERT_QUIET_MS + 10;
+  notePaymentStartFailure(later);
+  notePaymentStartFailure(later + 1);
+  check("a new outage after the quiet period alerts again", notePaymentStartFailure(later + 2).alert);
+  resetPaymentStartAlerts();
 }
 
 if (failed > 0) {

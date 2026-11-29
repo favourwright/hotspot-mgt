@@ -739,6 +739,16 @@ export const EMAIL_CATALOG = [
       "customer_email",
     ],
   },
+  {
+    key: "platform.payment_start_failing",
+    name: "Payments are failing to start",
+    audience: "platform",
+    description:
+      "Several checkouts in a few minutes could not be started because the payment provider did not answer, so buyers are being turned away. Without it, an outage is only lines in the production log. At most once every 30 minutes.",
+    trigger: "startKnomadPayCharge, when 3 unclear failures land within 5 minutes (lib/payment-start-alert.ts)",
+    status: "wired",
+    variables: ["failure_count", "window_minutes", "last_error"],
+  },
 ] as const satisfies readonly EmailDefinition[];
 
 export type EmailKey = (typeof EMAIL_CATALOG)[number]["key"];
