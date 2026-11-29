@@ -114,7 +114,10 @@ const terms = (over: Record<string, unknown> = {}) => ({
 const tenantDoc = async (id: string) => (await adminDb.collection(COLLECTIONS.TENANTS).doc(id).get()).data()!;
 const eligible = async (id: string, uid = "newcomer") => {
   const t = await tenantDoc(id);
-  return checkPurchaseEligibility({ tenant: { id, planId: t.planId, overflow: t.overflow, scheduledPlanChange: t.scheduledPlanChange }, uid });
+  return checkPurchaseEligibility({
+    tenant: { id, planId: t.planId, platformFeePercent: t.platformFeePercent, overflow: t.overflow, scheduledPlanChange: t.scheduledPlanChange },
+    uid,
+  });
 };
 
 await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" });
@@ -236,6 +239,45 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   check("statement: sent for last month", first === 1, `${first} ${JSON.stringify(errors)}`);
   check("statement: not sent twice", second === 0);
   check("statement: stamped", (await overflowMonthRef("live", lagosMonths(now).previous).get()).data()?.statementSentAt !== undefined);
+}
+
+// 11. Found in review: a booked move to the free plan does not drop the rate,
+// and an overflow sale never costs less than the tenant's own plan rate.
+{
+  await plan("free", { monthlyFee: 0, platformFeePercent: 0, billingModel: "free", overflowFeePercent: null });
+  await fullTenant("to-free", {
+    platformFeePercent: 5,
+    overflow: terms({ feePercent: 12 }),
+    scheduledPlanChange: { planId: "free", planName: "free", effectiveAt: days(20), requestedAt: now, requestedBy: "u1", acceptFrozenLimits: false },
+  });
+  const e = await eligible("to-free");
+  check("booked move to free: the rate stays theirs, never 0%", e.ok === true && e.overflow?.rate === 12, e.ok ? String(e.overflow?.rate) : "refused");
+
+  await fullTenant("high-plan-rate", {
+    platformFeePercent: 13,
+    overflow: terms({ feePercent: 12 }),
+    scheduledPlanChange: { planId: "paye", planName: "paye", effectiveAt: days(20), requestedAt: now, requestedBy: "u1", acceptFrozenLimits: false },
+  });
+  const h = await eligible("high-plan-rate");
+  check("never below the plan rate", h.ok === true && h.overflow?.rate === 13, h.ok ? String(h.overflow?.rate) : "refused");
+}
+
+// 12. Found in review: the tally goes to the month fixed when fulfilment began,
+// and records the rate charged.
+{
+  const decision = {
+    mode: "live" as const, basis: "overflow" as const, seat: "none" as const, seatAfter: false,
+    limit: LIMIT, seatsTaken: LIMIT, feePercent: 12, wouldBeCommissionKobo: 6000, intent: "reuse" as const, failed: false,
+  };
+  await adminDb.runTransaction((tx) =>
+    applyCustomerBookkeeping(tx, {
+      tenantId: "live", buyer: { uid: "straddler", email: "s@example.com" }, amountKobo: PRICE,
+      seat: false, decision, charged: true, month: "2026-01",
+    })
+  );
+  const jan = (await overflowMonthRef("live", "2026-01").get()).data();
+  check("tally: in the month fulfilment began", jan?.overflowSales === 1, JSON.stringify(jan));
+  check("tally: the rate charged is recorded", Array.isArray(jan?.ratesCharged) && jan.ratesCharged[0] === 12);
 }
 
 if (failed > 0) {

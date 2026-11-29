@@ -112,7 +112,7 @@ import { getPendingPurchase } from "@/lib/pending-purchases";
 import { emitVoucherEvents } from "@/lib/webhooks";
 import { invalidateTenantStats } from "@/lib/stats-invalidate";
 import { agreedCommission, chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
-import { seatHoldRef, tallyOverflowSale, type OverflowDecision } from "@/lib/customer-seats";
+import { seatHoldRef, shadowMonth, tallyOverflowSale, type OverflowDecision } from "@/lib/customer-seats";
 import { UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
 
 export interface FulfilRequest {
@@ -557,6 +557,9 @@ export async function fulfilVoucherPurchase(
     intent,
     overflowDecision: pending?.overflowDecision ?? null,
     seat: pending?.overflowDecision?.seatAfter ?? null,
+    // Fixed once, here: the tally and the payment both use it, so a sale
+    // straddling Lagos midnight at a month's end counts in one month.
+    overflowMonth: pending?.overflowDecision ? shadowMonth(now) : null,
     autoLoginWanted: wantsAutoLogin({
       tenantAutoLogin: tenantData.portalAutoLogin,
       purchaseIntent,
@@ -928,6 +931,8 @@ export async function applyCustomerBookkeeping(
     decision: OverflowDecision | null;
     /** The sale was charged at the overflow rate. */
     charged: boolean;
+    /** The Lagos month the sale counts in, fixed when fulfilment began. */
+    month?: string | null;
   }
 ): Promise<{ newlyActive: boolean }> {
   const { tenantId, buyer, amountKobo } = params;
@@ -939,7 +944,7 @@ export async function applyCustomerBookkeeping(
     tx.delete(seatHoldRef(tenantId, buyer.uid));
     // Exactly once per sale, because this transaction is: the month's tally
     // is what the notice, the statement and the superadmin view read.
-    tallyOverflowSale(tx, tenantId, params.decision, params.charged, new Date());
+    tallyOverflowSale(tx, tenantId, params.decision, params.charged, params.month ?? shadowMonth(new Date()));
   }
 
   if (customer.exists) {
@@ -998,6 +1003,7 @@ function productionDeps(
           seat: ledger.seat,
           decision: ledger.overflowDecision ?? null,
           charged: ledger.payment.commissionBasis === "overflow",
+          month: ledger.overflowMonth ?? null,
         });
         tx.update(ledgerRef, { bookkeepingApplied: true });
         return result;

@@ -35,14 +35,19 @@ const tenants = await adminDb.collection(COLLECTIONS.TENANTS).get();
 for (const tenant of tenants.docs) {
   if (!parseOverflowTerms(tenant.data().overflow)) continue;
   tenantsChecked += 1;
+  // From a day before the month, because a sale counts in the month its
+  // fulfilment began (`overflowMonth`, copied onto the payment), and its
+  // payment can be written just after midnight.
   const payments = await adminDb
     .collection(TENANT_COLLECTIONS.payments(tenant.id))
     .where("commissionBasis", "==", "overflow")
-    .where("createdAt", ">=", start)
+    .where("createdAt", ">=", new Date(start.getTime() - 24 * 60 * 60 * 1000))
     .get();
   const inMonth = payments.docs.filter((d) => {
-    const at = d.data().createdAt?.toDate?.() as Date | undefined;
-    return at !== undefined && at.getTime() < end.getTime();
+    const data = d.data();
+    if (typeof data.overflowMonth === "string") return data.overflowMonth === month;
+    const at = data.createdAt?.toDate?.() as Date | undefined;
+    return at !== undefined && at.getTime() >= start.getTime() && at.getTime() < end.getTime();
   });
   for (const p of inMonth) {
     salesChecked += 1;

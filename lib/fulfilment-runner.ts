@@ -111,6 +111,8 @@ export interface Ledger {
    */
   overflowDecision?: OverflowDecision | null;
   seat?: boolean | null;
+  /** The Lagos month the overflow tally counts this sale in; copied to the payment for reconciling. */
+  overflowMonth?: string | null;
   /**
    * Whether this sale may log the buyer's device in, decided once when the
    * ledger is written (see `wantsAutoLogin`). False when the owner switched
@@ -609,6 +611,7 @@ export function paymentDocument(ledger: Ledger): Record<string, unknown> {
     platformFeePercent: payment.platformFeePercent ?? null,
     commissionBasis: payment.commissionBasis ?? null,
     overflowDecision: ledger.overflowDecision ?? null,
+    overflowMonth: ledger.overflowMonth ?? null,
     voucherId: ledger.intent.voucherId,
   };
 }

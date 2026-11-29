@@ -103,6 +103,7 @@ export function PlanChangeDialog({
   const [plans, setPlans] = useState<PlanOption[]>([]);
   const [scheduled, setScheduled] = useState<{ planId: string; planName: string; effectiveAt: string } | null>(null);
   const [hasOverflowTerms, setHasOverflowTerms] = useState(false);
+  const [overflowMode, setOverflowMode] = useState<"overflow" | "hard_cap" | null>(null);
   const [selectedId, setSelectedId] = useState(currentPlanId);
   const [accepted, setAccepted] = useState(false);
 
@@ -133,6 +134,7 @@ export function PlanChangeDialog({
       setPlans(json.data.plans);
       setScheduled(json.data.scheduled ?? null);
       setHasOverflowTerms(json.data.hasOverflowTerms === true);
+      setOverflowMode(json.data.overflowMode ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load plans");
     } finally {
@@ -259,9 +261,11 @@ export function PlanChangeDialog({
             {selected && !unchanged && hasOverflowTerms && selected.limits.maxCustomers !== null && (
               // Moving plan takes on its overflow terms (lib/plan-change-apply.ts).
               <p className="text-xs text-muted-foreground">
-                {selected.overflowFeePercent !== null && selected.overflowFeePercent !== undefined && selected.billingModel !== "free"
-                  ? `On ${selected.name}, customers beyond your ${selected.limits.maxCustomers} can still buy, with ${selected.overflowFeePercent}% of their sales to OgaWiFi, unless you choose to stop taking new customers.`
-                  : `On ${selected.name}, new customers are turned away once you reach ${selected.limits.maxCustomers}.`}
+                {selected.overflowFeePercent === null || selected.overflowFeePercent === undefined || selected.billingModel === "free"
+                  ? `On ${selected.name}, new customers are turned away once you reach ${selected.limits.maxCustomers}.`
+                  : overflowMode === "hard_cap"
+                    ? `On ${selected.name}, new customers are turned away once you reach ${selected.limits.maxCustomers}, as you chose. You can switch to keep selling, at ${selected.overflowFeePercent}% of those sales, from Settings.`
+                    : `On ${selected.name}, customers beyond your ${selected.limits.maxCustomers} can still buy, with ${selected.overflowFeePercent}% of their sales to OgaWiFi, unless you choose to stop taking new customers.`}
               </p>
             )}
 

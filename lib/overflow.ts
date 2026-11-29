@@ -208,7 +208,7 @@ export function parseOverflowTerms(value: unknown): TenantOverflowTerms | null {
 /**
  * The platform switch's values, including the ones the next phase adds:
  * "live" charges, "suspended" sells everything at the plan rate without
- * returning anyone to a hard cap. Only "off" and "shadow" can be set today.
+ * returning anyone to a hard cap. All four are set at /superadmin/config.
  */
 export type PlatformOverflowMode = "off" | "shadow" | "live" | "suspended";
 
@@ -258,8 +258,25 @@ export const OVERFLOW_NOTICE_DAYS = 30;
  * case that one while they wait (overflow decision D7). Never more than
  * they would pay on the plan they chose to move to.
  */
-export function overflowRate(input: { termsRate: number; bookedPlanRate: number | null }): number {
-  return input.bookedPlanRate === null ? input.termsRate : Math.min(input.termsRate, input.bookedPlanRate);
+export function overflowRate(input: {
+  termsRate: number;
+  /** The booked plan's commission, only when that plan is PAYE (`isPayePlan`); otherwise null. */
+  bookedPlanRate: number | null;
+  /** The tenant's own plan commission: an overflow sale never costs less than a normal one. */
+  planRate: number;
+}): number {
+  const capped = input.bookedPlanRate === null ? input.termsRate : Math.min(input.termsRate, input.bookedPlanRate);
+  return Math.max(capped, input.planRate);
+}
+
+/**
+ * A pay-as-you-earn plan: no monthly fee, a commission, and not the free plan.
+ * The same definition the overflow rate floor uses (`overflowRateFloor`). A
+ * free plan has no monthly fee either, and taking it for PAYE once let a booked
+ * move to it drop the overflow rate to 0%.
+ */
+export function isPayePlan(plan: { monthlyFee: number; platformFeePercent: number; billingModel: string }): boolean {
+  return plan.billingModel !== "free" && plan.monthlyFee === 0 && plan.platformFeePercent > 0;
 }
 
 /**
@@ -457,3 +474,12 @@ export function signupOverflowTerms(
     startsAt: now,
   };
 }
+
+/** "12", or "12 and 15" for a month charged at two rates; today's rate only if the month recorded none. */
+export function rateLabel(rates: number[], fallback: number | null): string {
+  const unique = [...new Set(rates)].sort((a, b) => a - b);
+  if (unique.length === 0) return fallback === null ? "your overflow" : String(fallback);
+  if (unique.length === 1) return String(unique[0]);
+  return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`;
+}
+

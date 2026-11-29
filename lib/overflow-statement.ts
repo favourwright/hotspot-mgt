@@ -17,7 +17,7 @@ import { COLLECTIONS } from "@/lib/firebase-collections";
 import { getAllBillingPlans, getBillingPlanById } from "@/lib/billing-plans";
 import { overflowMonthRef } from "@/lib/customer-seats";
 import { notifyOverflowStatement } from "@/lib/notifications";
-import { lagosMonths, monthLabel, nextPlanUp, parseOverflowTerms, upgradeNote } from "@/lib/overflow";
+import { lagosMonths, monthLabel, nextPlanUp, parseOverflowTerms, rateLabel, upgradeNote } from "@/lib/overflow";
 
 /**
  * This month so far, for the settings card: null with no overflow sales yet.
@@ -66,7 +66,11 @@ export async function sendDueOverflowStatements(now: Date, errors: string[]): Pr
         const tally = (await tx.get(ref)).data();
         if (!tally || Number(tally.overflowSales ?? 0) <= 0 || tally.statementSentAt) return null;
         tx.update(ref, { statementSentAt: now });
-        return { sales: Number(tally.overflowSales), commissionKobo: Number(tally.overflowCommissionKobo ?? 0) };
+        return {
+          sales: Number(tally.overflowSales),
+          commissionKobo: Number(tally.overflowCommissionKobo ?? 0),
+          rates: Array.isArray(tally.ratesCharged) ? (tally.ratesCharged as unknown[]).filter((r): r is number => typeof r === "number") : [],
+        };
       });
       if (!claimed) continue;
 
@@ -77,7 +81,8 @@ export async function sendDueOverflowStatements(now: Date, errors: string[]): Pr
         monthLabel: monthLabel(month),
         overflowSales: claimed.sales,
         commissionKobo: claimed.commissionKobo,
-        feePercent: terms.feePercent ?? 0,
+        // The month's own rates, not today's terms (a plan change since would misreport them).
+        feeLabel: rateLabel(claimed.rates, terms.feePercent),
         upgradeNote: upgradeNote({
           overflowCommissionKobo: claimed.commissionKobo,
           next: next && plan ? { name: next.name, monthlyFee: next.monthlyFee, extraFeeKobo: next.monthlyFee - plan.monthlyFee } : null,

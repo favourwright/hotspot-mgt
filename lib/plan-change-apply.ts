@@ -51,10 +51,17 @@ function toDate(value: unknown): Date | null {
 export function planChangeWrite(
   tenant: FirebaseFirestore.DocumentData,
   plan: BillingPlan,
-  now: Date
+  now: Date,
+  /**
+   * The current plan's live fee, as the quote and `planChangeTiming` read it.
+   * Falls back to the snapshot on the tenant. Using the snapshot when the plan
+   * had been repriced since signup could read a paid plan as a free one, and
+   * restart the tenant's grace window on an unrelated move.
+   */
+  currentMonthlyFee?: number
 ): { paidThrough: Date | null; update: Record<string, unknown> } {
   const paidThrough = paidThroughAfterPlanChange({
-    oldMonthlyFee: tenant.monthlyFee ?? 0,
+    oldMonthlyFee: currentMonthlyFee ?? tenant.monthlyFee ?? 0,
     newMonthlyFee: plan.monthlyFee,
     paidThrough: toDate(tenant.nextBillingDate),
     now,
@@ -80,7 +87,7 @@ export function planChangeWrite(
  * entry. Moving plan is accepting the new plan's terms, which its card states;
  * the tenant's choice at the limit and their start date are kept.
  */
-export function writePlanChange(
+export async function writePlanChange(
   tx: FirebaseFirestore.Transaction,
   input: {
     tenantId: string;
@@ -90,9 +97,12 @@ export function writePlanChange(
     /** The uid that asked, or "system" for a booked move coming due. */
     by: string;
   }
-): { paidThrough: Date | null } {
+): Promise<{ paidThrough: Date | null }> {
   const { tenantId, tenant, plan, now } = input;
-  const { paidThrough, update } = planChangeWrite(tenant, plan, now);
+  // A cached read outside the transaction: a plan's price is not what the
+  // transaction protects, the tenant document is.
+  const current = typeof tenant.planId === "string" ? await getBillingPlanById(tenant.planId) : null;
+  const { paidThrough, update } = planChangeWrite(tenant, plan, now, current?.monthlyFee);
   const terms = parseOverflowTerms(tenant.overflow);
   const nextTerms = terms ? termsAfterPlanChange(terms, plan) : null;
   tx.update(
@@ -128,7 +138,7 @@ export async function afterPlanChange(tenantId: string, slug: string | undefined
  * exactly this, and nothing that charges money reads through it (a sale reads
  * the tenant uncached, app/api/purchase/initiate).
  */
-function refreshTenantCache(slug: string | undefined): void {
+export function refreshTenantCache(slug: string | undefined): void {
   if (!slug) return;
   try {
     invalidateTenant(slug);
@@ -148,7 +158,7 @@ export async function applyPlanChangeNow(
   const { paidThrough, slug } = await adminDb.runTransaction(async (tx) => {
     const tenant = (await tx.get(tenantRef)).data();
     if (!tenant) throw new Error(`tenant ${tenantId} not found`);
-    const { paidThrough } = writePlanChange(tx, { tenantId, tenant, plan, now, by });
+    const { paidThrough } = await writePlanChange(tx, { tenantId, tenant, plan, now, by });
     return { paidThrough, slug: tenant.slug as string | undefined };
   });
   await afterPlanChange(tenantId, slug);
@@ -228,7 +238,7 @@ export async function applyDueScheduledPlanChange(
       tx.update(tenantRef, { scheduledPlanChange: null, updatedAt: now });
       return { applied: false, slug, previousPlanName: "" };
     }
-    writePlanChange(tx, { tenantId, tenant, plan, now, by: "system" });
+    await writePlanChange(tx, { tenantId, tenant, plan, now, by: "system" });
     return { applied: true, slug, previousPlanName: String(tenant.planName ?? "") };
   });
   if (!result) return false;

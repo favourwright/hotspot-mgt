@@ -12,6 +12,8 @@
  */
 import { planBullets } from "../lib/billing-plan-display";
 import {
+  rateLabel,
+  isPayePlan,
   overflowCardLine,
   overflowOffered,
   signupOverflowTerms,
@@ -206,9 +208,14 @@ check("sells beyond the limit: suspended, at the plan rate", sellsBeyondLimit("s
 check("sells beyond the limit: not at a hard cap", sellsBeyondLimit("hard_cap"), false);
 check("sells beyond the limit: not in shadow", sellsBeyondLimit("shadow"), false);
 
-check("rate: their own", overflowRate({ termsRate: 12, bookedPlanRate: null }), 12);
-check("rate: a booked PAYE move with a lower rate wins", overflowRate({ termsRate: 12, bookedPlanRate: 10 }), 10);
-check("rate: a booked move never raises it", overflowRate({ termsRate: 12, bookedPlanRate: 15 }), 12);
+check("rate: their own", overflowRate({ termsRate: 12, bookedPlanRate: null, planRate: 0 }), 12);
+check("rate: a booked PAYE move with a lower rate wins", overflowRate({ termsRate: 12, bookedPlanRate: 10, planRate: 0 }), 10);
+check("rate: a booked move never raises it", overflowRate({ termsRate: 12, bookedPlanRate: 15, planRate: 0 }), 12);
+check("rate: never below their own plan's commission", overflowRate({ termsRate: 12, bookedPlanRate: 10, planRate: 11 }), 11);
+check("paye: a commission plan with no fee", isPayePlan({ monthlyFee: 0, platformFeePercent: 10, billingModel: "usage" }), true);
+check("paye: the free plan is not PAYE, so a booked move to it cannot drop the rate",
+  isPayePlan({ monthlyFee: 0, platformFeePercent: 0, billingModel: "free" }), false);
+check("paye: no commission is not PAYE", isPayePlan({ monthlyFee: 0, platformFeePercent: 0, billingModel: "usage" }), false);
 
 const decision = (over: Record<string, unknown> = {}) => ({ failed: false, mode: "live", basis: "overflow" as const, feePercent: 12, ...over });
 check("charged: live and beyond the limit", chargedCommission(decision(), 0), { platformFeePercent: 12, commissionBasis: "overflow" });
@@ -263,6 +270,14 @@ const withLine = planBullets(cardPlan, "OVERFLOW");
 check("pricing card: the overflow line sits after the limits, before the marketing bullets",
   withLine.indexOf("OVERFLOW") === withLine.indexOf("Marketing bullet") - 1 && withLine.indexOf("OVERFLOW") > 0, true);
 check("pricing card: without it, nothing changes", planBullets(cardPlan).includes("OVERFLOW"), false);
+
+/* ------------------------------------------------------------ the statement's rate */
+
+check("statement rate: the one charged that month", rateLabel([12, 12, 12], 15), "12");
+check("statement rate: two rates in one month", rateLabel([15, 12], 15), "12 and 15");
+check("statement rate: three", rateLabel([10, 15, 12], null), "10, 12 and 15");
+check("statement rate: none recorded, today's terms", rateLabel([], 12), "12");
+check("statement rate: none at all is never 0%", rateLabel([], null), "your overflow");
 
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

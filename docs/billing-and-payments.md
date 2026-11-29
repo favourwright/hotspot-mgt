@@ -697,6 +697,11 @@ whole fee is free on any plan and is not topped up. Below `UPGRADE_TOP_UP_FLOOR_
 the tenant moved plan some other way is held for review (`billing_plan_changed`): it was
 worked out from a plan they are no longer on.
 
+Paying the current plan's next period while a cheaper move is booked moves the booking
+to the end of the newly paid time: they keep the plan they paid for, then move. A
+top-up records the paid-through date it was priced for (`quotedPaidThrough`) and is held
+as `billing_plan_changed` if a renewal has moved it since.
+
 A cheaper move is booked on the tenant (`scheduledPlanChange`) and the owner is emailed
 (`owner.plan_change_scheduled`); the settings card shows it with a button to keep the
 current plan (DELETE on this route). **It is applied by `getPlanFeeState`**, before the
@@ -824,7 +829,10 @@ generated codes still reach new customers, worded by what the tenant has
 
 **Tallies and the statement.** Fulfilment's bookkeeping transaction, which runs once per
 sale, adds each sale beyond the limit to `overflowMonths/{YYYY-MM}` (charged or recorded,
-and "fresh" codes); refusals are counted there too. The notice, the monthly statement
+"fresh" codes, and the rates charged); refusals are counted there too. The month is fixed
+when fulfilment begins (`Ledger.overflowMonth`) and copied onto the payment, so the tally
+and `overflow:reconcile` agree for a sale that straddles Lagos midnight; the statement
+names the rates the month recorded, not today's terms. The notice, the monthly statement
 (`owner.overflow_statement`, from the daily `plan-fee-due` cron for last month, claimed by
 `statementSentAt`), the settings card and `/superadmin/overflow` read the tally, never a
 month of payments. `npm run overflow:reconcile` checks payments, ledger and tally agree.
@@ -849,6 +857,8 @@ given back.
 - **D5** Overflow applies during trials and fee waivers: the commission ignores waivers.
 - **D6** A free plan keeps its hard cap.
 - **D7** While a move to PAYE is booked, an overflow sale is at the lower of the two rates.
+  Only PAYE (`isPayePlan`: no fee, a commission, not the free plan), and never below the
+  tenant's own plan rate: a booked move to the free plan once dropped it to 0%.
 
 **Not code, and open:** whether VAT applies to platform commission, and whether the
 monthly statement must be a formal invoice. Ask an accountant.

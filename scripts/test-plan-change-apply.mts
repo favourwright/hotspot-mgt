@@ -319,6 +319,56 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
   check("plan change with no terms: none invented", (await tenant("untold")).overflow === undefined && (await log("untold")).length === 0);
 }
 
+// 10. Found in review: paying the next period while a cheaper move is booked
+// keeps the plan for that period; the booking moves with the paid time.
+{
+  const paidThrough = days(10);
+  await makeTenant("renewer", "growth", { nextBillingDate: paidThrough, scheduledPlanChange: booked("starter", paidThrough) });
+  await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc("bill_renew").set({
+    reference: "bill_renew", kind: "plan", tenantId: "renewer", uid: "u1", email: OWNER, planId: "growth",
+    fromPlanId: null, quotedPaidThrough: null, addonKey: null, credits: null,
+    priceKobo: 1_100_000, feeKobo: 0, amountKobo: 1_100_000, couponCode: null, status: "pending",
+    periodFrom: null, periodTo: null, createdAt: now, appliedAt: null,
+  });
+  gateway.set("bill_renew", { amountKobo: 1_100_000, amountPaidKobo: 1_100_000 });
+  const result = await confirmBillingCharge("bill_renew");
+  const t = await tenant("renewer");
+  const paidTo = asDate(t.nextBillingDate);
+  const movesAt = asDate(t.scheduledPlanChange?.effectiveAt);
+  check("renewal while booked: applied", result.state === "applied", result.state);
+  check("renewal while booked: still on the plan just paid for", t.planId === "growth");
+  check("renewal while booked: the move waits for the new paid time",
+    paidTo !== null && movesAt !== null && paidTo.getTime() === movesAt.getTime() && paidTo.getTime() > paidThrough.getTime(),
+    `${paidTo?.toISOString()} vs ${movesAt?.toISOString()}`);
+}
+
+// 11. Found in review: a top-up priced for paid time that has since grown is held.
+{
+  const quoted = days(15);
+  await makeTenant("lengthened", "starter", { nextBillingDate: days(45) });
+  await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc("bill_stale_upgrade").set({
+    reference: "bill_stale_upgrade", kind: "plan_change", tenantId: "lengthened", uid: "u1", email: OWNER,
+    planId: "growth", fromPlanId: "starter", quotedPaidThrough: quoted, addonKey: null, credits: null,
+    priceKobo: 300_000, feeKobo: 0, amountKobo: 300_000, couponCode: null, status: "pending",
+    periodFrom: null, periodTo: null, createdAt: now, appliedAt: null,
+  });
+  gateway.set("bill_stale_upgrade", { amountKobo: 300_000, amountPaidKobo: 300_000 });
+  const result = await confirmBillingCharge("bill_stale_upgrade");
+  const review = (await adminDb.collection(COLLECTIONS.PAYMENT_REVIEWS).doc("bill_stale_upgrade").get()).data();
+  check("top-up after a renewal: held", result.state === "held", result.state);
+  check("top-up after a renewal: says why", review?.kind === "billing_plan_changed");
+  check("top-up after a renewal: not moved", (await tenant("lengthened")).planId === "starter");
+}
+
+// 12. Found in review: the billing date uses the plan's fee now, not the one
+// snapshotted at signup. A tenant whose plan was free when they joined and
+// paid now is not read as moving from a free plan.
+{
+  await makeTenant("repriced", "starter", { monthlyFee: 0, nextBillingDate: null });
+  await applyPlanChangeNow("repriced", (await getBillingPlanById("growth"))!, now, "u1");
+  check("repriced plan: no new debt date from a move between paid plans", (await tenant("repriced")).nextBillingDate === null);
+}
+
 setKnomadPayClient(null);
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

@@ -989,7 +989,8 @@ export async function notifyOverflowStatement(params: {
   monthLabel: string;
   overflowSales: number;
   commissionKobo: number;
-  feePercent: number;
+  /** The rate or rates charged that month, as text ("12", "12 and 15"). */
+  feeLabel: string;
   upgradeNote: string;
 }): Promise<void> {
   const tenant = await loadTenant(params.tenantId);
@@ -1005,7 +1006,7 @@ export async function notifyOverflowStatement(params: {
       month: params.monthLabel,
       overflow_sales: String(params.overflowSales),
       overflow_amount: formatNaira(params.commissionKobo),
-      fee_percent: String(params.feePercent),
+      fee_percent: params.feeLabel,
       upgrade_note: params.upgradeNote,
       settings_url: absoluteUrl(tenantUrl(tenant.slug, "/admin/settings")),
     },

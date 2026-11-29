@@ -534,7 +534,7 @@ export function BillingPlanDialog({
                     ? "Needs a customer limit on a plan that charges."
                     : form.overflowHardCap
                       ? "Hard cap: new customers past the limit are turned away."
-                      : "Customers past the limit are recorded at this rate. Not charged yet (shadow mode)."}
+                      : "Customers past the limit are sold to at this rate, once overflow billing is charging and the business has been told."}
                 </p>
               </div>
               <div className="flex items-center gap-3">

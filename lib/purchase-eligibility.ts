@@ -54,7 +54,7 @@ export type Eligibility =
  * The initiate route always passes both.
  */
 export async function checkPurchaseEligibility(args: {
-  tenant: Pick<Tenant, "id" | "planId"> & { overflow?: unknown; scheduledPlanChange?: unknown };
+  tenant: Pick<Tenant, "id" | "planId"> & { overflow?: unknown; scheduledPlanChange?: unknown; platformFeePercent?: number };
   uid: string;
   planId?: string | null;
   locationId?: string | null;

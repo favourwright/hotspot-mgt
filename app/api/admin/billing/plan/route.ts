@@ -158,6 +158,7 @@ export async function GET(request: NextRequest) {
     ]);
 
     const selling = await sellsBeyondCustomerLimit(tenant);
+    const terms = parseOverflowTerms(tenant.overflow);
 
     return NextResponse.json({
       success: true,
@@ -167,7 +168,10 @@ export async function GET(request: NextRequest) {
         // A tenant already given overflow terms takes on a new plan's rate
         // and limit by moving (lib/plan-change-apply.ts), so the dialog says
         // what they would be. Before the notice there is nothing to disclose.
-        hasOverflowTerms: parseOverflowTerms(tenant.overflow) !== null,
+        hasOverflowTerms: terms !== null,
+        // Their choice at the limit, so the dialog's note does not tell a
+        // tenant who chose the hard cap that they will keep selling.
+        overflowMode: terms?.mode ?? null,
         scheduled: serializeScheduled(state),
         plans: plans.map((plan) => ({
           ...toPublicBillingPlan(plan),
@@ -179,8 +183,11 @@ export async function GET(request: NextRequest) {
           // dialog shows are the ones the move happens at.
           change:
             plan.id === tenant.planId ? null : serializeTiming(timingFor(state, plan, now, config.fairPlanChanges)),
-          // The same card line as at signup, so a plan reads the same wherever it is chosen.
-          overflowLine: overflowOffered(config.overflowBilling) ? overflowCardLine(plan) : null,
+          // The same card line as at signup, but only for a tenant who has
+          // overflow terms: moving plan carries terms over (writePlanChange)
+          // and never creates them, so offering it to anyone else would
+          // promise what the move does not give.
+          overflowLine: overflowOffered(config.overflowBilling) && terms ? overflowCardLine(plan) : null,
         })),
       },
     });
@@ -276,6 +283,7 @@ export async function PATCH(request: NextRequest) {
         email: caller.email,
         planId: plan.id,
         fromPlanId: tenant.planId ?? null,
+        quotedPaidThrough: timing.paidThrough,
         priceKobo: timing.amountKobo,
         description: `Move to ${plan.name}, ${formatDay(now)} to ${formatDay(timing.paidThrough)}`,
       });

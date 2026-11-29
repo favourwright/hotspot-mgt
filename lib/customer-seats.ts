@@ -38,6 +38,7 @@ import { DISPLAY_TIME_ZONE } from "@/lib/utils";
 import {
   classifySale,
   holdsLiveSeat,
+  isPayePlan,
   overflowRate,
   parseOverflowTerms,
   sellsBeyondLimit,
@@ -130,13 +131,14 @@ export interface OverflowContext {
 
 export async function resolveOverflowContext(input: {
   /** The tenant document's `overflow` and `scheduledPlanChange`, as stored. */
-  tenant: { overflow?: unknown; scheduledPlanChange?: unknown };
+  tenant: { overflow?: unknown; scheduledPlanChange?: unknown; platformFeePercent?: unknown };
   billingPlan: BillingPlan | null;
   now?: Date;
 }): Promise<OverflowContext | null> {
   const now = input.now ?? new Date();
   const config = await getPlatformConfig();
   const terms = parseOverflowTerms(input.tenant.overflow);
+  const planRate = typeof input.tenant.platformFeePercent === "number" ? input.tenant.platformFeePercent : 0;
   const state = tenantOverflowState({ platform: config.overflowBilling, terms, now });
   if (state === "off" || !input.billingPlan) return null;
   const freePlan = input.billingPlan.billingModel === "free";
@@ -144,11 +146,11 @@ export async function resolveOverflowContext(input: {
   if (sellsBeyondLimit(state) && terms && terms.maxCustomers !== null && terms.feePercent !== null) {
     const booked = parseScheduledPlanChange(input.tenant.scheduledPlanChange);
     const bookedPlan = booked ? await getBillingPlanById(booked.planId) : null;
-    const bookedPlanRate = bookedPlan && bookedPlan.monthlyFee === 0 ? bookedPlan.platformFeePercent : null;
+    const bookedPlanRate = bookedPlan && isPayePlan(bookedPlan) ? bookedPlan.platformFeePercent : null;
     return {
       state,
       limit: terms.maxCustomers,
-      rate: overflowRate({ termsRate: terms.feePercent, bookedPlanRate }),
+      rate: overflowRate({ termsRate: terms.feePercent, bookedPlanRate, planRate }),
       freePlan,
     };
   }
@@ -290,14 +292,19 @@ export function tallyOverflowSale(
   tenantId: string,
   decision: OverflowDecision,
   charged: boolean,
-  now: Date
+  /** `YYYY-MM`, fixed when fulfilment began (`Ledger.overflowMonth`). */
+  month: string
 ): void {
+  const now = new Date();
   const counters: Record<string, unknown> = {};
   if (decision.basis === "overflow") {
     const kobo = decision.wouldBeCommissionKobo ?? 0;
     if (charged) {
       counters.overflowSales = FieldValue.increment(1);
       counters.overflowCommissionKobo = FieldValue.increment(kobo);
+      // The rates actually charged this month, for the statement: the
+      // tenant's terms today may not be the ones in force then.
+      if (decision.feePercent !== null) counters.ratesCharged = FieldValue.arrayUnion(decision.feePercent);
     } else {
       counters.shadowSales = FieldValue.increment(1);
       counters.shadowCommissionKobo = FieldValue.increment(kobo);
@@ -305,7 +312,7 @@ export function tallyOverflowSale(
   }
   if (decision.intent === "fresh") counters.freshSales = FieldValue.increment(1);
   if (Object.keys(counters).length === 0) return;
-  tx.set(overflowMonthRef(tenantId, shadowMonth(now)), { ...counters, updatedAt: now }, { merge: true });
+  tx.set(overflowMonthRef(tenantId, month), { ...counters, updatedAt: now }, { merge: true });
 }
 
 /**

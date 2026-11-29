@@ -48,6 +48,9 @@ async function authedFetch(url: string, init?: RequestInit) {
   return json.data
 }
 
+/** The notice route's per-request cap (app/api/superadmin/overflow/notice). */
+const NOTICE_BATCH = 200
+
 const STATE_LABEL: Record<string, string> = {
   off: "Off",
   shadow: "Recording",
@@ -71,14 +74,23 @@ export function OverflowClient({
   const [busy, setBusy] = useState(false)
   const noticeable = initial.rows.filter((r) => r.noticeable)
 
+  // The route takes at most NOTICE_BATCH tenants a request: larger sets go in turn.
+  const inBatches = async (tenantIds: string[], dryRun: boolean): Promise<Preview[]> => {
+    const results: Preview[] = []
+    for (let i = 0; i < tenantIds.length; i += NOTICE_BATCH) {
+      const data = await authedFetch("/api/superadmin/overflow/notice", {
+        method: "POST",
+        body: JSON.stringify({ tenantIds: tenantIds.slice(i, i + NOTICE_BATCH), dryRun }),
+      })
+      results.push(...(data.results as Preview[]))
+    }
+    return results
+  }
+
   const preview = async (tenantIds: string[]) => {
     setBusy(true)
     try {
-      const data = await authedFetch("/api/superadmin/overflow/notice", {
-        method: "POST",
-        body: JSON.stringify({ tenantIds, dryRun: true }),
-      })
-      setPreviews(data.results)
+      setPreviews(await inBatches(tenantIds, true))
     } catch (error) {
       toast.add({ title: error instanceof Error ? error.message : "Preview failed", type: "error" })
     } finally {
@@ -92,11 +104,7 @@ export function OverflowClient({
     if (tenantIds.length === 0) return
     setBusy(true)
     try {
-      const data = await authedFetch("/api/superadmin/overflow/notice", {
-        method: "POST",
-        body: JSON.stringify({ tenantIds, dryRun: false }),
-      })
-      const sent = (data.results as Preview[]).filter((r) => r.status === "sent").length
+      const sent = (await inBatches(tenantIds, false)).filter((r) => r.status === "sent").length
       toast.add({ title: `Notice sent to ${sent} ${sent === 1 ? "business" : "businesses"}`, type: "success" })
       setPreviews(null)
       router.refresh()

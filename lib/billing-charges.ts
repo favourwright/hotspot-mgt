@@ -31,13 +31,13 @@ import { estimateProcessingFee } from "@/lib/processing-fees";
 import { getEffectiveBilling } from "@/lib/fee-waivers";
 import { addonIntervalMs, PLAN_INTERVAL_MS } from "@/lib/billing-periods";
 import { invalidateBillingLock } from "@/lib/billing-lock";
-import { invalidateTenant } from "@/lib/tenant-cache";
 import { notifyPlanPaid, notifyPlatformPaymentReview, notifyPurchaseReceived } from "@/lib/notifications";
 import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { paymentDocId } from "@/lib/voucher-fulfilment";
 import { formatDay, formatNaira } from "@/lib/utils";
 import { getBillingPlanById } from "@/lib/billing-plans";
-import { afterPlanChange, writePlanChange } from "@/lib/plan-change-apply";
+import { afterPlanChange, refreshTenantCache, writePlanChange } from "@/lib/plan-change-apply";
+import { parseScheduledPlanChange } from "@/lib/plan-change";
 import { chargeRevenue, revenueEntryId } from "@/lib/platform-revenue";
 import { addPurchasedCredits } from "@/lib/voucher-generation";
 
@@ -59,6 +59,12 @@ export interface BillingCharge {
   planId: string | null;
   /** For `plan_change`: the plan the top-up was worked out from. Null otherwise. */
   fromPlanId: string | null;
+  /**
+   * For `plan_change`: the paid-through date the top-up was priced up to. A
+   * renewal paid before the top-up lands lengthens the paid time, and the
+   * amount no longer covers it, so applying is refused if this has moved.
+   */
+  quotedPaidThrough: Date | null;
   addonKey: string | null;
   /** For `credits`: how many voucher generation credits it buys. */
   credits: number | null;
@@ -118,6 +124,7 @@ function fromStored(data: FirebaseFirestore.DocumentData): BillingCharge {
     email: data.email,
     planId: data.planId ?? null,
     fromPlanId: data.fromPlanId ?? null,
+    quotedPaidThrough: toDate(data.quotedPaidThrough),
     addonKey: data.addonKey ?? null,
     credits: typeof data.credits === "number" ? data.credits : null,
     priceKobo: data.priceKobo,
@@ -159,6 +166,7 @@ export async function startBillingCharge(input: {
   email: string;
   planId?: string | null;
   fromPlanId?: string | null;
+  quotedPaidThrough?: Date | null;
   addonKey?: string | null;
   credits?: number | null;
   priceKobo: number;
@@ -189,6 +197,7 @@ export async function startBillingCharge(input: {
     email: input.email,
     planId: input.planId ?? null,
     fromPlanId: input.fromPlanId ?? null,
+    quotedPaidThrough: input.quotedPaidThrough ?? null,
     addonKey: input.addonKey ?? null,
     credits: input.credits ?? null,
     priceKobo: input.priceKobo,
@@ -368,14 +377,24 @@ async function applyPlanCharge(charge: BillingCharge, paidAt: Date): Promise<Con
     const periodFrom = latest(paidAt, toDate(tenant.nextBillingDate), freeUntil);
     const periodTo = new Date(periodFrom.getTime() + PLAN_INTERVAL_MS);
     const now = new Date();
-    tx.update(tenantRef, { nextBillingDate: periodTo, updatedAt: now });
+    // A move to a cheaper plan booked for when the paid time ran out now waits
+    // for this newly paid time to run out too: they have paid for another
+    // period of this plan, so they keep it for that period. Left alone, the
+    // move happened on the old date and the period just paid for went to the
+    // cheaper plan.
+    const booked = parseScheduledPlanChange(tenant.scheduledPlanChange);
+    const moveBooking =
+      booked && booked.effectiveAt.getTime() < periodTo.getTime()
+        ? { "scheduledPlanChange.effectiveAt": periodTo }
+        : {};
+    tx.update(tenantRef, { nextBillingDate: periodTo, updatedAt: now, ...moveBooking });
     tx.update(chargeRef, { status: "applied", periodFrom, periodTo, appliedAt: now });
     writeChargeRevenue(tx, charge, tenantId, paidAt);
     return { applied: { ...charge, status: "applied" as const, periodFrom, periodTo, appliedAt: now }, slug, didApply: true };
   });
 
   invalidateBillingLock(tenantId);
-  invalidateTenant(slug);
+  refreshTenantCache(slug);
   // A receipt, from the one call that applied it, however many raced to.
   if (didApply) {
     await notifyPlanPaid(tenantId, applied.periodTo!, charge.amountKobo).catch((error) =>
@@ -418,8 +437,20 @@ async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promi
         hold: `Worked out from plan ${charge.fromPlanId}, but the tenant is now on ${tenant.planId ?? "(none)"}`,
       };
     }
+    // The paid time it was priced for has changed, a renewal most likely:
+    // the top-up no longer covers it, so a person decides, as for a plan change.
+    const paidThroughNow = toDate(tenant.nextBillingDate)?.getTime() ?? null;
+    const quoted = charge.quotedPaidThrough?.getTime() ?? null;
+    if (quoted !== null && paidThroughNow !== quoted) {
+      return {
+        ok: false as const,
+        hold: `Priced for paid time to ${charge.quotedPaidThrough!.toISOString()}, but it now runs to ${
+          paidThroughNow === null ? "(none)" : new Date(paidThroughNow).toISOString()
+        }`,
+      };
+    }
     const now = new Date();
-    const { paidThrough } = writePlanChange(tx, { tenantId, tenant, plan, now, by: charge.uid });
+    const { paidThrough } = await writePlanChange(tx, { tenantId, tenant, plan, now, by: charge.uid });
     tx.update(chargeRef, { status: "applied", appliedAt: now });
     writeChargeRevenue(tx, charge, tenantId, paidAt);
     return {
