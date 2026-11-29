@@ -120,6 +120,11 @@ export function SortableTableBody<T extends { id: string }>({
       modifiers={[restrictToVerticalAxis]}
       onDragEnd={onDragEnd}
       accessibility={{
+        // dnd-kit renders its instructions and live region as <div>s where
+        // DndContext sits, which here is inside <table>: invalid markup and a
+        // hydration error. Portal them to <body> instead. They render only
+        // after mount, so the server never reads `document`.
+        container: typeof document === "undefined" ? undefined : document.body,
         announcements,
         screenReaderInstructions: {
           draggable:
