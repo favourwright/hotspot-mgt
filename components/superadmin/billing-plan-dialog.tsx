@@ -1,7 +1,7 @@
 "use client"
 
 import { useErrorState } from "@/components/system/use-error-state";
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -34,6 +34,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { AlertCircle } from "lucide-react"
 import { auth } from "@/lib/firebase"
 import { Addon, BillingModel, BillingPlan } from "@/types/schemas"
+import { limitLabel } from "@/lib/plan-limit-catalog"
 
 interface BillingPlanDialogProps {
   mode: "create" | "edit"
@@ -176,21 +177,16 @@ export function BillingPlanDialog({
   plan,
   addons,
 }: BillingPlanDialogProps) {
-  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  // Starts from the plan being edited, or blank. Reset by remounting, not
+  // by an effect on `open`: the parent gives each opening a new `key`
+  // (billing-plans-client.tsx), so a fresh form and a cleared error are a
+  // consequence of the click that opened it, the same as
+  // plan-change-dialog.tsx, and there is no render with stale values first.
+  const [form, setForm] = useState<FormState>(() =>
+    mode === "edit" && plan ? planToForm(plan) : EMPTY_FORM
+  )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useErrorState("Couldn't save billing plan")
-
-  useEffect(() => {
-    if (!open) return
-    setError(null)
-    if (mode === "edit" && plan) {
-      setForm(planToForm(plan))
-    } else {
-      setForm(EMPTY_FORM)
-    }
-    // `setError` is useErrorState's memoised setter, stable for a literal
-    // title, so naming it changes nothing about when this runs.
-  }, [open, mode, plan, setError])
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
@@ -471,19 +467,19 @@ export function BillingPlanDialog({
                 {
                   key: "maxLocations",
                   unlimitedKey: "maxLocationsUnlimited",
-                  label: "Locations",
+                  label: limitLabel("maxLocations", { qualified: true }),
                   placeholder: "e.g. 3",
                 },
                 {
                   key: "maxRouters",
                   unlimitedKey: "maxRoutersUnlimited",
-                  label: "Routers",
+                  label: limitLabel("maxRouters", { qualified: true }),
                   placeholder: "e.g. 5",
                 },
                 {
                   key: "maxCustomers",
                   unlimitedKey: "maxCustomersUnlimited",
-                  label: "Active customers (30 days)",
+                  label: limitLabel("maxCustomers", { qualified: true }),
                   placeholder: "e.g. 500",
                 },
               ] as const
@@ -520,7 +516,9 @@ export function BillingPlanDialog({
                 ("none included, credits only") and is the default. */}
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
-                <Label className="shrink-0">Generated codes per billing cycle</Label>
+                <Label className="shrink-0">
+                  {limitLabel("maxGeneratedVouchers", { qualified: true })}
+                </Label>
                 <p className="text-xs text-muted-foreground">
                   Needs the Voucher Generation addon. 0 means credits only.
                 </p>

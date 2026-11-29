@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { Addon, BillingPlan } from "@/types/schemas"
-import { ACTIVE_CUSTOMER_LIMIT_NOUN } from "@/lib/active-customers"
+import { PLAN_CARD_LIMITS, allowanceNoun, type PlanCardLimitKey } from "@/lib/plan-limit-catalog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/system/button"
 import {
@@ -90,12 +90,18 @@ function pricingSummary(plan: BillingPlan): string {
  * icon carries the category, so the label only has to carry the number,
  * and "unlimited" becomes a glyph instead of a bare ∞ character.
  */
+const LIMIT_ICONS: Record<PlanCardLimitKey, typeof MapPin> = {
+  maxLocations: MapPin,
+  maxRouters: Router,
+  maxCustomers: Users,
+}
+
 function LimitsSummary({ plan }: { plan: BillingPlan }) {
-  const limits = [
-    { icon: MapPin, value: plan.limits.maxLocations, noun: "locations" },
-    { icon: Router, value: plan.limits.maxRouters, noun: "routers" },
-    { icon: Users, value: plan.limits.maxCustomers, noun: ACTIVE_CUSTOMER_LIMIT_NOUN },
-  ]
+  const limits = PLAN_CARD_LIMITS.map((key) => ({
+    icon: LIMIT_ICONS[key],
+    value: plan.limits[key],
+    noun: allowanceNoun(key, plan.limits[key]),
+  }))
 
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -126,6 +132,9 @@ export function BillingPlansClient({
   const [dialogOpen, setDialogOpen] = useState(false)
   const [dialogMode, setDialogMode] = useState<"create" | "edit">("create")
   const [editingPlan, setEditingPlan] = useState<BillingPlan | null>(null)
+  // Bumped on every open, so the dialog mounts fresh and starts from the
+  // plan being edited (or a blank form) rather than whatever was typed last.
+  const [dialogSession, setDialogSession] = useState(0)
   const [deleteTarget, setDeleteTarget] = useState<BillingPlan | null>(null)
   const [loadingId, setLoadingId] = useState<string | null>(null)
 
@@ -134,12 +143,14 @@ export function BillingPlansClient({
   const handleCreate = () => {
     setDialogMode("create")
     setEditingPlan(null)
+    setDialogSession((n) => n + 1)
     setDialogOpen(true)
   }
 
   const handleEdit = (plan: BillingPlan) => {
     setDialogMode("edit")
     setEditingPlan(plan)
+    setDialogSession((n) => n + 1)
     setDialogOpen(true)
   }
 
@@ -354,6 +365,7 @@ export function BillingPlansClient({
       </SurfaceCard>
 
       <BillingPlanDialog
+        key={dialogSession}
         mode={dialogMode}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
