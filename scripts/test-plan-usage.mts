@@ -67,8 +67,9 @@ check("label with its period", limitLabel("maxCustomers", { qualified: true }) =
 check("label without a period", limitLabel("maxRouters", { qualified: true }) === "Routers");
 check("plan card: one", allowanceText("maxLocations", 1) === "Up to 1 location");
 check("plan card: unlimited", allowanceText("maxRouters", null) === "Unlimited routers");
-check("plan card: customers", allowanceText("maxCustomers", 50) === "Up to 50 active customers a month");
-check("plan card: one customer", allowanceText("maxCustomers", 1) === "Up to 1 active customer a month");
+check("plan card: unlimited customers", allowanceText("maxCustomers", null) === "Unlimited active customers");
+check("plan card: customers", allowanceText("maxCustomers", 50) === "Up to 50 active customers (last 30 days)");
+check("plan card: one customer", allowanceText("maxCustomers", 1) === "Up to 1 active customer (last 30 days)");
 check("plan cards list locations, routers, customers", PLAN_CARD_LIMITS.join() === "maxLocations,maxRouters,maxCustomers");
 {
   const bullets = planBullets({
@@ -78,7 +79,7 @@ check("plan cards list locations, routers, customers", PLAN_CARD_LIMITS.join() =
   });
   check(
     "plan card bullets: limits first, from the catalog",
-    bullets.join("|") === "Up to 3 locations|Unlimited routers|Up to 50 active customers a month|Extra",
+    bullets.join("|") === "Up to 3 locations|Unlimited routers|Up to 50 active customers (last 30 days)|Extra",
     bullets.join("|")
   );
 }

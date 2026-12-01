@@ -41,7 +41,7 @@ export interface PlanLimitDefinition {
   qualifier: string | null;
   /** What is counted now: "43 of 50 active customers". */
   nouns: { one: string; many: string };
-  /** What a plan allows, on plan cards: "Up to 50 active customers a month". */
+  /** What a plan allows, on plan cards: "Up to 50 active customers (last 30 days)". */
   allowanceNouns: { one: string; many: string };
   /** In "your customer limit", in the limit emails' subject and lead. */
   limitName: string;
@@ -71,7 +71,10 @@ export const PLAN_LIMIT_CATALOG: Record<PlanLimitKey, PlanLimitDefinition> = {
     label: "Active customers",
     qualifier: `last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days`,
     nouns: { one: "active customer", many: "active customers" },
-    allowanceNouns: { one: "active customer a month", many: ACTIVE_CUSTOMER_LIMIT_NOUN },
+    allowanceNouns: {
+      one: `active customer (last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days)`,
+      many: ACTIVE_CUSTOMER_LIMIT_NOUN,
+    },
     limitName: "customer",
     counts: `Customers who paid in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days.`,
     stops: "sales",
@@ -147,13 +150,18 @@ export function limitLabel(key: PlanLimitKey, { qualified = false } = {}): strin
   return qualified && qualifier ? `${label} (${qualifier})` : label;
 }
 
-/** The plan-card noun for an allowance, singular only for exactly one. */
+/**
+ * The plan-card noun for an allowance, singular only for exactly one. With no
+ * cap the period means nothing, so it is the bare noun: "Unlimited active
+ * customers", not "Unlimited active customers (last 30 days)".
+ */
 export function allowanceNoun(key: PlanLimitKey, cap: number | null): string {
+  if (cap === null || cap === undefined) return PLAN_LIMIT_CATALOG[key].nouns.many;
   const { one, many } = PLAN_LIMIT_CATALOG[key].allowanceNouns;
   return cap === 1 ? one : many;
 }
 
-/** "Up to 50 active customers a month", or "Unlimited routers". */
+/** "Up to 50 active customers (last 30 days)", or "Unlimited routers". */
 export function allowanceText(key: PlanLimitKey, cap: number | null | undefined): string {
   return cap === null || cap === undefined
     ? `Unlimited ${allowanceNoun(key, null)}`

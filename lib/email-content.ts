@@ -25,6 +25,7 @@
  */
 import type { EmailKey } from "@/lib/email-catalog";
 import { PLAN_LIMIT_CATALOG } from "@/lib/plan-limit-catalog";
+import { ACTIVE_CUSTOMER_WINDOW_DAYS } from "@/lib/active-customers";
 
 // The limit emails are only ever sent for the customer limit (routers and
 // locations are met by the refusal itself), so their "what happens" lines
@@ -747,7 +748,7 @@ const DEFS: Def[] = [
   {
     key: "owner.overflow_approaching",
     subject: "{{business_name}} is close to its customer limit",
-    preheader: "{{current_count}} of {{limit_value}} customers this month.",
+    preheader: `{{current_count}} of {{limit_value}} customers in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days.`,
     heading: "Close to your limit",
     lead: `${EM("business_name")} has {{current_count}} of its {{limit_value}} customers on the ${EM("subscription_plan")} plan.`,
     blocks: [

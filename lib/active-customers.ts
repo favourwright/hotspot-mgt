@@ -25,8 +25,12 @@ const WINDOW_MS = ACTIVE_CUSTOMER_WINDOW_DAYS * 24 * 60 * 60 * 1000;
  */
 export const CUSTOMER_LIMIT_WARNING_SHARE = 0.8;
 
-/** How a customer limit reads on a plan card, after the number. */
-export const ACTIVE_CUSTOMER_LIMIT_NOUN = "active customers a month";
+/**
+ * How a customer limit reads on a plan card, after the number. It names the
+ * rolling window rather than "a month": nothing resets on the 1st, each
+ * customer stops counting 30 days after their last purchase.
+ */
+export const ACTIVE_CUSTOMER_LIMIT_NOUN = `active customers (last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days)`;
 
 /** The oldest purchase that still counts. A purchase at exactly this moment does. */
 export function activeCustomerWindowStart(now: Date): Date {
