@@ -315,11 +315,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "If you choose a plan with a monthly fee, that first month is charged during registration itself - your account is only created and activated once that payment succeeds. This also sets up automatic billing, so you won't need to manually pay again each month.",
+            text: "If you choose a plan with a monthly fee, that first month is charged during registration itself - your account is only created and activated once that payment succeeds. Each payment covers one month. Nothing is charged automatically after that: we email you before your month runs out, and you pay the next one from Settings.",
           },
           {
             type: "paragraph",
-            text: "The exceptions are a plan with a free trial or a promo code that covers the fee, where nothing is charged at signup, and a partial promo discount, where the reduced amount is charged once. In those cases you pay the full fee from your settings when the offer ends, and that payment starts automatic billing.",
+            text: "The exceptions are a plan with a free trial or a promo code that covers the fee, where nothing is charged at signup, and a partial promo discount, where you pay the reduced fee each month for as long as the promo lasts. When the offer ends, you pay the full fee from your settings.",
           },
           {
             type: "paragraph",
@@ -362,7 +362,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
   },
   {
     id: "billing",
-    title: "Billing & Subscriptions",
+    title: "Billing & Payments",
     description: "Ongoing payments once your business is set up.",
     entries: [
       {
@@ -391,7 +391,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "We email you before it ends and again when your fee is due. Pay from Settings to start your subscription. New sales pause if the fee stays unpaid after a short grace period, and your dashboard and email give the exact date.",
+            text: "We email you before it ends and again when your fee is due. Pay from Settings to keep your plan going. New sales pause if the fee stays unpaid after a short grace period, and your dashboard and email give the exact date.",
           },
           {
             type: "callout",
@@ -402,15 +402,15 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: "subscription-failed",
-        question: "What happens if my monthly subscription payment fails?",
+        question: "What happens if I don't pay my monthly fee on time?",
         answer: [
           {
             type: "paragraph",
-            text: "Your account is marked past-due and we email you. Your card is retried automatically over the next few days, and your sales carry on while it does.",
+            text: "Nothing is charged automatically, so there is no card payment to fail. We email you a few days before your paid month runs out, and you can renew from Settings in its last week without losing any days.",
           },
           {
             type: "paragraph",
-            text: "If the subscription ends without a successful payment, your fee becomes due. New sales pause if it stays unpaid after a short grace period, and paying from Settings restarts them.",
+            text: "If the month runs out unpaid, your fee becomes due and we email you the exact date new sales pause, after a short grace period. Vouchers you've already sold keep working, and paying from Settings restarts sales straight away.",
           },
         ],
       },
@@ -438,27 +438,27 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "Yes. Open Settings and choose \"Change plan\". The move takes effect immediately, and your new plan's commission applies to sales from then on. Nothing is deleted when you move to a smaller plan: anything over its limits keeps running, but you can't add more until you're back under them. You'll be asked to confirm this first.",
+            text: "Yes. Open Settings and choose \"Change plan\". Before you confirm, it tells you when the move happens and what, if anything, it costs, and your new plan's commission applies to sales from then on. Nothing is deleted when you move to a smaller plan: anything over its limits keeps running, but you can't add more until you're back under them. You'll be asked to confirm this first.",
           },
           {
             type: "callout",
             tone: "info",
-            text: "If you pay by subscription, your card is charged the new fee from your next billing date, and moving to a plan with no monthly fee stops the subscription. Nothing is refunded or added for the period you've already paid for.",
+            text: "If you have paid time left, moving to a bigger plan means paying the difference for the days remaining, and the new plan starts once that is paid. A move to a smaller plan, or to one with no monthly fee, starts when your paid time runs out, so you keep what you paid for.",
           },
         ],
       },
       {
         id: "cancel-subscription",
-        question: "How do I cancel my subscription?",
+        question: "How do I stop paying for my plan?",
         answer: [
           {
             type: "paragraph",
-            text: "Open Settings, choose \"Manage subscription\" and confirm. This stops it renewing, and you keep selling until the end of the period you've paid for. Your vouchers, customers and routers aren't affected.",
+            text: "There is nothing to cancel. Each payment covers one month, and nothing is charged unless you pay from Settings. If you don't renew, you keep selling until the end of the month you've paid for. Your vouchers, customers and routers aren't affected.",
           },
           {
             type: "callout",
             tone: "warning",
-            text: "When that period ends, your fee becomes due and new sales pause after a short grace period unless you pay it. You can restart your subscription from Settings at that point. If you want to stop paying and keep selling, move to a plan with no monthly fee instead - see the question above about switching.",
+            text: "When that month ends, your fee becomes due and new sales pause after a short grace period unless you pay it. Paying from Settings restarts them. If you want to stop paying and keep selling, move to a plan with no monthly fee instead - see the question above about switching.",
           },
         ],
       },
@@ -713,7 +713,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "Your portal page stops serving its sign-in form and plans, and shows customers a neutral \"unavailable\" message that says nothing about billing. A subscription gets a short grace period first, because failed payments are retried automatically. Paying again brings the page back with no reinstall.",
+            text: "Your portal keeps working for 3 days after the period you paid for ends. After that, the page stops serving its sign-in form and plans, and shows customers a neutral \"unavailable\" message that says nothing about billing. Paying again brings the page back with no reinstall.",
           },
         ],
       },
