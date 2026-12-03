@@ -98,3 +98,12 @@ export function newId(): string {
   for (let i = 0; i < 20; i++) id += ID_CHARS[randomInt(ID_CHARS.length)];
   return id;
 }
+
+/**
+ * Rows after a cursor in a `createdAt desc, id desc` list: strictly before
+ * (at, id), with ids in byte order as Firestore's document names were, so a
+ * cursor issued by the Firestore version lands on the same row.
+ */
+export function keysetBefore(timeColumn: AnyColumn, idColumn: AnyColumn, at: Date, id: string) {
+  return sql`(${timeColumn}, ${idColumn} collate "C") < (${at.toISOString()}::timestamptz, ${id} collate "C")`;
+}

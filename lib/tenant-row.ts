@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { tenants } from "@/lib/db-schema";
+import { reviveDates } from "@/lib/db-rows";
 
 export type TenantRow = typeof tenants.$inferSelect;
 
@@ -25,4 +26,18 @@ export async function updateTenantRow(
     .where(eq(tenants.id, tenantId))
     .returning({ slug: tenants.slug });
   return row?.slug ?? null;
+}
+
+/**
+ * A tenant's row the way its document used to read: null columns left out
+ * (as fields the document never had), nested times as Dates. For the code
+ * that reads a few fields with `??` and `?.`; undefined when there is no
+ * tenant.
+ */
+export async function readTenantFields(
+  tenantId: string
+): Promise<Record<string, any> | undefined> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const row = await readTenantRow(tenantId);
+  if (!row) return undefined;
+  return Object.fromEntries(Object.entries(reviveDates("tenants", row)).filter(([, v]) => v !== null));
 }

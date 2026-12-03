@@ -235,6 +235,9 @@ Progress (branch `supabase-migration`):
 | `users`, tenant row cache | Ported: lib/user-row.ts, session, register, auth helpers, server auth, profile creation, email reconcile, getTenantDocById. Checked on staging without Firestore (quota out, see below) |
 | Tenant settings, locations, routers, plans, WireGuard peers | Ported: lib/tenant-row.ts, lib/fleet-rows.ts, the owner settings routes, superadmin tenant status, location/router/plan CRUD and portal install, plan order, plans cache, router lookup, fleet, plan limits, wg-peers. Capacity creates use `createWithinCapacitySql` (advisory lock); test:capacity-race-sql passes on staging |
 | Developer platform | Ported: API keys, decision hooks and their call log, breaker alerts, customer links, walled-garden sync, webhook endpoints, events and deliveries, v1 customers/payments/vouchers by id. Migration 0005 adds the endpoint fields the code wrote and no document had (`disabledAt`, `createdBy`, `updatedAt`). Races in test:capacity-race-sql |
+| Superadmin billing, waivers, entitlement reads and grants | Ported: lib/fee-waivers.ts, `getEntitlement`, the superadmin billing, waivers and entitlements routes. `readTenantFields` (lib/tenant-row.ts) is the document-shaped tenant read for code that reads a few fields with `??` |
+| Paginated lists | Ported: lib/transactions.ts, lib/vouchers-list.ts, on `keysetBefore` (lib/db-rows.ts): `(created_at, id collate "C") <`, so a cursor issued by the Firestore version lands on the same row. Every page of every tenant joins up with no gap or repeat on staging |
+| Dashboards and the stats rollup | Ported: lib/stats-rollup.ts, lib/dashboard-stats.ts, scripts/backfill-stats.mts (now takes `--target`). Month rows are merged per day in a locked transaction, as the Firestore merge write did. All 457 stored days recompute to the same figures but one: a tenant created 2026-10-15 and deleted since |
 | Onboarding (create-tenant) | Phase 4: its tenant write is batched with the signup charge (`prepareSignupClaim` in billing-charges) |
 
 Rules the port follows:
@@ -289,7 +292,9 @@ test:customer-limit, test:signup (and the
 others listed under phase 4).
 
 Docs to update when this lands: `scripts/seed-addons.mts` now needs
-`--target` (docs/addons.md, runbook step 5b).
+`--target` (docs/addons.md, runbook step 5b), and so does
+`npm run stats:backfill` (docs/cron-jobs.md, docs/decisions-and-gotchas.md,
+docs/data-model.md, which also call the month rows documents).
 
 Read-mostly and config first, so the port's patterns settle before money:
 

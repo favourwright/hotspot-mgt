@@ -9,8 +9,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow } from "@/lib/tenant-row";
 import { verifySuperAdmin, handleAuthError } from "@/lib/auth-helpers";
 import { getBillingPlanById, getAllBillingPlans } from "@/lib/billing-plans";
 import { getEffectiveBilling, listFeeWaivers } from "@/lib/fee-waivers";
@@ -31,11 +30,7 @@ export async function GET(
     await verifySuperAdmin(request.headers.get("authorization"));
     const { id: tenantId } = await params;
 
-    const tenantDoc = await adminDb
-      .collection(COLLECTIONS.TENANTS)
-      .doc(tenantId)
-      .get();
-    const tenant = tenantDoc.data();
+    const tenant = await readTenantRow(tenantId);
     if (!tenant) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
@@ -81,7 +76,7 @@ export async function GET(
           planName: tenant.planName ?? "",
           monthlyFee: tenant.monthlyFee ?? 0,
           platformFeePercent: tenant.platformFeePercent ?? 0,
-          paidThrough: tenant.nextBillingDate?.toDate?.()?.toISOString() ?? null,
+          paidThrough: tenant.nextBillingDate?.toISOString() ?? null,
           knomadPayeeReference: tenant.knomadPayeeReference ?? null,
         },
         billing,
@@ -131,8 +126,7 @@ export async function PATCH(
       );
     }
 
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const tenant = (await tenantRef.get()).data();
+    const tenant = await readTenantRow(tenantId);
     if (!tenant) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },

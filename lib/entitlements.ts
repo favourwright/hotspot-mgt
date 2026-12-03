@@ -20,13 +20,13 @@
  * subcollection is closed to the client in both directions.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { entitlements } from "@/lib/db-schema";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { readAddon } from "@/lib/addon-row";
 import { AddonKey } from "@/lib/addon-catalog";
 import { Addon, AddonEntitlement, EntitlementStatus } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
 import { cache } from "react";
 import { createDocCache } from "@/lib/doc-cache";
 import { getTenantDocById } from "@/lib/tenant-cache";
@@ -51,11 +51,6 @@ export function invalidateAddon(key: string): void {
  */
 export const PAST_DUE_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 
-function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  return null;
-}
 
 export interface EntitlementState {
   addonKey: string;
@@ -115,25 +110,24 @@ export const getEntitlement = cache(async function getEntitlement(
   tenantId: string,
   addonKey: string
 ): Promise<AddonEntitlement | null> {
-  const doc = await adminDb
-    .collection(TENANT_COLLECTIONS.entitlements(tenantId))
-    .doc(addonKey)
-    .get();
-  const data = doc.data();
-  if (!doc.exists || !data) return null;
+  const [data] = await db()
+    .select()
+    .from(entitlements)
+    .where(and(eq(entitlements.tenantId, tenantId), eq(entitlements.addonKey, addonKey)));
+  if (!data) return null;
 
   return {
-    addonKey: doc.id,
+    addonKey: data.addonKey,
     source: data.source === "grant" ? "grant" : "purchase",
-    status: data.status ?? "expired",
-    pricingModel: data.pricingModel ?? "subscription",
-    lastPaymentRef: data.lastPaymentRef ?? null,
-    amountPaid: data.amountPaid ?? 0,
-    grantedAt: toDate(data.grantedAt) ?? new Date(0),
-    currentPeriodEnd: toDate(data.currentPeriodEnd),
-    pastDueSince: toDate(data.pastDueSince),
-    cancelledAt: toDate(data.cancelledAt),
-    updatedAt: toDate(data.updatedAt) ?? new Date(0),
+    status: (data.status ?? "expired") as EntitlementStatus,
+    pricingModel: (data.pricingModel ?? "subscription") as AddonEntitlement["pricingModel"],
+    lastPaymentRef: data.lastPaymentRef,
+    amountPaid: data.amountPaid,
+    grantedAt: data.grantedAt,
+    currentPeriodEnd: data.currentPeriodEnd,
+    pastDueSince: data.pastDueSince,
+    cancelledAt: data.cancelledAt,
+    updatedAt: data.updatedAt,
   };
 });
 

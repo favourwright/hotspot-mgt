@@ -12,8 +12,10 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { entitlements } from "@/lib/db-schema";
+import { readTenantRow } from "@/lib/tenant-row";
 import { verifySuperAdmin, handleAuthError } from "@/lib/auth-helpers";
 import { isAddonKey } from "@/lib/addon-catalog";
 import { z } from "zod";
@@ -48,7 +50,7 @@ export async function POST(
       );
     }
 
-    if (!(await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get()).exists) {
+    if (!(await readTenantRow(tenantId))) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
@@ -56,24 +58,26 @@ export async function POST(
     }
 
     const now = new Date();
-    await adminDb
-      .collection(TENANT_COLLECTIONS.entitlements(tenantId))
-      .doc(addonKey)
-      .set({
-        addonKey,
-        source: "grant",
-        status: "active",
-        // one_time never expires and ignores currentPeriodEnd, which is what
-        // "they have this because we said so" should mean.
-        pricingModel: "one_time",
-        lastPaymentRef: null,
-        amountPaid: 0,
-        grantedAt: now,
-        currentPeriodEnd: null,
-        pastDueSince: null,
-        cancelledAt: null,
-        updatedAt: now,
-      });
+    // Replaces whatever was there, as the document set() did.
+    const grant = {
+      source: "grant",
+      status: "active",
+      // one_time never expires and ignores currentPeriodEnd, which is what
+      // "they have this because we said so" should mean.
+      pricingModel: "one_time",
+      lastPaymentRef: null,
+      amountPaid: 0,
+      grantedAt: now,
+      currentPeriodEnd: null,
+      pastDueSince: null,
+      cancelledAt: null,
+      renewalNotifiedFor: null,
+      updatedAt: now,
+    };
+    await db()
+      .insert(entitlements)
+      .values({ tenantId, addonKey, ...grant })
+      .onConflictDoUpdate({ target: [entitlements.tenantId, entitlements.addonKey], set: grant });
 
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -106,19 +110,20 @@ export async function DELETE(
       );
     }
 
-    const ref = adminDb
-      .collection(TENANT_COLLECTIONS.entitlements(tenantId))
-      .doc(validation.data.addonKey);
-    const doc = await ref.get();
+    const theEntitlement = and(
+      eq(entitlements.tenantId, tenantId),
+      eq(entitlements.addonKey, validation.data.addonKey)
+    );
+    const [doc] = await db().select({ source: entitlements.source }).from(entitlements).where(theEntitlement);
 
-    if (!doc.exists) {
+    if (!doc) {
       return NextResponse.json(
         { success: false, error: "No entitlement to withdraw" },
         { status: 404 }
       );
     }
 
-    if (doc.data()?.source !== "grant") {
+    if (doc.source !== "grant") {
       return NextResponse.json(
         {
           success: false,
@@ -129,7 +134,8 @@ export async function DELETE(
       );
     }
 
-    await ref.delete();
+    // Only a grant, checked again in the delete itself.
+    await db().delete(entitlements).where(and(theEntitlement, eq(entitlements.source, "grant")));
 
     return NextResponse.json({ success: true });
   } catch (error) {

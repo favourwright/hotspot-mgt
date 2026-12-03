@@ -10,22 +10,24 @@
  * counts) are what was true on the morning after, and cannot be known for a
  * past day; those days simply have none.
  *
- * Reads: about 3 per tenant per day, plus 5 per day for the platform. The
- * estimate is printed before anything runs. A dry run unless given --apply.
+ * A dry run unless given --apply. The database is named every time
+ * (scripts/db-target.mts says why).
  *
- * Uses .env.production, so this reads and writes the live project.
- *
- * Run: npm run stats:backfill -- --from=2026-10-01
- * Then: npm run stats:backfill -- --from=2026-10-01 --apply
+ * Run: npm run stats:backfill -- --target production --from=2026-10-01
+ * Then: npm run stats:backfill -- --target production --from=2026-10-01 --apply
  * --from defaults to the 1st of last month, the furthest back a dashboard
  * looks. It always runs up to yesterday, in Lagos.
  */
 import { loadScriptEnv } from "./load-env.mjs";
+import { describeUrl, pointAtTarget, targetFromArgs } from "./db-target.mjs";
 
 loadScriptEnv();
+const target = targetFromArgs();
+const url = pointAtTarget(target);
 
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS } = await import("../lib/firebase-collections");
+const { inArray } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { tenants: tenantsTable } = await import("../lib/db-schema");
 const { displayZoneDateKey } = await import("../lib/utils");
 const { addDays, dateKeyFor, monthKeyOf, previousMonthKey } = await import("../lib/stats-period");
 const rollup = await import("../lib/stats-rollup");
@@ -44,16 +46,16 @@ if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || from > yesterday) {
 const dateKeys: string[] = [];
 for (let key = from; key <= yesterday; key = addDays(key, 1)) dateKeys.push(key);
 
-const tenants = await adminDb
-  .collection(COLLECTIONS.TENANTS)
-  .where("status", "in", ["active", "suspended"])
-  .select()
-  .get();
-const tenantIds = tenants.docs.map((d) => d.id);
+const tenantIds = (
+  await db()
+    .select({ id: tenantsTable.id })
+    .from(tenantsTable)
+    .where(inArray(tenantsTable.status, ["active", "suspended"]))
+).map((t) => t.id);
 
 console.log(
-  `${apply ? "APPLY" : "DRY RUN"}: ${dateKeys.length} days (${from} to ${yesterday}), ` +
-    `${tenantIds.length} tenants, about ${dateKeys.length * (tenantIds.length * 3 + 5)} reads`
+  `${apply ? "APPLY" : "DRY RUN"} on ${target} (${describeUrl(url)}): ${dateKeys.length} days ` +
+    `(${from} to ${yesterday}), ${tenantIds.length} tenants`
 );
 
 // One month at a time, so each tenant's days for it land in one write and

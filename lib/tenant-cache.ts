@@ -104,16 +104,6 @@ export function invalidateTenant(slug: string): void {
 export const getTenantDocById = cache(async function getTenantDocById(
   tenantId: string
 ): Promise<FirebaseFirestore.DocumentData | undefined> {
-  const { eq } = await import("drizzle-orm");
-  const { db } = await import("@/lib/db");
-  const { tenants } = await import("@/lib/db-schema");
-  const { reviveDates } = await import("@/lib/db-rows");
-
-  const [row] = await db().select().from(tenants).where(eq(tenants.id, tenantId));
-  if (!row) return undefined;
-  // Null columns left out, as the fields a document never had were: its
-  // callers read with `??` and `?.`, and nested times come back as Dates.
-  return Object.fromEntries(
-    Object.entries(reviveDates("tenants", row)).filter(([, v]) => v !== null)
-  );
+  const { readTenantFields } = await import("@/lib/tenant-row");
+  return readTenantFields(tenantId);
 });

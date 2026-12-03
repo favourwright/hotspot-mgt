@@ -16,9 +16,9 @@
  * documents + 4 live sums (8 before the job) + 7 counts and sums. Cached per tenant
  * and invalidated on each sale (lib/stats-cache.ts).
  */
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { AggregateField } from "firebase-admin/firestore";
+import { count, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations, plans, routers } from "@/lib/db-schema";
 import { displayZoneDateKey, startOfDisplayZoneDate } from "@/lib/utils";
 import {
   addDays,
@@ -40,6 +40,8 @@ import {
 import {
   PLATFORM_INCOME_FIELDS,
   TENANT_FLOW_FIELDS,
+  countActiveVouchers,
+  tenantCounts,
   newTenantsBetween,
   platformIncomeBetween,
   readPlatformMonth,
@@ -164,14 +166,13 @@ export async function getTenantStats(
   const todayKey = displayZoneDateKey(now);
   const month = monthKeyOf(todayKey);
 
-  const [thisMonth, lastMonthDays, snapshot, routers, locations, plans] = await Promise.all([
+  const [thisMonth, lastMonthDays, snapshot, [routerCount], [locationCount], [planCount]] = await Promise.all([
     readTenantMonth(tenantId, month),
     readTenantMonth(tenantId, previousMonthKey(month)),
     tenantSnapshot(tenantId),
-    // Unfiltered `count()` needs no composite index and bills one read.
-    adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).count().get(),
-    adminDb.collection(TENANT_COLLECTIONS.locations(tenantId)).count().get(),
-    adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).count().get(),
+    db().select({ n: count() }).from(routers).where(eq(routers.tenantId, tenantId)),
+    db().select({ n: count() }).from(locations).where(eq(locations.tenantId, tenantId)),
+    db().select({ n: count() }).from(plans).where(eq(plans.tenantId, tenantId)),
   ]);
 
   const { stored, liveFromKey } = splitMonthToDate(TENANT_FLOW_FIELDS, thisMonth, todayKey);
@@ -209,9 +210,9 @@ export async function getTenantStats(
       }),
       pace: paceSeries(todayKey, filled, lastMonthDays, revenue, revenue(todayFigures), revenue(monthFigures)),
     },
-    routerCount: routers.data().count,
-    locationCount: locations.data().count,
-    planCount: plans.data().count,
+    routerCount: routerCount.n,
+    locationCount: locationCount.n,
+    planCount: planCount.n,
   };
 }
 
@@ -250,26 +251,13 @@ export async function getPlatformOverview(
   const todayKey = displayZoneDateKey(now);
   const month = monthKeyOf(todayKey);
   const monthStart = startOfDisplayZoneDate(dateKeyFor(month, 1))!;
-  const tenants = adminDb.collection(COLLECTIONS.TENANTS);
-
-  const [thisMonth, lastMonthDays, newTenants, total, active, mrr, suspended, pending, vouchers] =
-    await Promise.all([
-      readPlatformMonth(month),
-      readPlatformMonth(previousMonthKey(month)),
-      newTenantsBetween(monthStart, null),
-      tenants.count().get(),
-      // MRR's sum and the count are separate queries on purpose: beside a
-      // `sum()`, a count only sees documents that have the summed field
-      // (lib/stats-rollup.ts, `tenantFlowBetween`).
-      tenants.where("status", "==", "active").count().get(),
-      tenants
-        .where("status", "==", "active")
-        .aggregate({ mrr: AggregateField.sum("monthlyFee") })
-        .get(),
-      tenants.where("status", "==", "suspended").count().get(),
-      tenants.where("status", "==", "pending").count().get(),
-      adminDb.collectionGroup("vouchers").where("status", "==", "active").count().get(),
-    ]);
+  const [thisMonth, lastMonthDays, newTenants, [t], activeVouchers] = await Promise.all([
+    readPlatformMonth(month),
+    readPlatformMonth(previousMonthKey(month)),
+    newTenantsBetween(monthStart, null),
+    tenantCounts(),
+    countActiveVouchers(),
+  ]);
 
   const { stored, liveFromKey } = splitMonthToDate(PLATFORM_INCOME_FIELDS, thisMonth, todayKey);
   const [live, todayOnly] = await Promise.all([
@@ -323,11 +311,11 @@ export async function getPlatformOverview(
       ),
     },
     newTenantsThisMonth: newTenants,
-    totalTenants: total.data().count,
-    activeTenants: active.data().count,
-    suspendedTenants: suspended.data().count,
-    pendingTenants: pending.data().count,
-    mrr: mrr.data().mrr ?? 0,
-    activeVouchers: vouchers.data().count,
+    totalTenants: t.total,
+    activeTenants: t.active,
+    suspendedTenants: t.suspended,
+    pendingTenants: t.pending,
+    mrr: t.mrr,
+    activeVouchers,
   };
 }
