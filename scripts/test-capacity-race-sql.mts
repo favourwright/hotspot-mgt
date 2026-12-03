@@ -7,8 +7,10 @@
  *   npm run test:capacity-race-sql -- --target staging
  *
  * Covers: maxRouters, one location per router, a router delete racing a
- * location create, a WireGuard peer claimed by one router only, and who may
- * test a tunnel address. The Firestore cases still in test:capacity-race
+ * location create, a WireGuard peer claimed by one router only, who may
+ * test a tunnel address, the one decision hook, the active API key cap, the
+ * webhook endpoint cap, an event recorded once, a delivery claimed once, and
+ * a customer-link state used once. The Firestore cases still in test:capacity-race
  * move here as their modules are ported.
  */
 import { loadScriptEnv } from "./load-env.mjs";
@@ -24,11 +26,15 @@ pointAtTarget(target);
 
 const { and, count, eq, inArray, like } = await import("drizzle-orm");
 const { db } = await import("../lib/db");
-const { billingPlans, locations, routers, tenants, wgPeers } = await import("../lib/db-schema");
+const { apiKeys, billingPlans, customerLinks, hookLinkStates, hooks, locations, routers, tenants, webhookDeliveries, webhookEndpoints, webhookEvents, wgPeers } =
+  await import("../lib/db-schema");
 const { newId } = await import("../lib/db-rows");
 const { createWithinCapacitySql, CapacityError } = await import("../lib/tenant-capacity");
 const { planLimitCheck } = await import("../lib/plan-resource-limit-check");
 const { readPeerForClaim, peerId, assertTunnelAddressOwned } = await import("../lib/wg-peers");
+const { createApiKey, MAX_ACTIVE_KEYS } = await import("../lib/api-keys");
+const { emitWebhookEvent, attemptDelivery, listTenantEndpoints, MAX_ENDPOINTS } = await import("../lib/webhooks");
+const { createLinkState, completeLink } = await import("../lib/hook-links");
 
 let passed = 0;
 let failed = 0;
@@ -204,8 +210,101 @@ try {
     check("a router from before the ledger is still its tenant's", await owned(legacyTenant, legacyIp));
     check("and nobody else's", !(await owned("someone-else", legacyIp)));
   }
+
+  /* ------------------------------------------------ one hook */
+  {
+    const r = await settle(
+      Array.from({ length: N }, () => () =>
+        createWithinCapacitySql({
+          tenantId,
+          resource: "hooks",
+          checks: [{ counted: { table: hooks, where: eq(hooks.tenantId, tenantId) }, allowed: 1, fullMessage: "full" }],
+          write: (tx) =>
+            tx.insert(hooks).values({
+              id: newId(), tenantId, name: "h", event: "purchase.check", url: "https://example.invalid/",
+              secretCiphertext: "x", secretKeyVersion: 1, timeoutMs: 3000, failStrategy: "block", active: false, createdBy: "u",
+            }),
+        })
+      )
+    );
+    const n = (await db().select({ n: count() }).from(hooks).where(eq(hooks.tenantId, tenantId)))[0].n;
+    check("one decision hook under a race", n === 1 && r.unexpected.length === 0, `count ${n}; ${r.unexpected.join("; ")}`);
+  }
+
+  /* ------------------------------------------------ active API keys */
+  {
+    const r = await settle(
+      Array.from({ length: 25 }, (_, i) => () =>
+        createApiKey({ tenantId, name: `k${i}`, scopes: ["vouchers:read"] as never, createdBy: "u" })
+      )
+    );
+    const n = (await db().select({ n: count() }).from(apiKeys).where(eq(apiKeys.tenantId, tenantId)))[0].n;
+    check("active keys stop at the cap under a race", n === MAX_ACTIVE_KEYS && r.ok === MAX_ACTIVE_KEYS, `count ${n}`);
+    check("keys over the cap are refused as full", r.unexpected.length === 0, r.unexpected.join("; "));
+  }
+
+  /* ------------------------------------------------ webhook endpoints */
+  {
+    const r = await settle(
+      Array.from({ length: N }, () => () =>
+        createWithinCapacitySql({
+          tenantId,
+          resource: "webhookEndpoints",
+          checks: [{ counted: { table: webhookEndpoints, where: eq(webhookEndpoints.tenantId, tenantId) }, allowed: MAX_ENDPOINTS, fullMessage: "full" }],
+          write: (tx) =>
+            tx.insert(webhookEndpoints).values({
+              id: newId(), tenantId, url: "https://example.invalid/", events: [], secretCiphertext: "x", secretKeyVersion: 1,
+              // Off, so nothing here ever sends.
+              active: false,
+            }),
+        })
+      )
+    );
+    const n = (await db().select({ n: count() }).from(webhookEndpoints).where(eq(webhookEndpoints.tenantId, tenantId)))[0].n;
+    check("webhook endpoints stop at the cap under a race", n === MAX_ENDPOINTS && r.unexpected.length === 0, `count ${n}`);
+  }
+
+  /* ------------------------------------------------ an event once, a delivery once */
+  {
+    const [endpoint] = await listTenantEndpoints(tenantId);
+    const deps = {
+      // As if active, so the event is recorded; the stored row is off, so an
+      // attempt cancels instead of sending.
+      loadEndpoints: async () => [{ ...endpoint, active: true }],
+      hasAccess: async () => true,
+      defer: () => {},
+    };
+    const event = { tenantId, type: "voucher.issued" as const, subjectId: `${run}-v`, data: { ok: true } };
+    const emitted = await Promise.all([emitWebhookEvent(event, deps), emitWebhookEvent(event, deps), emitWebhookEvent(event, deps)]);
+    check("the same event emitted three times at once is recorded once", emitted.filter((e) => e.deliveries === 1).length === 1,
+      emitted.map((e) => e.deliveries).join(","));
+    const deliveryId = `${emitted[0].eventId}_${endpoint.id}`;
+    const attempts = await Promise.all(Array.from({ length: 5 }, () => attemptDelivery(deliveryId)));
+    check("a delivery attempted five times at once is claimed once", attempts.filter((a) => a.status !== "skipped").length === 1,
+      attempts.map((a) => a.status).join(","));
+    await db().delete(webhookDeliveries).where(eq(webhookDeliveries.tenantId, tenantId));
+    await db().delete(webhookEvents).where(eq(webhookEvents.tenantId, tenantId));
+  }
+
+  /* ------------------------------------------------ a link state once */
+  {
+    const [hook] = await db().select({ id: hooks.id }).from(hooks).where(eq(hooks.tenantId, tenantId));
+    const state = await createLinkState({ tenantId, hookId: hook.id, uid: `${run}-u`, returnTo: "/" });
+    const done = await Promise.all(
+      ["a", "b", "c"].map((x) => completeLink({ state, uid: `${run}-u`, externalId: `ext-${x}` }))
+    );
+    check("a link state completed three times at once is used once", done.filter((d) => d.ok).length === 1,
+      done.map((d) => (d.ok ? "ok" : d.problem)).join(","));
+    await db().delete(hookLinkStates).where(eq(hookLinkStates.state, state));
+  }
 } finally {
   const mine = [tenantId, peerTenant, legacyTenant];
+  await db().delete(customerLinks).where(inArray(customerLinks.tenantId, mine));
+  await db().delete(apiKeys).where(inArray(apiKeys.tenantId, mine));
+  await db().delete(hooks).where(inArray(hooks.tenantId, mine));
+  await db().delete(webhookDeliveries).where(inArray(webhookDeliveries.tenantId, mine));
+  await db().delete(webhookEvents).where(inArray(webhookEvents.tenantId, mine));
+  await db().delete(webhookEndpoints).where(inArray(webhookEndpoints.tenantId, mine));
   await db().delete(wgPeers).where(inArray(wgPeers.tenantId, mine));
   await db().delete(locations).where(inArray(locations.tenantId, mine));
   await db().delete(routers).where(inArray(routers.tenantId, mine));

@@ -7,13 +7,13 @@
  */
 
 import { NextRequest, NextResponse, after } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { hooks } from "@/lib/db-schema";
+import { newId } from "@/lib/db-rows";
 import { verifyOwnerWithTenant } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
-import { createWithinCapacity, type CapacityCheck } from "@/lib/tenant-capacity";
+import { createWithinCapacitySql, type CapacityCheckSql } from "@/lib/tenant-capacity";
 import { assertHookUrl, checkHookHostResolves } from "@/lib/safe-fetch";
 import { encryptHookSecret, generateHookSecret } from "@/lib/hook-secrets";
 import { DEFAULT_HOOK_TIMEOUT_MS, HOOK_EVENT } from "@/lib/decision-hook-contract";
@@ -59,21 +59,22 @@ export async function POST(request: NextRequest) {
     const linkUrl = input.linkUrl ? assertHookUrl(input.linkUrl).toString() : null;
 
     // One hook per tenant, counted in the same transaction as the create.
-    const hooksRef = adminDb.collection(TENANT_COLLECTIONS.hooks(owner.tenantId));
-    const capacity: CapacityCheck = {
-      counted: hooksRef,
+    const capacity: CapacityCheckSql = {
+      counted: { table: hooks, where: eq(hooks.tenantId, owner.tenantId) },
       allowed: 1,
       fullMessage: "You already have a hook. Edit it, or delete it first.",
     };
 
     const secret = generateHookSecret();
     const encrypted = encryptHookSecret(secret);
-    const ref = hooksRef.doc();
-    await createWithinCapacity({
+    const hookId = newId();
+    await createWithinCapacitySql({
       tenantId: owner.tenantId,
       resource: "hooks",
       checks: [capacity],
-      write: (tx) => tx.create(ref, {
+      write: (tx) => tx.insert(hooks).values({
+      id: hookId,
+      tenantId: owner.tenantId,
       name: input.name,
       event: HOOK_EVENT,
       url,
@@ -92,16 +93,15 @@ export async function POST(request: NextRequest) {
       active: false,
       breakerAlertedAt: null,
       createdBy: owner.uid,
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+      updatedAt: new Date(),
       }),
     });
     invalidateTenantHooks(owner.tenantId);
     // Customers on the captive portal must be able to reach the page.
     if (linkUrl) syncTenantHookGardenLater(owner.tenantId, after);
 
-    const hooks = await listTenantHooks(owner.tenantId);
-    const created = hooks.find((h) => h.id === ref.id);
+    const tenantHooks = await listTenantHooks(owner.tenantId);
+    const created = tenantHooks.find((h) => h.id === hookId);
     return NextResponse.json({
       success: true,
       data: { hook: created ? hookView(created) : null, secret },

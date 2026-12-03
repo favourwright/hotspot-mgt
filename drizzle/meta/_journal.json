@@ -36,6 +36,13 @@
       "when": 1796299409430,
       "tag": "0004_wg_peer_claimed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796300076961,
+      "tag": "0005_webhook_endpoint_fields",
+      "breakpoints": true
     }
   ]
 }

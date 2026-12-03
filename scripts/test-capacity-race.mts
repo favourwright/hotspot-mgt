@@ -3,13 +3,13 @@
  * behind as the limit allows. The rules are pure and tested in
  * test-limits.mts; this is the part only a real Firestore can show, so it
  * runs against the emulator and refuses to run anywhere else. Routers,
- * locations and tunnels moved to Postgres: test:capacity-race-sql.
+ * locations, tunnels, hooks and API keys moved to Postgres:
+ * test:capacity-race-sql.
  *
  *   npm run test:capacity-race
  *
  * which is `firebase emulators:exec --only firestore` around this file.
- * Covers: the one decision hook, active API keys, a router's unused-code
- * room across batches, and the ALREADY_EXISTS code the signup
+ * Covers: a router's unused-code room across batches, and the ALREADY_EXISTS code the signup
  * reservations rely on.
  */
 import { generateKeyPairSync } from "node:crypto";
@@ -37,8 +37,7 @@ await fetch(
 
 const { adminDb } = await import("../lib/firebase-admin");
 const { COLLECTIONS, TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
-const { createWithinCapacity, CapacityError } = await import("../lib/tenant-capacity");
-const { createApiKey } = await import("../lib/api-keys");
+const { CapacityError } = await import("../lib/tenant-capacity");
 const { setPlatformConfig, DEFAULT_PLATFORM_CONFIG } = await import("../lib/platform-config");
 const { createBatch } = await import("../lib/voucher-generation");
 
@@ -52,7 +51,6 @@ function check(name: string, ok: boolean, detail = "") {
   }
 }
 
-const N = 10;
 const now = new Date();
 
 async function settle<T>(tasks: Array<() => Promise<T>>) {
@@ -89,40 +87,6 @@ const plan = {
 await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc("tiny").set(plan);
 const tenantId = `t-${Date.now()}`;
 await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).set({ slug: tenantId, planId: "tiny", createdAt: now, nextBillingDate: null });
-
-/* ---------------------------------------------------- one hook */
-{
-  const hooks = adminDb.collection(TENANT_COLLECTIONS.hooks(tenantId));
-  await settle(
-    Array.from({ length: N }, () => () =>
-      createWithinCapacity({
-        tenantId,
-        resource: "hooks",
-        checks: [{ counted: hooks, allowed: 1, fullMessage: "full" }],
-        write: (tx) => tx.create(hooks.doc(), { name: "h" }),
-      })
-    )
-  );
-  const count = (await hooks.count().get()).data().count;
-  check("one decision hook under a race", count === 1, `count ${count}`);
-}
-
-/* ---------------------------------------------------- active API keys */
-{
-  const results = await Promise.allSettled(
-    Array.from({ length: 25 }, (_, i) => () =>
-      createApiKey({ tenantId, name: `k${i}`, scopes: ["vouchers:read"] as never, createdBy: "u" })
-    ).map((t) => t())
-  );
-  const active = (
-    await adminDb.collection(COLLECTIONS.API_KEYS).where("tenantId", "==", tenantId).where("revokedAt", "==", null).count().get()
-  ).data().count;
-  check("active keys stop at the cap under a race", active === 10, `active ${active}`);
-  const odd = results
-    .filter((r) => r.status === "rejected" && !((r as PromiseRejectedResult).reason instanceof CapacityError))
-    .map((r) => String((r as PromiseRejectedResult).reason));
-  check("keys over the cap are refused cleanly (full, or busy: try again)", odd.length === 0, [...new Set(odd)].join("; "));
-}
 
 /* ---------------------------------------------------- unused codes per router */
 {

@@ -8,11 +8,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyOwnerWithTenant } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
-import { createWithinCapacity } from "@/lib/tenant-capacity";
+import { createWithinCapacitySql } from "@/lib/tenant-capacity";
 import { assertHookUrl, checkHookHostResolves } from "@/lib/safe-fetch";
 import { encryptHookSecret, generateHookSecret } from "@/lib/hook-secrets";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { webhookEndpoints } from "@/lib/db-schema";
+import { newId } from "@/lib/db-rows";
 import {
   MAX_ENDPOINTS,
   endpointView,
@@ -49,19 +50,20 @@ export async function POST(request: NextRequest) {
 
     const secret = generateHookSecret();
     const encrypted = encryptHookSecret(secret);
-    const endpointsRef = adminDb.collection(TENANT_COLLECTIONS.webhookEndpoints(owner.tenantId));
-    const ref = endpointsRef.doc();
-    await createWithinCapacity({
+    const endpointId = newId();
+    await createWithinCapacitySql({
       tenantId: owner.tenantId,
       resource: "webhookEndpoints",
       checks: [
         {
-          counted: endpointsRef,
+          counted: { table: webhookEndpoints, where: eq(webhookEndpoints.tenantId, owner.tenantId) },
           allowed: MAX_ENDPOINTS,
           fullMessage: `You can have up to ${MAX_ENDPOINTS} endpoints. Delete one first.`,
         },
       ],
-      write: (tx) => tx.create(ref, {
+      write: (tx) => tx.insert(webhookEndpoints).values({
+      id: endpointId,
+      tenantId: owner.tenantId,
       url,
       description: validation.data.description,
       events: [...new Set(validation.data.events)],
@@ -81,7 +83,7 @@ export async function POST(request: NextRequest) {
     });
     invalidateTenantEndpoints(owner.tenantId);
 
-    const created = (await listTenantEndpoints(owner.tenantId)).find((e) => e.id === ref.id);
+    const created = (await listTenantEndpoints(owner.tenantId)).find((e) => e.id === endpointId);
     return NextResponse.json({ success: true, data: { endpoint: created ? endpointView(created) : null, secret } });
   } catch (error) {
     return hookErrorResponse(error);

@@ -234,7 +234,7 @@ Progress (branch `supabase-migration`):
 | Shared reads (lib/firestore-helpers.ts) | Ported: tenants, locations, routers, plans, vouchers, payments, customers, credentials, platform stats, revenue and earnings. 183 of 183 parity checks match |
 | `users`, tenant row cache | Ported: lib/user-row.ts, session, register, auth helpers, server auth, profile creation, email reconcile, getTenantDocById. Checked on staging without Firestore (quota out, see below) |
 | Tenant settings, locations, routers, plans, WireGuard peers | Ported: lib/tenant-row.ts, lib/fleet-rows.ts, the owner settings routes, superadmin tenant status, location/router/plan CRUD and portal install, plan order, plans cache, router lookup, fleet, plan limits, wg-peers. Capacity creates use `createWithinCapacitySql` (advisory lock); test:capacity-race-sql passes on staging |
-| lib/hook-walled-garden.ts | Moves with hooks (it writes hook rows) |
+| Developer platform | Ported: API keys, decision hooks and their call log, breaker alerts, customer links, walled-garden sync, webhook endpoints, events and deliveries, v1 customers/payments/vouchers by id. Migration 0005 adds the endpoint fields the code wrote and no document had (`disabledAt`, `createdBy`, `updatedAt`). Races in test:capacity-race-sql |
 | Onboarding (create-tenant) | Phase 4: its tenant write is batched with the signup charge (`prepareSignupClaim` in billing-charges) |
 
 Rules the port follows:

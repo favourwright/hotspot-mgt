@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { Timestamp } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { parseTenantCustomers } from "@/lib/firestore-helpers";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { customers as customersTable } from "@/lib/db-schema";
+import { byteOrder, parseRow } from "@/lib/db-rows";
+import { TenantCustomerSchema, type TenantCustomer } from "@/types/schemas";
 import { listQuery, publicApi } from "@/lib/public-api";
 import { publicCustomer } from "@/lib/public-api-serializers";
 import { PublicCustomerSchema } from "@/lib/api-schemas";
@@ -18,25 +19,30 @@ export const GET = publicApi(
     response: z.array(PublicCustomerSchema),
   },
   async ({ tenantId, query }) => {
-    const collection = adminDb.collection(TENANT_COLLECTIONS.customers(tenantId));
-    // The lib/transactions.ts pattern: a timestamp and the document name, so
-    // ties cannot repeat or skip a row, and a DocumentReference as the
-    // cursor's second half.
-    let q = collection.orderBy("joinedAt", "desc").orderBy("__name__", "desc");
+    // Keyset on (joinedAt, uid), uid in byte order as Firestore's document
+    // name was, so ties cannot repeat or skip a row and cursors issued
+    // before the move still work.
+    let after = undefined;
     if (query.cursor) {
       const sep = query.cursor.indexOf("_");
-      q = q.startAfter(
-        Timestamp.fromMillis(Number(query.cursor.slice(0, sep))),
-        collection.doc(query.cursor.slice(sep + 1))
-      );
+      const at = new Date(Number(query.cursor.slice(0, sep))).toISOString();
+      const uid = query.cursor.slice(sep + 1);
+      after = sql`(${customersTable.joinedAt}, ${customersTable.uid} collate "C") < (${at}::timestamptz, ${uid} collate "C")`;
     }
-    const snap = await q.limit(query.limit + 1).get();
-    const customers = parseTenantCustomers(snap.docs.slice(0, query.limit));
+    const rows = await db()
+      .select()
+      .from(customersTable)
+      .where(and(eq(customersTable.tenantId, tenantId), after))
+      .orderBy(desc(customersTable.joinedAt), desc(byteOrder(customersTable.uid)))
+      .limit(query.limit + 1);
+    const customers = rows
+      .slice(0, query.limit)
+      .map((r) => parseRow(TenantCustomerSchema, "customers", r) as TenantCustomer);
     const last = customers[customers.length - 1];
     return {
       data: customers.map((c) => publicCustomer(c)),
-      nextCursor: snap.docs.length > query.limit && last ? `${last.joinedAt.getTime()}_${last.uid}` : null,
-      reads: Math.max(1, snap.docs.length),
+      nextCursor: rows.length > query.limit && last ? `${last.joinedAt.getTime()}_${last.uid}` : null,
+      reads: Math.max(1, rows.length),
     };
   }
 );

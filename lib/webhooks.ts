@@ -27,12 +27,15 @@
  * ## Cost
  *
  * Nothing is written for a tenant with no active endpoint wanting the event,
- * or without the API Access addon. The project is on Spark; events for
- * nobody would be a write quota spent on nothing.
+ * or without the API Access addon: events for nobody would be rows and
+ * work spent on nothing.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, asc, desc, eq, isNull, lte, or } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { payments, vouchers, webhookDeliveries, webhookEndpoints, webhookEvents } from "@/lib/db-schema";
+import { byteOrder, parseRow } from "@/lib/db-rows";
+import { PaymentSchema, VoucherSchema, type Payment, type Voucher } from "@/types/schemas";
 import { createDocCache } from "@/lib/doc-cache";
 import { hasApiAccess } from "@/lib/api-access";
 import { safeFetch, SafeFetchError, type SafeFetchOptions, type SafeFetchResponse } from "@/lib/safe-fetch";
@@ -50,7 +53,6 @@ import {
 } from "@/lib/webhook-events";
 import { notifyWebhookDisabled } from "@/lib/notifications";
 import { after } from "next/server";
-import { parsePayment, parseVoucher } from "@/lib/firestore-helpers";
 import { publicPayment, publicVoucher } from "@/lib/public-api-serializers";
 
 export const MAX_ENDPOINTS = 5;
@@ -103,11 +105,13 @@ const endpointsCache = createDocCache<WebhookEndpoint[]>(60_000);
 
 export function listTenantEndpoints(tenantId: string): Promise<WebhookEndpoint[]> {
   return endpointsCache.get(tenantId, async () => {
-    const snap = await adminDb
-      .collection(TENANT_COLLECTIONS.webhookEndpoints(tenantId))
-      .limit(MAX_ENDPOINTS * 2)
-      .get();
-    return snap.docs.map((d) => endpointFromData(d.id, tenantId, d.data()));
+    const rows = await db()
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.tenantId, tenantId))
+      .orderBy(byteOrder(webhookEndpoints.id))
+      .limit(MAX_ENDPOINTS * 2);
+    return rows.map((r) => endpointFromData(r.id, tenantId, r));
   });
 }
 
@@ -116,8 +120,27 @@ export function invalidateTenantEndpoints(tenantId: string): void {
   endpointsCache.invalidate(tenantId);
 }
 
-export function endpointRef(tenantId: string, id: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.webhookEndpoints(tenantId)).doc(id);
+function ownedEndpoint(tenantId: string, id: string) {
+  return and(eq(webhookEndpoints.tenantId, tenantId), eq(webhookEndpoints.id, id));
+}
+
+/** One of a tenant's endpoints, or null. */
+export async function readEndpoint(tenantId: string, id: string): Promise<WebhookEndpoint | null> {
+  const [row] = await db().select().from(webhookEndpoints).where(ownedEndpoint(tenantId, id));
+  return row ? endpointFromData(row.id, tenantId, row) : null;
+}
+
+/** Changes some of a tenant's endpoint's fields, stamping updatedAt. */
+export async function updateEndpoint(
+  tenantId: string,
+  id: string,
+  values: Partial<Omit<typeof webhookEndpoints.$inferInsert, "id" | "tenantId">>
+): Promise<void> {
+  await db().update(webhookEndpoints).set({ ...values, updatedAt: new Date() }).where(ownedEndpoint(tenantId, id));
+}
+
+export async function deleteEndpoint(tenantId: string, id: string): Promise<void> {
+  await db().delete(webhookEndpoints).where(ownedEndpoint(tenantId, id));
 }
 
 export function endpointView(e: WebhookEndpoint): WebhookEndpointView {
@@ -160,43 +183,40 @@ export async function emitWebhookEvent(
 
   const eventId = webhookEventId(event.type, event.subjectId);
   const now = new Date();
-  try {
-    await adminDb.collection(COLLECTIONS.WEBHOOK_EVENTS).doc(eventId).create({
-      tenantId: event.tenantId,
-      type: event.type,
-      subjectId: event.subjectId,
-      data: event.data,
-      createdAt: now,
-      deleteAt: new Date(now.getTime() + RETENTION_MS),
-    });
-  } catch (error) {
+  const ids = endpoints.map((endpoint) => `${eventId}_${endpoint.id}`);
+  const recorded = await db().transaction(async (tx) => {
+    const made = await tx
+      .insert(webhookEvents)
+      .values({
+        id: eventId,
+        tenantId: event.tenantId,
+        type: event.type,
+        subjectId: event.subjectId,
+        data: event.data,
+        createdAt: now,
+        deleteAt: new Date(now.getTime() + RETENTION_MS),
+      })
+      .onConflictDoNothing()
+      .returning({ id: webhookEvents.id });
     // Already recorded by another path through the same sale.
-    if ((error as { code?: number })?.code === 6) return { eventId, deliveries: 0 };
-    throw error;
-  }
-
-  const ids: string[] = [];
-  const batch = adminDb.batch();
-  for (const endpoint of endpoints) {
-    const id = `${eventId}_${endpoint.id}`;
-    ids.push(id);
-    batch.set(adminDb.collection(COLLECTIONS.WEBHOOK_DELIVERIES).doc(id), {
-      tenantId: event.tenantId,
-      endpointId: endpoint.id,
-      eventId,
-      type: event.type,
-      status: "pending" satisfies DeliveryStatus,
-      attempts: 0,
-      nextAttemptAt: now,
-      leaseUntil: null,
-      lastStatus: null,
-      lastError: null,
-      deliveredAt: null,
-      createdAt: now,
-      deleteAt: new Date(now.getTime() + RETENTION_MS),
-    });
-  }
-  await batch.commit();
+    if (made.length === 0) return false;
+    await tx.insert(webhookDeliveries).values(
+      endpoints.map((endpoint, i) => ({
+        id: ids[i],
+        tenantId: event.tenantId,
+        endpointId: endpoint.id,
+        eventId,
+        type: event.type,
+        status: "pending" satisfies DeliveryStatus,
+        attempts: 0,
+        nextAttemptAt: now,
+        createdAt: now,
+        deleteAt: new Date(now.getTime() + RETENTION_MS),
+      }))
+    );
+    return true;
+  });
+  if (!recorded) return { eventId, deliveries: 0 };
 
   for (const id of ids) deps.defer(() => attemptDelivery(id).then(() => undefined));
   return { eventId, deliveries: ids.length };
@@ -285,39 +305,45 @@ export function deliveryOutcome(
 export async function attemptDelivery(
   deliveryId: string
 ): Promise<{ status: DeliveryStatus | "skipped"; result?: DeliveryAttemptResult }> {
-  const ref = adminDb.collection(COLLECTIONS.WEBHOOK_DELIVERIES).doc(deliveryId);
   const nowMs = Date.now();
+  const now0 = new Date(nowMs);
+  const thisDelivery = eq(webhookDeliveries.id, deliveryId);
+  const setDelivery = (values: Partial<typeof webhookDeliveries.$inferInsert>) =>
+    db().update(webhookDeliveries).set(values).where(thisDelivery);
 
-  const claimed = await adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const d = snap.data();
-    if (!d) return null;
-    const due = d.status === "pending" && toDate(d.nextAttemptAt)!.getTime() <= nowMs;
-    const leased = toDate(d.leaseUntil)?.getTime() ?? 0;
-    if (!due || leased > nowMs) return null;
-    tx.update(ref, { leaseUntil: new Date(nowMs + DELIVERY_LEASE_MS) });
-    return d;
-  });
+  // Due and not leased, or nothing: one statement, so two workers cannot
+  // both take it.
+  const [claimed] = await db()
+    .update(webhookDeliveries)
+    .set({ leaseUntil: new Date(nowMs + DELIVERY_LEASE_MS) })
+    .where(
+      and(
+        thisDelivery,
+        eq(webhookDeliveries.status, "pending"),
+        lte(webhookDeliveries.nextAttemptAt, now0),
+        or(isNull(webhookDeliveries.leaseUntil), lte(webhookDeliveries.leaseUntil, now0))
+      )
+    )
+    .returning();
   if (!claimed) return { status: "skipped" };
 
   const endpoint = (await listTenantEndpoints(claimed.tenantId)).find((e) => e.id === claimed.endpointId);
   if (!endpoint || !endpoint.active) {
-    await ref.update({ status: "cancelled", leaseUntil: null });
+    await setDelivery({ status: "cancelled", leaseUntil: null });
     return { status: "cancelled" };
   }
-  const eventSnap = await adminDb.collection(COLLECTIONS.WEBHOOK_EVENTS).doc(claimed.eventId).get();
-  const event = eventSnap.data();
+  const [event] = await db().select().from(webhookEvents).where(eq(webhookEvents.id, claimed.eventId));
   if (!event) {
-    await ref.update({ status: "cancelled", leaseUntil: null, lastError: "Event expired" });
+    await setDelivery({ status: "cancelled", leaseUntil: null, lastError: "Event expired" });
     return { status: "cancelled" };
   }
 
-  const body = webhookBody({ id: claimed.eventId, type: event.type, createdAt: toDate(event.createdAt)!, data: event.data });
+  const body = webhookBody({ id: claimed.eventId, type: event.type, createdAt: event.createdAt, data: event.data });
   const result = await sendWebhook(endpoint, { id: deliveryId, type: event.type, attempt: claimed.attempts + 1 }, body);
   const now = new Date();
   const outcome = deliveryOutcome(claimed.attempts, result, now);
 
-  await ref.update({
+  await setDelivery({
     status: outcome.status,
     attempts: outcome.attempts,
     nextAttemptAt: outcome.nextAttemptAt ?? now,
@@ -334,32 +360,32 @@ export async function attemptDelivery(
 
 /** Clears on success; starts on the first failure; disables after three days. */
 async function keepFailingClock(endpoint: WebhookEndpoint, ok: boolean, now: Date): Promise<void> {
-  const ref = endpointRef(endpoint.tenantId, endpoint.id);
+  const thisEndpoint = ownedEndpoint(endpoint.tenantId, endpoint.id);
   if (ok) {
     if (endpoint.failingSince) {
-      await ref.update({ failingSince: null });
+      await db().update(webhookEndpoints).set({ failingSince: null }).where(thisEndpoint);
       invalidateTenantEndpoints(endpoint.tenantId);
     }
     return;
   }
   if (!endpoint.failingSince) {
-    await ref.update({ failingSince: now });
+    await db().update(webhookEndpoints).set({ failingSince: now }).where(thisEndpoint);
     invalidateTenantEndpoints(endpoint.tenantId);
     return;
   }
   if (shouldDisableEndpoint(endpoint.failingSince, now)) {
-    // Once: the transaction makes the transition, and only the caller who
-    // made it sends the email.
-    const disabledNow = await adminDb.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.data()?.active) return false;
-      tx.update(ref, {
+    // Once: the update is conditional on the endpoint still being on, and
+    // only the caller whose update changed it sends the email.
+    const switchedOff = await db()
+      .update(webhookEndpoints)
+      .set({
         active: false,
         disabledReason: "Switched off after three days without a successful delivery",
         disabledAt: now,
-      });
-      return true;
-    });
+      })
+      .where(and(thisEndpoint, eq(webhookEndpoints.active, true)))
+      .returning({ id: webhookEndpoints.id });
+    const disabledNow = switchedOff.length > 0;
     invalidateTenantEndpoints(endpoint.tenantId);
     if (disabledNow) await notifyWebhookDisabled({ tenantId: endpoint.tenantId, url: endpoint.url });
   }
@@ -372,18 +398,17 @@ async function keepFailingClock(endpoint: WebhookEndpoint, ok: boolean, now: Dat
  */
 export async function runDueDeliveries(budgetMs = 45_000): Promise<{ attempted: number; succeeded: number; errors: string[] }> {
   const started = Date.now();
-  const due = await adminDb
-    .collection(COLLECTIONS.WEBHOOK_DELIVERIES)
-    .where("status", "==", "pending")
-    .where("nextAttemptAt", "<=", new Date())
-    .orderBy("nextAttemptAt", "asc")
-    .limit(50)
-    .get();
+  const due = await db()
+    .select({ id: webhookDeliveries.id })
+    .from(webhookDeliveries)
+    .where(and(eq(webhookDeliveries.status, "pending"), lte(webhookDeliveries.nextAttemptAt, new Date())))
+    .orderBy(asc(webhookDeliveries.nextAttemptAt))
+    .limit(50);
 
   let attempted = 0;
   let succeeded = 0;
   const errors: string[] = [];
-  for (const doc of due.docs) {
+  for (const doc of due) {
     if (Date.now() - started > budgetMs) break;
     try {
       const r = await attemptDelivery(doc.id);
@@ -399,24 +424,25 @@ export async function runDueDeliveries(budgetMs = 45_000): Promise<{ attempted: 
 
 /** The owner's "Send again": a fresh schedule, attempted now. */
 export async function redeliver(tenantId: string, deliveryId: string) {
-  const ref = adminDb.collection(COLLECTIONS.WEBHOOK_DELIVERIES).doc(deliveryId);
-  const snap = await ref.get();
-  if (!snap.exists || snap.data()?.tenantId !== tenantId) return null;
-  await ref.update({ status: "pending", nextAttemptAt: new Date(), leaseUntil: null, attempts: 0 });
+  const reset = await db()
+    .update(webhookDeliveries)
+    .set({ status: "pending", nextAttemptAt: new Date(), leaseUntil: null, attempts: 0 })
+    .where(and(eq(webhookDeliveries.id, deliveryId), eq(webhookDeliveries.tenantId, tenantId)))
+    .returning({ id: webhookDeliveries.id });
+  if (reset.length === 0) return null;
   return attemptDelivery(deliveryId);
 }
 
 export async function listEndpointDeliveries(endpointId: string, limit = 50) {
-  const snap = await adminDb
-    .collection(COLLECTIONS.WEBHOOK_DELIVERIES)
-    .where("endpointId", "==", endpointId)
-    .orderBy("createdAt", "desc")
-    .limit(Math.min(limit, 100))
-    .get();
-  return snap.docs.map((d) => {
-    const x = d.data();
+  const rows = await db()
+    .select()
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.endpointId, endpointId))
+    .orderBy(desc(webhookDeliveries.createdAt))
+    .limit(Math.min(limit, 100));
+  return rows.map((x) => {
     return {
-      id: d.id,
+      id: x.id,
       type: x.type as string,
       status: x.status as DeliveryStatus,
       attempts: (x.attempts as number) ?? 0,
@@ -461,7 +487,9 @@ function rotating(
   return Boolean(e.previousSecretCiphertext && e.previousSecretExpiresAt && e.previousSecretExpiresAt.getTime() > nowMs);
 }
 
-export function endpointFromData(id: string, tenantId: string, d: FirebaseFirestore.DocumentData): WebhookEndpoint {
+// A webhook_endpoints row, read defensively as the documents were.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function endpointFromData(id: string, tenantId: string, d: Record<string, any>): WebhookEndpoint {
   return {
     id,
     tenantId,
@@ -524,8 +552,11 @@ export async function emitVoucherEvents(args: {
     if (!endpoints.some((e) => e.active)) return true;
 
     const deps: EmitDeps = { ...productionEmitDeps, defer: deferSafely };
-    const voucherSnap = await adminDb.collection(TENANT_COLLECTIONS.vouchers(args.tenantId)).doc(args.voucherId).get();
-    const voucher = parseVoucher(voucherSnap);
+    const [voucherRow] = await db()
+      .select()
+      .from(vouchers)
+      .where(and(eq(vouchers.tenantId, args.tenantId), eq(vouchers.id, args.voucherId)));
+    const voucher = voucherRow ? (parseRow(VoucherSchema, "vouchers", voucherRow) as Voucher) : null;
     if (!voucher) return true;
     await emitWebhookEvent(
       { tenantId: args.tenantId, type: args.type, subjectId: voucher.id, data: { voucher: publicVoucher(voucher) } },
@@ -533,9 +564,11 @@ export async function emitVoucherEvents(args: {
     );
 
     if (args.paymentDocId) {
-      const payment = parsePayment(
-        await adminDb.collection(TENANT_COLLECTIONS.payments(args.tenantId)).doc(args.paymentDocId).get()
-      );
+      const [paymentRow] = await db()
+        .select()
+        .from(payments)
+        .where(and(eq(payments.tenantId, args.tenantId), eq(payments.id, args.paymentDocId)));
+      const payment = paymentRow ? (parseRow(PaymentSchema, "payments", paymentRow) as Payment) : null;
       if (payment) {
         await emitWebhookEvent(
           {

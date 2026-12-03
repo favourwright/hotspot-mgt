@@ -838,8 +838,12 @@ export const webhookEndpoints = app.table(
     previousSecretExpiresAt: ts(),
     active: boolean().notNull(),
     disabledReason: text(),
+    /** Written by the code; no copied endpoint had these yet. */
+    disabledAt: ts(),
     failingSince: ts(),
+    createdBy: text(),
     createdAt: createdAt(),
+    updatedAt: ts(),
   },
   (t) => [index().on(t.tenantId)],
 );
