@@ -20,6 +20,7 @@
  *   npx tsx scripts/seed-addons.mts --grandfather # before going paid
  */
 import { loadScriptEnv } from "./load-env.mjs";
+import { targetFromArgs, pointAtTarget } from "./db-target.mjs";
 
 // Loaded, and imported, in this order on purpose. `lib/firebase-admin`
 // initialises the Admin SDK at module scope, so a static import of it would
@@ -27,25 +28,27 @@ import { loadScriptEnv } from "./load-env.mjs";
 // Which files `loadScriptEnv` reads, and why `.env.production` wins: see
 // scripts/load-env.mts.
 loadScriptEnv();
+// Addons are in Postgres: say which (`--target staging|production`).
+pointAtTarget(targetFromArgs());
 
 const { adminDb } = await import("../lib/firebase-admin");
 const { COLLECTIONS, TENANT_COLLECTIONS } = await import(
   "../lib/firebase-collections"
 );
 const { ADDON_CATALOG, ADDON_KEYS } = await import("../lib/addon-catalog");
+const { db } = await import("../lib/db");
+const { addons } = await import("../lib/db-schema");
 
 const grandfather = process.argv.includes("--grandfather");
 
 async function seed() {
   for (const key of ADDON_KEYS) {
-    const ref = adminDb.collection(COLLECTIONS.ADDONS).doc(key);
-    if ((await ref.get()).exists) {
-      console.log(`  ${key}: already configured, left alone`);
-      continue;
-    }
-
     const entry = ADDON_CATALOG[key];
-    await ref.set({
+    // Inserted only if absent: an addon already configured is left alone.
+    const inserted = await db()
+      .insert(addons)
+      .values({
+        key,
       name: entry.name,
       description: entry.description,
       // Free, not paid. Seeding this as a priced addon would turn the
@@ -55,9 +58,13 @@ async function seed() {
       billingInterval: "monthly",
       active: true,
       sortOrder: 0,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+      })
+      .onConflictDoNothing()
+      .returning({ key: addons.key });
+    if (inserted.length === 0) {
+      console.log(`  ${key}: already configured, left alone`);
+      continue;
+    }
     console.log(`  ${key}: created as FREE (no behaviour change)`);
   }
 }

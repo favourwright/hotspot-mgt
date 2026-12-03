@@ -102,7 +102,8 @@
     "db:check": "tsx scripts/check-db.mts",
     "pg:copy": "tsx scripts/pg-copy/to-postgres.mts",
     "pg:copy-back": "tsx scripts/pg-copy/to-firestore.mts",
-    "pg:copy-back:test": "firebase emulators:exec --only firestore --project demo-pg-copy \"tsx scripts/pg-copy/to-firestore.mts --target staging --into emulator\""
+    "pg:copy-back:test": "firebase emulators:exec --only firestore --project demo-pg-copy \"tsx scripts/pg-copy/to-firestore.mts --target staging --into emulator\"",
+    "test:display-order-sql": "tsx scripts/test-display-order-sql.mts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -142,6 +143,7 @@
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@tailwindcss/postcss": "^4",
     "@tanstack/react-query-devtools": "^5.105.1",
     "@types/node": "^20",

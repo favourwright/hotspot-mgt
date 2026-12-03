@@ -12,10 +12,10 @@
  */
 import { getTableColumns, type Table } from "drizzle-orm";
 import type { ZodObject, ZodRawShape } from "zod";
-import { targetFromArgs, useTarget } from "./db-target.mjs";
+import { targetFromArgs, pointAtTarget } from "./db-target.mjs";
 
 const withDb = process.argv.includes("--target");
-if (withDb) useTarget(targetFromArgs());
+if (withDb) pointAtTarget(targetFromArgs());
 const s = await import("../types/schemas");
 const t = await import("../lib/db-schema");
 

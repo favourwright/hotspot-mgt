@@ -11,10 +11,10 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import { describeUrl, targetFromArgs, useTarget } from "./db-target.mjs";
+import { describeUrl, targetFromArgs, pointAtTarget } from "./db-target.mjs";
 
 const target = targetFromArgs();
-const url = useTarget(target);
+const url = pointAtTarget(target);
 const { sslFor } = await import("../lib/db");
 
 console.log(`Migrating ${target}: ${describeUrl(url)}`);

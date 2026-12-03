@@ -605,6 +605,8 @@ export const entitlements = app.table(
     currentPeriodEnd: ts(),
     pastDueSince: ts(),
     cancelledAt: ts(),
+    /** The period end the renewal reminder was sent for, in ms, so it goes once (lib/cron-jobs.ts). */
+    renewalNotifiedFor: bigint({ mode: "number" }),
     updatedAt: ts().notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.addonKey] }), index().on(t.currentPeriodEnd)],

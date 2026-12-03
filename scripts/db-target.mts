@@ -57,7 +57,7 @@ export function describeUrl(url: string): string {
  * Points this process at the target: sets DATABASE_URL before lib/db is
  * imported, overriding whatever loadScriptEnv put there.
  */
-export function useTarget(target: DbTarget): string {
+export function pointAtTarget(target: DbTarget): string {
   const url = databaseUrlFor(target);
   process.env.DATABASE_URL = url;
   return url;

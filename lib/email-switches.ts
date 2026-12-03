@@ -29,9 +29,9 @@
  */
 
 import { cache } from "react";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { emailConfig } from "@/lib/db-schema";
 import {
   EMAIL_CATALOG,
   isAlwaysOn,
@@ -44,9 +44,10 @@ const EMAIL_CONFIG_DOC = "templates";
 
 export type EmailSwitchMap = Record<EmailKey, EmailSwitch>;
 
+/** jsonb keeps times as ISO strings. */
 function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
   if (value instanceof Date) return value;
+  if (typeof value === "string" && !Number.isNaN(Date.parse(value))) return new Date(value);
   return null;
 }
 
@@ -81,14 +82,14 @@ export const getEmailSwitches = cache(async (): Promise<EmailSwitchMap> => {
   };
 
   try {
-    const doc = await adminDb
-      .collection(COLLECTIONS.EMAIL_CONFIG)
-      .doc(EMAIL_CONFIG_DOC)
-      .get();
+    const [row] = await db()
+      .select({ templates: emailConfig.templates })
+      .from(emailConfig)
+      .where(eq(emailConfig.id, EMAIL_CONFIG_DOC));
 
-    if (!doc.exists) return forceAlwaysOn();
+    if (!row) return forceAlwaysOn();
 
-    const stored = (doc.data()?.templates ?? {}) as Record<string, unknown>;
+    const stored = (row.templates ?? {}) as Record<string, unknown>;
     for (const [key, value] of Object.entries(stored)) {
       if (isEmailKey(key)) result[key] = readSwitch(value);
     }
@@ -114,18 +115,22 @@ export async function setEmailSwitches(
 
   for (const [key, enabled] of Object.entries(updates)) {
     if (!isEmailKey(key) || typeof enabled !== "boolean" || isAlwaysOn(key)) continue;
-    payload[key] = {
-      enabled,
-      updatedAt: now,
-      // Moves the entry onto the plain reading rule (see the header).
-      templateId: FieldValue.delete(),
-    };
+    // The whole entry is replaced, which also drops a legacy `templateId` and
+    // so moves the entry onto the plain reading rule (see the header).
+    payload[key] = { enabled, updatedAt: now.toISOString() };
   }
 
   if (Object.keys(payload).length === 0) return;
 
-  await adminDb
-    .collection(COLLECTIONS.EMAIL_CONFIG)
-    .doc(EMAIL_CONFIG_DOC)
-    .set({ templates: payload, updatedAt: now }, { merge: true });
+  // Merged in SQL, so two superadmins saving different switches at once both land.
+  await db()
+    .insert(emailConfig)
+    .values({ id: EMAIL_CONFIG_DOC, templates: payload, updatedAt: now })
+    .onConflictDoUpdate({
+      target: emailConfig.id,
+      set: {
+        templates: sql`coalesce(${emailConfig.templates}, '{}'::jsonb) || ${JSON.stringify(payload)}::jsonb`,
+        updatedAt: now,
+      },
+    });
 }

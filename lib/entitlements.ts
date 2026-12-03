@@ -21,8 +21,9 @@
  */
 
 import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { getBillingPlanById } from "@/lib/billing-plans";
+import { readAddon } from "@/lib/addon-row";
 import { AddonKey } from "@/lib/addon-catalog";
 import { Addon, AddonEntitlement, EntitlementStatus } from "@/types/schemas";
 import { Timestamp } from "firebase-admin/firestore";
@@ -84,21 +85,20 @@ export const getAddon = cache(async function getAddon(
   key: string
 ): Promise<Addon | null> {
   return addonCache.get(key, async () => {
-    const doc = await adminDb.collection(COLLECTIONS.ADDONS).doc(key).get();
-    const data = doc.data();
-    if (!doc.exists || !data) return null;
+    const data = await readAddon(key);
+    if (!data) return null;
 
     return {
-      key: doc.id,
-      name: data.name ?? key,
-      description: data.description ?? "",
-      pricingModel: data.pricingModel ?? "subscription",
-      amount: data.amount ?? 0,
-      billingInterval: data.billingInterval ?? "monthly",
-      active: data.active ?? true,
-      sortOrder: data.sortOrder ?? 0,
-      createdAt: toDate(data.createdAt) ?? new Date(),
-      updatedAt: toDate(data.updatedAt) ?? new Date(),
+      key: data.key,
+      name: data.name,
+      description: data.description,
+      pricingModel: data.pricingModel as Addon["pricingModel"],
+      amount: data.amount,
+      billingInterval: data.billingInterval as Addon["billingInterval"],
+      active: data.active,
+      sortOrder: data.sortOrder,
+      createdAt: data.createdAt,
+      updatedAt: data.updatedAt,
     };
   });
 });

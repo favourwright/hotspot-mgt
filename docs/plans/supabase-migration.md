@@ -222,6 +222,37 @@ Built notes:
 
 ### Phase 3: port the low-risk areas
 
+Progress (branch `supabase-migration`):
+
+| Table | Status |
+| --- | --- |
+| `platform_config`, `email_config`, `docs_feedback` | Ported, parity checked |
+| `addons` | Ported (lib/addons.ts, lib/addon-row.ts, and the reads in entitlements, billing charges and the renewal cron) |
+| `billing_plans` | Ported, with `writeDisplayOrderSql` |
+| `coupons` | Ported (lib/coupons.ts and the admin route) |
+
+Rules the port follows:
+- **A table moves when every reader and writer of it moves**, never one
+  module at a time, or the app reads one database and writes the other.
+  A read of a table that has not moved yet stays on Firestore, marked
+  `pg-port: moves with <table>`; `grep -rn "pg-port:"` lists what is left.
+- **Parity before moving on:** each ported read is compared with the
+  Firestore version from `main` on a fresh copy of production, and each
+  write is exercised on staging.
+- **Reads go through `parseRow`** (lib/db-rows.ts): null where the schema
+  wants absent, and ISO strings back to Dates inside jsonb.
+- **Locking replaces optimistic transactions:** `SELECT ... FOR UPDATE` on
+  the rows a check reads, as in `redeemCoupon`. Races are proved on staging
+  with real concurrent connections; PGlite (scripts/test-db.mts) is for
+  everything else.
+- **New ids** come from `newId()`, in Firestore's 20-character shape.
+- A field the code writes but no document has yet (so the inventory could
+  not see it) shows up as a type error on the ported write; add the column
+  then. Found so far: `entitlements.renewalNotifiedFor`.
+
+Docs to update when this lands: `scripts/seed-addons.mts` now needs
+`--target` (docs/addons.md, runbook step 5b).
+
 Read-mostly and config first, so the port's patterns settle before money:
 
 - Platform config, email config, billing plans, addons, coupons, docs

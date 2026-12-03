@@ -17,6 +17,7 @@
  *    individually and reported in the summary.
  */
 
+import { readAddon } from "@/lib/addon-row";
 import { reapAbandonedPeers } from "@/lib/wg-peers";
 import { adminDb } from "@/lib/firebase-admin";
 import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
@@ -1494,7 +1495,7 @@ async function notifyAddonRenewals(now: Date, errors: string[]): Promise<number>
     if (e.source !== "purchase" || e.pricingModel !== "subscription") continue;
     if (e.renewalNotifiedFor === endsAt.getTime()) continue;
     try {
-      const addon = (await adminDb.collection(COLLECTIONS.ADDONS).doc(doc.id).get()).data();
+      const addon = await readAddon(doc.id);
       if (addon?.active) {
         await notifyAddonRenewalDue({ tenantId, addonName: addon.name, amountKobo: addon.amount, endsAt });
         sent++;

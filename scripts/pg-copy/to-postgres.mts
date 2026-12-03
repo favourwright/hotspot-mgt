@@ -25,11 +25,11 @@
  */
 import { getTableColumns, sql, type Column, type Table } from "drizzle-orm";
 import { loadScriptEnv } from "../load-env.mjs";
-import { describeUrl, targetFromArgs, useTarget } from "../db-target.mjs";
+import { describeUrl, targetFromArgs, pointAtTarget } from "../db-target.mjs";
 
 loadScriptEnv();
 const target = targetFromArgs();
-const url = useTarget(target);
+const url = pointAtTarget(target);
 const dryRun = process.argv.includes("--dry-run");
 const reset = process.argv.includes("--reset");
 if (reset && target !== "staging") {

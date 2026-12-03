@@ -24,7 +24,7 @@ import { getTableColumns, type Column } from "drizzle-orm";
 import { Firestore } from "@google-cloud/firestore";
 import type { ZodObject, ZodRawShape, ZodType } from "zod";
 import { loadScriptEnv } from "../load-env.mjs";
-import { describeUrl, targetFromArgs, useTarget } from "../db-target.mjs";
+import { describeUrl, targetFromArgs, pointAtTarget } from "../db-target.mjs";
 
 const into = process.argv[process.argv.indexOf("--into") + 1];
 if (!process.argv.includes("--into") || (into !== "emulator" && into !== "production")) {
@@ -47,7 +47,7 @@ if (into === "emulator" && !emulatorHost) {
 
 loadScriptEnv();
 const target = targetFromArgs();
-const url = useTarget(target);
+const url = pointAtTarget(target);
 const { adminDb } = await import("../../lib/firebase-admin");
 const { Timestamp } = await import("firebase-admin/firestore");
 const { db } = await import("../../lib/db");

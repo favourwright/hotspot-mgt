@@ -20,6 +20,7 @@
  * as a voucher sale's is (`holdForReview`), so that "we've been alerted" is true. For
  * now a person can only refund it from there.
  */
+import { readAddon } from "@/lib/addon-row";
 import { randomBytes } from "crypto";
 import type { DocumentReference } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
@@ -519,8 +520,7 @@ async function applyCreditsCharge(charge: BillingCharge, paidAt: Date): Promise<
 async function applyAddonCharge(charge: BillingCharge, paidAt: Date): Promise<ConfirmResult | Hold> {
   const tenantId = charge.tenantId!;
   const key = charge.addonKey!;
-  const addonDoc = await adminDb.collection(COLLECTIONS.ADDONS).doc(key).get();
-  const addon = addonDoc.data();
+  const addon = await readAddon(key);
   if (!addon) return { state: "hold", kind: "billing_addon_missing", detail: `Addon ${key} not found` };
   const entitlementRef = adminDb.collection(TENANT_COLLECTIONS.entitlements(tenantId)).doc(key);
   const chargeRef = charges().doc(charge.reference);

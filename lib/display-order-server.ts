@@ -1,4 +1,7 @@
+import { and, eq, type SQL } from "drizzle-orm";
 import { adminDb } from "@/lib/firebase-admin";
+import { db } from "@/lib/db";
+import { billingPlans, plans } from "@/lib/db-schema";
 
 /**
  * Writing the order a person dragged a list into. The rules for reading it
@@ -71,6 +74,61 @@ export async function nextDisplayPosition(
     const value = doc.get("sortOrder");
     if (typeof value !== "number") return null;
     if (value > highest) highest = value;
+  }
+  return highest + 1;
+}
+
+/* -------------------------------------------------------------- Postgres */
+
+/**
+ * The Postgres versions, for tables that have moved off Firestore
+ * (docs/plans/supabase-migration.md). Tenant plans still use the Firestore
+ * versions above until they move; these then replace them.
+ *
+ * A scope is a table with an `id` and a `sortOrder`, and the condition that
+ * picks out the list being ordered.
+ */
+export interface OrderScope {
+  table: typeof plans | typeof billingPlans;
+  where: SQL | undefined;
+}
+
+/**
+ * Give every row `scope` matches its position in `ids`, under the same rules
+ * as `writeDisplayOrder`. The rows are locked for the check and the write, so
+ * an edit landing in between waits rather than slipping through. Only rows
+ * whose position actually changed are written.
+ */
+export async function writeDisplayOrderSql(scope: OrderScope, ids: readonly string[]): Promise<void> {
+  if (new Set(ids).size !== ids.length) throw new StaleOrderError();
+  const { table } = scope;
+
+  await db().transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: table.id, sortOrder: table.sortOrder })
+      .from(table)
+      .where(scope.where)
+      .for("update");
+    if (rows.length !== ids.length) throw new StaleOrderError();
+
+    const byId = new Map(rows.map((r) => [r.id, r.sortOrder]));
+    if (ids.some((id) => !byId.has(id))) throw new StaleOrderError();
+
+    for (const [index, id] of ids.entries()) {
+      if (byId.get(id) !== index) {
+        await tx.update(table).set({ sortOrder: index }).where(and(eq(table.id, id), scope.where));
+      }
+    }
+  });
+}
+
+/** The Postgres `nextDisplayPosition`: one past the highest, 0 when empty, null when any row is unplaced. */
+export async function nextDisplayPositionSql(scope: OrderScope): Promise<number | null> {
+  const rows = await db().select({ sortOrder: scope.table.sortOrder }).from(scope.table).where(scope.where);
+  let highest = -1;
+  for (const { sortOrder } of rows) {
+    if (sortOrder === null) return null;
+    if (sortOrder > highest) highest = sortOrder;
   }
   return highest + 1;
 }

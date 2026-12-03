@@ -21,23 +21,16 @@
  * where it matters, which was always going to be a deploy.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { db } from "@/lib/db";
+import { addons } from "@/lib/db-schema";
 import { ADDON_CATALOG, ADDON_KEYS, AddonKey } from "@/lib/addon-catalog";
 import { Addon, UpdateAddonInput } from "@/types/schemas";
 import { invalidateAddon } from "@/lib/entitlements";
-import { Timestamp } from "firebase-admin/firestore";
-
-function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  return null;
-}
 
 /**
  * Every addon the code knows about, merged with whatever the database says.
  *
- * Driven from ADDON_KEYS rather than from the collection, so an addon that
+ * Driven from ADDON_KEYS rather than from the table, so an addon that
  * has never been configured still appears as an unsellable draft instead of
  * silently vanishing from the superadmin page while its gate stays live in
  * the code, blocking every tenant with no visible explanation.
@@ -45,8 +38,8 @@ function toDate(value: unknown): Date | null {
 export async function getAllAddons(options?: {
   sellableOnly?: boolean;
 }): Promise<Addon[]> {
-  const snapshot = await adminDb.collection(COLLECTIONS.ADDONS).get();
-  const stored = new Map(snapshot.docs.map((d) => [d.id, d.data()]));
+  const rows = await db().select().from(addons);
+  const stored = new Map(rows.map((r) => [r.key, r]));
 
   return ADDON_KEYS.map((key) => {
     const data = stored.get(key);
@@ -58,13 +51,13 @@ export async function getAllAddons(options?: {
       description: data?.description ?? entry.description,
       // An unconfigured addon is a subscription nobody can buy, never free.
       // Defaulting to free would hand out whatever it gates for nothing.
-      pricingModel: data?.pricingModel ?? "subscription",
+      pricingModel: (data?.pricingModel as Addon["pricingModel"] | undefined) ?? "subscription",
       amount: data?.amount ?? 0,
-      billingInterval: data?.billingInterval ?? "monthly",
+      billingInterval: (data?.billingInterval as Addon["billingInterval"] | undefined) ?? "monthly",
       active: data?.active ?? false,
       sortOrder: data?.sortOrder ?? 0,
-      createdAt: toDate(data?.createdAt) ?? new Date(),
-      updatedAt: toDate(data?.updatedAt) ?? new Date(),
+      createdAt: data?.createdAt ?? new Date(),
+      updatedAt: data?.updatedAt ?? new Date(),
     } satisfies Addon;
   })
     .filter((addon) => (options?.sellableOnly ? addon.active : true))
@@ -76,28 +69,30 @@ export async function getAddonByKey(key: AddonKey): Promise<Addon | null> {
 }
 
 /**
- * Save pricing for one addon, creating its document on first save.
+ * Save pricing for one addon, creating its row on first save.
  *
- * `set` with merge rather than `create`/`update`, because the document may
- * not exist yet: the key comes from the code, so the first time a superadmin
- * prices an addon is also the first time it is written.
+ * An upsert, because the row may not exist yet: the key comes from the code,
+ * so the first time a superadmin prices an addon is also the first time it is
+ * written. `createdAt` is set by the insert only.
  */
 export async function upsertAddon(
   key: AddonKey,
   input: UpdateAddonInput
 ): Promise<void> {
-  const ref = adminDb.collection(COLLECTIONS.ADDONS).doc(key);
-  const existing = await ref.get();
-
-  await ref.set(
-    {
-      ...input,
-      amount: input.pricingModel === "free" ? 0 : input.amount,
-      createdAt: existing.exists ? existing.data()?.createdAt : new Date(),
-      updatedAt: new Date(),
-    },
-    { merge: true }
-  );
+  const values = {
+    name: input.name,
+    description: input.description,
+    pricingModel: input.pricingModel,
+    amount: input.pricingModel === "free" ? 0 : input.amount,
+    billingInterval: input.billingInterval,
+    active: input.active,
+    sortOrder: input.sortOrder,
+    updatedAt: new Date(),
+  };
+  await db()
+    .insert(addons)
+    .values({ key, ...values })
+    .onConflictDoUpdate({ target: addons.key, set: values });
 
   // Pricing is what every gate reads, so the next check must see the new
   // price rather than the cached one - including the superadmin's own page.

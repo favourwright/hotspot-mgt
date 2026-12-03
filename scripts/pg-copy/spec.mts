@@ -15,6 +15,8 @@
  */
 import type { Table } from "drizzle-orm";
 import * as t from "../../lib/db-schema";
+import { NESTED_DATES, pathMatches } from "../../lib/db-rows";
+export { pathMatches };
 
 export type Source = { top: string } | { sub: string };
 
@@ -69,12 +71,7 @@ export const SPECS: Spec[] = [
     name: "tenants",
     from: top("tenants"),
     idColumn: "id",
-    nestedDates: [
-      "scheduledPlanChange.effectiveAt",
-      "scheduledPlanChange.requestedAt",
-      "overflow.startsAt",
-      "customerLimitNotice.sentAt",
-    ],
+    nestedDates: NESTED_DATES.tenants,
   },
   {
     table: t.users,
@@ -97,7 +94,7 @@ export const SPECS: Spec[] = [
     from: sub("vouchers"),
     idColumn: "id",
     tenantIdInDoc: true,
-    nestedDates: ["renewal.previousExpiresAt"],
+    nestedDates: NESTED_DATES.vouchers,
     // Vouchers from before generation have no `source`; every one was a sale.
     normalise: (row) => {
       if (row.source === undefined) row.source = "purchase";
@@ -113,7 +110,7 @@ export const SPECS: Spec[] = [
     name: "billingTermsLog",
     from: sub("billingTermsLog"),
     idColumn: "id",
-    nestedDates: ["terms.startsAt"],
+    nestedDates: NESTED_DATES.billingTermsLog,
   },
   {
     table: t.pendingPurchases,
@@ -128,7 +125,7 @@ export const SPECS: Spec[] = [
     from: top("fulfilments"),
     idColumn: "reference",
     idInDoc: true,
-    nestedDates: ["intent.expiresAt", "intent.voucherBase.renewal.previousExpiresAt"],
+    nestedDates: NESTED_DATES.fulfilments,
   },
   { table: t.paymentReviews, name: "paymentReviews", from: top("paymentReviews"), idColumn: "reference", idInDoc: true },
   { table: t.reconcileSkips, name: "reconcileSkips", from: top("reconcileSkips"), idColumn: "reference", idInDoc: true },
@@ -145,7 +142,7 @@ export const SPECS: Spec[] = [
     from: sub("voucherBatches"),
     idColumn: "id",
     tenantIdInDoc: true,
-    nestedDates: ["codes.[].activatedAt", "codes.[].voidedAt"],
+    nestedDates: NESTED_DATES.voucherBatches,
   },
   {
     table: t.generatedCodes,
@@ -203,7 +200,7 @@ export const SPECS: Spec[] = [
     idColumn: "id",
     // Two different documents share the table; each uses only its own columns.
     omitNulls: true,
-    nestedDates: ["templates.*.updatedAt"],
+    nestedDates: NESTED_DATES.emailConfig,
   },
   { table: t.wgPeers, name: "wgPeers", from: top("wgPeers"), idColumn: "id" },
   { table: t.docsFeedback, name: "docsFeedback", from: top("docsFeedback"), idColumn: "id" },
@@ -213,10 +210,4 @@ export const SPECS: Spec[] = [
 
 export function sourceLabel(from: Source): string {
   return "top" in from ? from.top : `tenants/*/${from.sub}`;
-}
-
-/** Matches a concrete jsonb path, one entry per key (`[]` for an array item), against a pattern. */
-export function pathMatches(pattern: string, path: string[]): boolean {
-  const p = pattern.split(".");
-  return p.length === path.length && p.every((seg, i) => seg === "*" || seg === path[i]);
 }
