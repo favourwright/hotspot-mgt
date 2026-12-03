@@ -89,6 +89,9 @@ export const tenants = app.table(
     /** Parsed by `parseOverflowTerms` (lib/overflow.ts), stored as written. */
     overflow: jsonb(),
     planFeeLockNotifiedAt: ts(),
+    /** The paid-through time (ms) each plan-period email was last sent for (lib/cron-jobs.ts). */
+    planPeriodEndingNotifiedFor: bigint({ mode: "number" }),
+    planPeriodDueNotifiedFor: bigint({ mode: "number" }),
     customerLimitNotice: jsonb(),
     paymentGateway: text(),
     knomadPayeeReference: text(),
@@ -593,6 +596,9 @@ export const feeWaivers = app.table(
     reason: text().notNull().default(""),
     grantedBy: text(),
     revokedAt: ts(),
+    /** When the "fee comes back soon" and "fee now due" emails went (lib/cron-jobs.ts). */
+    endingNotifiedAt: ts(),
+    dueNotifiedAt: ts(),
     createdAt: createdAt(),
   },
   (t) => [index().on(t.tenantId, t.startsAt)],

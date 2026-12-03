@@ -205,7 +205,7 @@ export const SPECS: Spec[] = [
   { table: t.wgPeers, name: "wgPeers", from: top("wgPeers"), idColumn: "id" },
   { table: t.docsFeedback, name: "docsFeedback", from: top("docsFeedback"), idColumn: "id" },
   // voucher-reap's cursor is `expiresAt`; everything else it keeps goes in `data`.
-  { table: t.cronState, name: "cronState", from: top("cronState"), idColumn: "id", rest: "data", omitNulls: true },
+  { table: t.cronState, name: "cronState", from: top("cronState"), idColumn: "id", rest: "data", omitNulls: true, nestedDates: NESTED_DATES.cronState },
 ];
 
 export function sourceLabel(from: Source): string {

@@ -19,8 +19,27 @@
 
 import { readAddon } from "@/lib/addon-row";
 import { reapAbandonedPeers } from "@/lib/wg-peers";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import {
+  cronState,
+  entitlements,
+  feeWaivers,
+  fulfilments,
+  hookCalls,
+  hookLinkStates,
+  locations as locationsTable,
+  paymentReviews,
+  payments,
+  pendingPurchases,
+  reconcileSkips,
+  routers as routersTable,
+  tenants,
+  vouchers,
+  webhookDeliveries,
+  webhookEvents,
+} from "@/lib/db-schema";
+import { byteOrder } from "@/lib/db-rows";
 import {
   deleteHotspotUser,
   listHotspotUsers,
@@ -56,14 +75,14 @@ import {
   formatNaira,
   startOfTodayInDisplayZone,
 } from "@/lib/utils";
-import { planEntriesFor, readActiveVouchers } from "@/lib/plan-map";
+import { planEntriesFor, readActiveVouchers, type ActiveVoucher } from "@/lib/plan-map";
 import { missingLoginChanges, type MissingLoginView } from "@/lib/missing-logins";
 import { getPortalBranding } from "@/lib/portal-branding";
 import { brandSyncKey, portalBrandName, writePortalBrand } from "@/lib/portal-brand-sync";
 import type { EffectiveBranding } from "@/lib/branding";
 import { TenantBrandingSchema, type TenantBranding } from "@/types/schemas";
 import { writePortalFile } from "@/lib/mikrotik";
-import { fulfilVoucherPurchase, paymentDocId } from "@/lib/voucher-fulfilment";
+import { fulfilVoucherPurchase } from "@/lib/voucher-fulfilment";
 import { knomadPayConfigured, verifyKnomadPayCharge } from "@/lib/knomad-pay";
 import { listRecentPendingPurchases } from "@/lib/pending-purchases";
 import { confirmBillingCharge, listPendingBillingCharges } from "@/lib/billing-charges";
@@ -72,7 +91,6 @@ import { resolveSaleBuyer } from "@/lib/sale-buyer";
 import { runDueDeliveries } from "@/lib/webhooks";
 import { runStatsRollup } from "@/lib/stats-rollup";
 import { PLAN_MAP_FILE, buildPlanMap } from "@/lib/hotspot-portal";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getPlanFeeState } from "@/lib/fee-waivers";
 import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
 import { sendDueOverflowStatements } from "@/lib/overflow-statement";
@@ -134,23 +152,27 @@ async function activeTenants(): Promise<
     branding: TenantBranding | null;
   }>
 > {
-  const snap = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("status", "==", "active")
-    .get();
-  // The name comes along because the platform digest lists tenants by name
-  // and the document is already read here; fetching it again per tenant
-  // would be a read per tenant for a string we had in hand.
-  // The branding rides along for the same reason: router-health needs it
-  // for every tenant with a portal installed, and it is on this document.
-  return snap.docs.map((d) => {
-    const data = d.data();
+  const rows = await db()
+    .select({
+      id: tenants.id,
+      slug: tenants.slug,
+      businessName: tenants.businessName,
+      planId: tenants.planId,
+      branding: tenants.branding,
+    })
+    .from(tenants)
+    .where(eq(tenants.status, "active"))
+    .orderBy(byteOrder(tenants.id));
+  // The name comes along because the platform digest lists tenants by name,
+  // and the branding because router-health needs it for every tenant with a
+  // portal installed: both are on the row already read here.
+  return rows.map((data) => {
     const branding = TenantBrandingSchema.safeParse(data.branding ?? {});
     return {
-      id: d.id,
-      businessName: (data.businessName as string) ?? d.id,
+      id: data.id,
+      businessName: data.businessName || data.id,
       portalName: portalBrandName(data),
-      planId: typeof data.planId === "string" && data.planId ? data.planId : null,
+      planId: data.planId || null,
       branding: branding.success ? branding.data : null,
     };
   });
@@ -203,17 +225,17 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
 
     let routers;
     try {
-      routers = await adminDb
-        .collection(TENANT_COLLECTIONS.routers(tenant.id))
-        .where("active", "==", true)
-        .get();
+      routers = await db()
+        .select()
+        .from(routersTable)
+        .where(and(eq(routersTable.tenantId, tenant.id), eq(routersTable.active, true)))
+        .orderBy(byteOrder(routersTable.id));
     } catch (error) {
       errors.push(`tenant ${tenant.id}: ${String(error)}`);
       continue;
     }
 
-    for (const routerDoc of routers.docs) {
-      const router = routerDoc.data();
+    for (const router of routers) {
       checked++;
 
       // The tunnel address first, matching every other router call site. A
@@ -225,7 +247,7 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
       } catch (error) {
         // Our key, not their router: reporting it offline would email the owner
         // about an outage they are not having.
-        errors.push(`router ${routerDoc.id}: ${String(error)}`);
+        errors.push(`router ${router.id}: ${String(error)}`);
         continue;
       }
       const config = { ip: router.wireguardTunnelIp || router.routerIp, ...login };
@@ -235,19 +257,19 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
       if (!config.ip) continue;
 
       const reachable = await testRouterConnection(config);
-      const previous = router.status as string | undefined;
+      const previous = router.status;
       const next = reachable.success ? "online" : "offline";
 
       if (previous !== next) {
         try {
-          await routerDoc.ref.update({
-            status: next,
-            updatedAt: FieldValue.serverTimestamp(),
-          });
+          await db()
+            .update(routersTable)
+            .set({ status: next, updatedAt: new Date() })
+            .where(and(eq(routersTable.tenantId, tenant.id), eq(routersTable.id, router.id)));
           // The admin notice region names offline routers.
           invalidateTenantFleet(tenant.id);
         } catch (error) {
-          errors.push(`router ${routerDoc.id}: ${String(error)}`);
+          errors.push(`router ${router.id}: ${String(error)}`);
         }
       }
 
@@ -259,10 +281,8 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
           wentOffline++;
           await notifyRouterOffline({
             tenantId: tenant.id,
-            routerName: router.name ?? "Unnamed router",
-            lastSeen: router.updatedAt instanceof Timestamp
-              ? router.updatedAt.toDate()
-              : null,
+            routerName: router.name || "Unnamed router",
+            lastSeen: router.updatedAt,
           });
         }
         continue;
@@ -274,7 +294,7 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
       try {
         const synced = await syncRouterUsers(
           tenant.id,
-          { id: routerDoc.id, name: router.name ?? "Unnamed router" },
+          { id: router.id, name: router.name || "Unnamed router" },
           config,
           brandFor
         );
@@ -283,7 +303,7 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
         codesActivated += synced.activated;
         loginsMissing += synced.missing;
       } catch (error) {
-        errors.push(`expiry ${routerDoc.id}: ${String(error)}`);
+        errors.push(`expiry ${router.id}: ${String(error)}`);
       }
     }
   }
@@ -364,15 +384,21 @@ async function syncRouterUsers(
     console.error(`[router-health] voucher generation on ${routerId}:`, error);
   }
 
-  const locations = await adminDb
-    .collection(TENANT_COLLECTIONS.locations(tenantId))
-    .where("routerId", "==", routerId)
-    .get();
+  const locations = await db()
+    .select({
+      id: locationsTable.id,
+      name: locationsTable.name,
+      portalHtmlDirectory: locationsTable.portalHtmlDirectory,
+      portalBrandSynced: locationsTable.portalBrandSynced,
+    })
+    .from(locationsTable)
+    .where(and(eq(locationsTable.tenantId, tenantId), eq(locationsTable.routerId, routerId)))
+    .orderBy(byteOrder(locationsTable.id));
 
   // Read at most once per router per tick, and only by whichever of the
   // two below needs it first. See `shouldCheckMissingLogins` for why the
   // second one does not always ask.
-  let activeVouchers: Promise<FirebaseFirestore.QueryDocumentSnapshot[]> | null = null;
+  let activeVouchers: Promise<ActiveVoucher[]> | null = null;
   const activeVouchersFor = () => (activeVouchers ??= readActiveVouchers(tenantId));
 
   const mapped = await writePlanMaps(
@@ -380,7 +406,7 @@ async function syncRouterUsers(
     routerId,
     config,
     users.data,
-    locations.docs,
+    locations,
     brandFor,
     activeVouchersFor
   );
@@ -393,7 +419,7 @@ async function syncRouterUsers(
         tenantId,
         router.name,
         users.data,
-        locations.docs,
+        locations,
         await activeVouchersFor()
       );
     } catch (error) {
@@ -409,10 +435,9 @@ async function syncRouterUsers(
  *
  * Every tick when the active vouchers were read anyway, which is every
  * router with a portal installed (the plan map needs them). Otherwise once
- * an hour, on the tick in the first quarter of the hour: the project is on
- * Firestore's free tier, and reading up to 500 vouchers every 15 minutes
- * for a router that had no other reason to read them is 48,000 reads a day
- * spent on a check that is about hours, not minutes.
+ * an hour, on the tick in the first quarter of the hour: reading up to 500
+ * vouchers every 15 minutes for a router that had no other reason to read
+ * them is work spent on a check that is about hours, not minutes.
  */
 function shouldCheckMissingLogins(alreadyRead: boolean, now: Date): boolean {
   return alreadyRead || now.getUTCMinutes() < 15;
@@ -426,31 +451,20 @@ async function reportMissingLogins(
   tenantId: string,
   routerName: string,
   users: HotspotUser[],
-  locations: FirebaseFirestore.QueryDocumentSnapshot[],
-  activeVouchers: FirebaseFirestore.QueryDocumentSnapshot[]
+  locations: LocationOnRouter[],
+  activeVouchers: ActiveVoucher[]
 ): Promise<number> {
   if (locations.length === 0) return 0;
 
-  const toDate = (value: unknown) =>
-    value instanceof Timestamp ? value.toDate() : null;
-  const refs = new Map<string, FirebaseFirestore.DocumentReference>();
-  const views: MissingLoginView[] = [];
-  for (const doc of activeVouchers) {
-    const data = doc.data();
-    if (typeof data.username !== "string" || typeof data.locationId !== "string") {
-      continue;
-    }
-    refs.set(doc.id, doc.ref);
-    views.push({
-      id: doc.id,
-      username: data.username,
-      locationId: data.locationId,
-      status: typeof data.status === "string" ? data.status : "",
-      createdAt: toDate(data.createdAt),
-      routerUserReapedAt: toDate(data.routerUserReapedAt),
-      routerUserMissingSince: toDate(data.routerUserMissingSince),
-    });
-  }
+  const views: MissingLoginView[] = activeVouchers.map((v) => ({
+    id: v.id,
+    username: v.username,
+    locationId: v.locationId,
+    status: v.status,
+    createdAt: v.createdAt,
+    routerUserReapedAt: v.routerUserReapedAt,
+    routerUserMissingSince: v.routerUserMissingSince,
+  }));
 
   const { newlyMissing, restored } = missingLoginChanges(
     views,
@@ -461,19 +475,24 @@ async function reportMissingLogins(
 
   if (newlyMissing.length === 0 && restored.length === 0) return 0;
 
-  const batch = adminDb.batch();
-  for (const view of newlyMissing) {
-    batch.update(refs.get(view.id)!, {
-      routerUserMissingSince: FieldValue.serverTimestamp(),
-    });
-  }
-  for (const view of restored) {
-    batch.update(refs.get(view.id)!, { routerUserMissingSince: null });
-  }
   // Stamped before the email, so a send that throws cannot turn into the
   // same email every 15 minutes. sendEmail never throws (docs/emails.md),
   // and a missed email is the lesser failure of the two.
-  await batch.commit();
+  const ids = (list: MissingLoginView[]) => list.map((v) => v.id);
+  await db().transaction(async (tx) => {
+    if (newlyMissing.length > 0) {
+      await tx
+        .update(vouchers)
+        .set({ routerUserMissingSince: new Date() })
+        .where(and(eq(vouchers.tenantId, tenantId), inArray(vouchers.id, ids(newlyMissing))));
+    }
+    if (restored.length > 0) {
+      await tx
+        .update(vouchers)
+        .set({ routerUserMissingSince: null })
+        .where(and(eq(vouchers.tenantId, tenantId), inArray(vouchers.id, ids(restored))));
+    }
+  });
 
   if (newlyMissing.length > 0) {
     // A router backs exactly one location (docs/locations-and-routers.md),
@@ -484,7 +503,7 @@ async function reportMissingLogins(
       tenantId,
       routerName,
       locationId: location.id,
-      locationName: (location.data().name as string | undefined) ?? "",
+      locationName: location.name,
       usernames: newlyMissing.map((view) => view.username),
     });
   }
@@ -505,14 +524,13 @@ async function writePlanMaps(
   routerId: string,
   config: { ip: string; username: string; password: string },
   users: HotspotUser[],
-  locations: FirebaseFirestore.QueryDocumentSnapshot[],
+  locations: LocationOnRouter[],
   brandFor: () => Promise<PortalBrand>,
-  activeVouchersFor: () => Promise<FirebaseFirestore.QueryDocumentSnapshot[]>
+  activeVouchersFor: () => Promise<ActiveVoucher[]>
 ): Promise<number> {
   const directories = new Set<string>();
-  for (const doc of locations) {
-    const directory = doc.data().portalHtmlDirectory;
-    if (typeof directory === "string" && directory) directories.add(directory);
+  for (const location of locations) {
+    if (location.portalHtmlDirectory) directories.add(location.portalHtmlDirectory);
   }
   if (directories.size === 0) return 0;
 
@@ -520,7 +538,7 @@ async function writePlanMaps(
   // recorded key has fallen behind. Never allowed to stop the plan map
   // below, which is what customers' expiry dates depend on.
   try {
-    await syncPortalBrands(config, locations, await brandFor());
+    await syncPortalBrands(config, tenantId, locations, await brandFor());
   } catch (error) {
     console.error(`[router-health] portal branding on ${routerId}:`, error);
   }
@@ -542,6 +560,14 @@ async function writePlanMaps(
   return written;
 }
 
+/** The fields of a router's locations that router-health reads. */
+interface LocationOnRouter {
+  id: string;
+  name: string;
+  portalHtmlDirectory: string | null;
+  portalBrandSynced: string | null;
+}
+
 /** What router-health writes into a tenant's portals, and the key it is recorded under. */
 interface PortalBrand {
   brandName: string;
@@ -557,16 +583,16 @@ interface PortalBrand {
  */
 async function syncPortalBrands(
   config: { ip: string; username: string; password: string },
-  locations: FirebaseFirestore.QueryDocumentSnapshot[],
+  tenantId: string,
+  locations: LocationOnRouter[],
   brand: PortalBrand
 ): Promise<void> {
   const written = new Map<string, boolean>();
 
-  for (const doc of locations) {
-    const data = doc.data();
-    const directory = data.portalHtmlDirectory;
-    if (typeof directory !== "string" || !directory) continue;
-    if (data.portalBrandSynced === brand.key) continue;
+  for (const location of locations) {
+    const directory = location.portalHtmlDirectory;
+    if (!directory) continue;
+    if (location.portalBrandSynced === brand.key) continue;
 
     let ok = written.get(directory);
     if (ok === undefined) {
@@ -579,7 +605,12 @@ async function syncPortalBrands(
         );
       }
     }
-    if (ok) await doc.ref.update({ portalBrandSynced: brand.key });
+    if (ok) {
+      await db()
+        .update(locationsTable)
+        .set({ portalBrandSynced: brand.key })
+        .where(and(eq(locationsTable.tenantId, tenantId), eq(locationsTable.id, location.id)));
+    }
   }
 }
 
@@ -591,14 +622,14 @@ async function backfillExpiry(
   tenantId: string,
   users: HotspotUser[]
 ): Promise<number> {
-  const pending = await adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .where("status", "==", "active")
-    .where("expiresAt", "==", null)
-    .limit(500)
-    .get();
+  const pending = await db()
+    .select({ id: vouchers.id, username: vouchers.username })
+    .from(vouchers)
+    .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.status, "active"), isNull(vouchers.expiresAt)))
+    .orderBy(byteOrder(vouchers.id))
+    .limit(500);
 
-  if (pending.empty) return 0;
+  if (pending.length === 0) return 0;
 
   const expiryByName = new Map<string, Date>();
   for (const u of users) {
@@ -607,29 +638,23 @@ async function backfillExpiry(
   }
   if (expiryByName.size === 0) return 0;
 
-  let written = 0;
-  let batch = adminDb.batch();
-  let inBatch = 0;
+  const fills = pending.flatMap((v) => {
+    const expiry = expiryByName.get(v.username);
+    return expiry ? [{ id: v.id, expiry }] : [];
+  });
+  if (fills.length === 0) return 0;
 
-  for (const doc of pending.docs) {
-    const expiry = expiryByName.get(doc.data().username);
-    if (!expiry) continue;
-
-    batch.update(doc.ref, { expiresAt: expiry });
-    written++;
-    inBatch++;
-
-    // Firestore caps a batch at 500 writes; committing at 400 leaves room
-    // and keeps peak memory small on a 956MB box.
-    if (inBatch >= 400) {
-      await batch.commit();
-      batch = adminDb.batch();
-      inBatch = 0;
+  // One transaction, still only where the expiry is unset: a voucher given
+  // one meanwhile keeps it.
+  await db().transaction(async (tx) => {
+    for (const f of fills) {
+      await tx
+        .update(vouchers)
+        .set({ expiresAt: f.expiry })
+        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, f.id), isNull(vouchers.expiresAt)));
     }
-  }
-
-  if (inBatch > 0) await batch.commit();
-  return written;
+  });
+  return fills.length;
 }
 
 /* ------------------------------------------------------ job: voucher-expiry */
@@ -640,8 +665,7 @@ const EXPIRY_WARNING_MS = 60 * 60 * 1000;
 /**
  * Emails customers whose access runs out within the warning window.
  *
- * A collection-group query, so it is one query for the whole platform rather
- * than one per tenant. Needs the composite index in firestore.indexes.json.
+ * One query for the whole platform rather than one per tenant.
  */
 async function runVoucherExpiry(): Promise<Omit<CronResult, "job" | "ms">> {
   const errors: string[] = [];
@@ -649,18 +673,31 @@ async function runVoucherExpiry(): Promise<Omit<CronResult, "job" | "ms">> {
   const until = new Date(now.getTime() + EXPIRY_WARNING_MS);
   let notified = 0;
 
-  let snapshot;
+  let due;
   try {
-    snapshot = await adminDb
-      .collectionGroup("vouchers")
-      .where("status", "==", "active")
-      .where("expiresAt", ">=", now)
-      .where("expiresAt", "<=", until)
-      .limit(200)
-      .get();
+    // Sent once per voucher, so only those not yet told. Without this the
+    // same customer is mailed on every tick for the whole hour before they
+    // expire.
+    due = await db()
+      .select({
+        id: vouchers.id,
+        tenantId: vouchers.tenantId,
+        userEmail: vouchers.userEmail,
+        planName: vouchers.planName,
+        expiresAt: vouchers.expiresAt,
+      })
+      .from(vouchers)
+      .where(
+        and(
+          eq(vouchers.status, "active"),
+          gte(vouchers.expiresAt, now),
+          lte(vouchers.expiresAt, until),
+          isNull(vouchers.expiryNotifiedAt)
+        )
+      )
+      .orderBy(asc(vouchers.expiresAt))
+      .limit(200);
   } catch (error) {
-    // A missing composite index surfaces here with an explicit message and a
-    // link to create it, rather than silently returning nothing.
     return {
       ok: false,
       summary: { notified: 0 },
@@ -668,30 +705,23 @@ async function runVoucherExpiry(): Promise<Omit<CronResult, "job" | "ms">> {
     };
   }
 
-  for (const doc of snapshot.docs) {
-    const voucher = doc.data();
-
-    // Sent once per voucher. Without this the same customer is mailed on
-    // every tick for the whole hour before they expire.
-    if (voucher.expiryNotifiedAt) continue;
-
-    const tenantId = voucher.tenantId ?? doc.ref.parent.parent?.id;
-    if (!tenantId || !voucher.userEmail) continue;
+  for (const voucher of due) {
+    if (!voucher.userEmail || !voucher.expiresAt) continue;
 
     try {
       await notifyVoucherExpiring({
-        tenantId,
+        tenantId: voucher.tenantId,
         customerEmail: voucher.userEmail,
         planName: voucher.planName ?? "",
-        expiresAt:
-          voucher.expiresAt instanceof Timestamp
-            ? voucher.expiresAt.toDate()
-            : new Date(voucher.expiresAt),
+        expiresAt: voucher.expiresAt,
       });
-      await doc.ref.update({ expiryNotifiedAt: FieldValue.serverTimestamp() });
+      await db()
+        .update(vouchers)
+        .set({ expiryNotifiedAt: new Date() })
+        .where(and(eq(vouchers.tenantId, voucher.tenantId), eq(vouchers.id, voucher.id)));
       notified++;
     } catch (error) {
-      errors.push(`voucher ${doc.id}: ${String(error)}`);
+      errors.push(`voucher ${voucher.id}: ${String(error)}`);
     }
   }
 
@@ -710,26 +740,15 @@ async function runVoucherExpiry(): Promise<Omit<CronResult, "job" | "ms">> {
   // expired here must not hide it.
   let expired = 0;
   try {
-    const stale = await adminDb
-      .collectionGroup("vouchers")
-      .where("status", "==", "active")
-      .where("expiresAt", "<=", now)
-      .limit(300)
-      .get();
-
-    // One batch, committed once: these are small and a partial commit would
-    // leave the page reporting drift for whatever did not make it.
-    if (!stale.empty) {
-      const batch = adminDb.batch();
-      for (const doc of stale.docs) {
-        batch.update(doc.ref, {
-          status: "expired",
-          expiredAt: FieldValue.serverTimestamp(),
-        });
-      }
-      await batch.commit();
-      expired = stale.size;
-    }
+    // One statement, so all or nothing: a partial write would leave the
+    // page reporting drift for whatever did not make it. No batch cap now,
+    // so a backlog clears in one tick instead of 300 at a time.
+    const closed = await db()
+      .update(vouchers)
+      .set({ status: "expired", expiredAt: now })
+      .where(and(eq(vouchers.status, "active"), lte(vouchers.expiresAt, now)))
+      .returning({ id: vouchers.id });
+    expired = closed.length;
   } catch (error) {
     errors.push(`expiry close-out failed: ${String(error)}`);
   }
@@ -892,18 +911,20 @@ async function reconcileBillingCharges(errors: string[]): Promise<{ applied: num
 async function makeMissingPayees(errors: string[]): Promise<{ made: number }> {
   let made = 0;
   try {
-    const snap = await adminDb.collection(COLLECTIONS.TENANTS).where("paymentGateway", "==", "knomadpay").get();
-    for (const doc of snap.docs) {
-      const t = doc.data();
-      if (t.knomadPayeeReference || t.kpTest) continue;
+    const rows = await db()
+      .select()
+      .from(tenants)
+      .where(and(eq(tenants.paymentGateway, "knomadpay"), isNull(tenants.knomadPayeeReference)))
+      .orderBy(byteOrder(tenants.id));
+    for (const t of rows) {
       const outcome = await ensureTenantPayee({
-        id: doc.id,
+        id: t.id,
         businessName: t.businessName,
         ownerEmail: t.ownerEmail,
-        bankName: t.bankName ?? null,
-        bankCode: t.bankCode ?? null,
-        accountNumber: t.accountNumber ?? null,
-        accountName: t.accountName ?? null,
+        bankName: t.bankName,
+        bankCode: t.bankCode,
+        accountNumber: t.accountNumber,
+        accountName: t.accountName,
         knomadPayeeReference: null,
       });
       if (outcome.kind === "ready") {
@@ -921,12 +942,12 @@ async function makeMissingPayees(errors: string[]): Promise<{ made: number }> {
 async function recoverSale(sale: ReconciledSale, tally: ReconcileTally): Promise<void> {
   const { reference, planId, locationId, tenantId } = sale;
   try {
-      const existing = await adminDb
-        .collection(TENANT_COLLECTIONS.payments(tenantId))
-        .where("reference", "==", reference)
-        .limit(1)
-        .get();
-      if (!existing.empty) return;
+      const [existing] = await db()
+        .select({ id: payments.id })
+        .from(payments)
+        .where(and(eq(payments.tenantId, tenantId), eq(payments.reference, reference)))
+        .limit(1);
+      if (existing) return;
 
       tally.orphaned += 1;
 
@@ -934,22 +955,22 @@ async function recoverSale(sale: ReconciledSale, tally: ReconcileTally): Promise
       // test charge, or a case already settled off-platform. Without this the
       // job would "helpfully" issue a voucher for something somebody decided
       // not to honour, and would do it again on every tick.
-      const skipped = await adminDb
-        .collection(COLLECTIONS.RECONCILE_SKIPS)
-        .doc(reference)
-        .get();
-      if (skipped.exists) {
+      const [skipped] = await db()
+        .select({ reference: reconcileSkips.reference })
+        .from(reconcileSkips)
+        .where(eq(reconcileSkips.reference, reference));
+      if (skipped) {
         tally.skipped += 1;
         return;
       }
 
       // Already recorded as paid-but-not-fulfillable, and already emailed
       // to the platform. Retrying it every tick would change nothing.
-      const underReview = await adminDb
-        .collection(COLLECTIONS.PAYMENT_REVIEWS)
-        .doc(paymentDocId(reference))
-        .get();
-      if (underReview.exists) {
+      const [underReview] = await db()
+        .select({ reference: paymentReviews.reference })
+        .from(paymentReviews)
+        .where(eq(paymentReviews.reference, reference));
+      if (underReview) {
         tally.skipped += 1;
         return;
       }
@@ -993,53 +1014,40 @@ async function recoverSale(sale: ReconciledSale, tally: ReconcileTally): Promise
   }
 }
 
-/** Per tick. Every 15 minutes, that is far more than a day's sales. */
-const LEDGER_PURGE_BATCH = 100;
-
 /**
  * Deletes fulfilment ledgers past their `deleteAt`.
  *
- * This is the job a Firestore TTL policy would do, and does not, because TTL
- * policies need the Blaze plan and this project is on Spark. A ledger holds
- * the voucher password it provisioned, so keeping every one forever would
- * leave a second copy of every password ever sold. Payments are the
- * permanent record and are never touched here.
+ * A ledger holds the voucher password it provisioned, so keeping every one
+ * forever would leave a second copy of every password ever sold. Payments
+ * are the permanent record and are never touched here.
  *
  * Lives in this job because it is the one already registered and running
- * every 15 minutes, so the cleanup needed no new cron-job.org entry. The
- * field keeps the TTL-friendly name, so switching to a real policy later is
- * a console setting and deleting this function.
+ * every 15 minutes, so the cleanup needed no new cron-job.org entry.
  *
- * Bounded (one batch per tick), and a failure is reported, not fatal: it
- * must never stand between a customer and an unfulfilled charge above.
+ * A failure is reported, not fatal: it must never stand between a customer
+ * and an unfulfilled charge above.
  */
 async function purgeExpiredLedgers(errors: string[]): Promise<number> {
   let purged = 0;
   // Pending purchases age out the same way: kept to reconcile against, then
-  // dropped. Each collection gets its own batch so one failing does not
-  // stop the other.
-  for (const collection of [
-    COLLECTIONS.FULFILMENTS,
-    COLLECTIONS.PENDING_PURCHASES,
-    COLLECTIONS.HOOK_CALLS,
-    COLLECTIONS.HOOK_LINK_STATES,
-    COLLECTIONS.WEBHOOK_EVENTS,
-    COLLECTIONS.WEBHOOK_DELIVERIES,
-  ]) {
+  // dropped. Each table on its own, so one failing does not stop the rest.
+  const now = new Date();
+  for (const [name, table] of [
+    ["fulfilments", fulfilments],
+    ["pendingPurchases", pendingPurchases],
+    ["hookCalls", hookCalls],
+    ["hookLinkStates", hookLinkStates],
+    ["webhookEvents", webhookEvents],
+    ["webhookDeliveries", webhookDeliveries],
+  ] as const) {
     try {
-      const expired = await adminDb
-        .collection(collection)
-        .where("deleteAt", "<=", new Date())
-        .limit(LEDGER_PURGE_BATCH)
-        .get();
-      if (expired.empty) continue;
-
-      const batch = adminDb.batch();
-      for (const doc of expired.docs) batch.delete(doc.ref);
-      await batch.commit();
-      purged += expired.size;
+      const gone = await db()
+        .delete(table)
+        .where(lte(table.deleteAt, now))
+        .returning({ at: table.deleteAt });
+      purged += gone.length;
     } catch (error) {
-      errors.push(`${collection} purge failed: ${String(error)}`);
+      errors.push(`${name} purge failed: ${String(error)}`);
     }
   }
   return purged;
@@ -1103,15 +1111,22 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
 
   for (const tenant of await activeTenants()) {
     try {
-      const payments = await adminDb
-        .collection(TENANT_COLLECTIONS.payments(tenant.id))
-        .where("createdAt", ">=", start)
-        .where("createdAt", "<", end)
-        .get();
-
-      const sales = payments.docs
-        .map((d) => d.data())
-        .filter((p) => p.status === "success");
+      const sales = await db()
+        .select({
+          amount: payments.amount,
+          tenantShareKobo: payments.tenantShareKobo,
+          platformShareKobo: payments.platformShareKobo,
+          locationName: payments.locationName,
+        })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.tenantId, tenant.id),
+            eq(payments.status, "success"),
+            gte(payments.createdAt, start),
+            lt(payments.createdAt, end)
+          )
+        );
 
       if (sales.length === 0) continue;
       tenantsWithSales += 1;
@@ -1132,7 +1147,7 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
           else share = null;
         }
 
-        const name = (sale.locationName as string) || "Unknown location";
+        const name = sale.locationName || "Unknown location";
         const row = byLocation.get(name) ?? { count: 0, gross: 0 };
         row.count += 1;
         row.gross += amount;
@@ -1233,12 +1248,12 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
 
 /** Every tenant that can have sold anything: not still onboarding. */
 async function sellingTenantIds(): Promise<string[]> {
-  const snap = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("status", "in", ["active", "suspended"])
-    .select()
-    .get();
-  return snap.docs.map((d) => d.id);
+  const rows = await db()
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(inArray(tenants.status, ["active", "suspended"]))
+    .orderBy(byteOrder(tenants.id));
+  return rows.map((r) => r.id);
 }
 
 /**
@@ -1246,42 +1261,25 @@ async function sellingTenantIds(): Promise<string[]> {
  *
  * Counts rather than lists: a digest is a prompt to go and look, not the
  * place to resolve anything. Each `[what, count]` pair is one row of the
- * email, and names where to look.
- *
- * Every query here is a `count()` aggregation, which bills one read rather
- * than one per document. That matters: this platform has already taken
- * itself down once by exhausting the daily read quota with unbounded
- * queries over tiny collections.
+ * email, and names where to look. Each is a count, never a listing.
  */
 async function platformAttention(): Promise<[string, string][]> {
   const out: [string, string][] = [];
 
-  const failedVouchers = await adminDb
-    .collectionGroup("vouchers")
-    .where("status", "==", "failed")
-    .count()
-    .get();
-  const failed = failedVouchers.data().count;
+  const countWhere = async (table: typeof vouchers | typeof routersTable | typeof tenants, status: string) =>
+    (await db().select({ n: sql<number>`count(*)`.mapWith(Number) }).from(table).where(eq(table.status, status)))[0].n;
+
+  const failed = await countWhere(vouchers, "failed");
   if (failed > 0) {
     out.push([`Voucher${failed === 1 ? "" : "s"} failed on the router`, String(failed)]);
   }
 
-  const offlineRouters = await adminDb
-    .collectionGroup("routers")
-    .where("status", "==", "offline")
-    .count()
-    .get();
-  const offline = offlineRouters.data().count;
+  const offline = await countWhere(routersTable, "offline");
   if (offline > 0) {
     out.push([`Router${offline === 1 ? "" : "s"} offline`, String(offline)]);
   }
 
-  const suspended = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("status", "==", "suspended")
-    .count()
-    .get();
-  const n = suspended.data().count;
+  const n = await countWhere(tenants, "suspended");
   if (n > 0) out.push([`Tenant${n === 1 ? "" : "s"} suspended`, String(n)]);
 
   return out;
@@ -1300,10 +1298,8 @@ async function platformAttention(): Promise<[string, string][]> {
  * job not being registered at cron-job.org is no longer only a silence
  * problem - it is a tenant finding out by a sale failing.
  *
- * Reads every waiver in one collection-group query with no `where` clause:
- * the collection is small, the filtering is the same clock comparison
- * `isWaiverActive` makes, and there is no composite index to build or to
- * silently return nothing while it does.
+ * Reads the waivers that could need an email: not revoked, with an end date
+ * no further off than the warning window, and one of the two not yet sent.
  *
  * Both sends are stamped on the waiver so each goes once rather than on
  * every tick, the same way `expiryNotifiedAt` works above.
@@ -1327,19 +1323,19 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
     errors.push(`scheduled plan changes: ${String(error)}`);
   }
 
-  const snapshot = await adminDb.collectionGroup("feeWaivers").get();
+  // Revoked waivers are history. A waiver with no end date never closes,
+  // so there is nothing to warn about.
+  const waivers = await db()
+    .select()
+    .from(feeWaivers)
+    .where(and(isNull(feeWaivers.revokedAt), isNotNull(feeWaivers.endsAt), lte(feeWaivers.endsAt, warnFrom)))
+    .orderBy(asc(feeWaivers.endsAt));
 
-  for (const doc of snapshot.docs) {
-    const data = doc.data();
-    const tenantId = doc.ref.parent.parent?.id;
-    if (!tenantId) continue;
-
-    // Revoked waivers are history. A waiver with no end date never closes,
-    // so there is nothing to warn about.
-    if (data.revokedAt) continue;
-    const endsAt =
-      data.endsAt instanceof Timestamp ? data.endsAt.toDate() : null;
-    if (!endsAt) continue;
+  for (const data of waivers) {
+    const { tenantId } = data;
+    const endsAt = data.endsAt!;
+    const stamp = (values: { endingNotifiedAt?: Date; dueNotifiedAt?: Date }) =>
+      db().update(feeWaivers).set(values).where(eq(feeWaivers.id, data.id));
 
     try {
       if (endsAt > now && endsAt <= warnFrom && !data.endingNotifiedAt) {
@@ -1351,9 +1347,7 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
           await notifyPlanFeeEnding({ tenantId, endsAt });
           warned++;
         }
-        await doc.ref.update({
-          endingNotifiedAt: FieldValue.serverTimestamp(),
-        });
+        await stamp({ endingNotifiedAt: new Date() });
         continue;
       }
 
@@ -1369,10 +1363,10 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
           await notifyPlanFeeDue(tenantId, state.locksAt);
           due++;
         }
-        await doc.ref.update({ dueNotifiedAt: FieldValue.serverTimestamp() });
+        await stamp({ dueNotifiedAt: new Date() });
       }
     } catch (error) {
-      errors.push(`waiver ${doc.id}: ${String(error)}`);
+      errors.push(`waiver ${data.id}: ${String(error)}`);
     }
   }
 
@@ -1414,27 +1408,29 @@ async function runPlanFeeDue(): Promise<Omit<CronResult, "job" | "ms">> {
 
 /**
  * Applies every booked plan change that has come due (lib/plan-change-apply.ts).
- * One range query on a single field, which Firestore indexes by itself; a tenant
- * with nothing booked has no `scheduledPlanChange.effectiveAt` and is not read.
+ * A tenant with nothing booked has no `scheduledPlanChange` and is not read.
  */
 async function applyDueScheduledPlanChanges(now: Date, errors: string[]): Promise<number> {
   let applied = 0;
-  const snap = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("scheduledPlanChange.effectiveAt", "<=", now)
-    .get();
-  for (const doc of snap.docs) {
+  const rows = await db()
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(
+      and(
+        isNotNull(tenants.scheduledPlanChange),
+        sql`(${tenants.scheduledPlanChange}->>'effectiveAt')::timestamptz <= ${now.toISOString()}::timestamptz`
+      )
+    )
+    .orderBy(byteOrder(tenants.id));
+  for (const { id } of rows) {
     try {
-      if (await applyDueScheduledPlanChange(doc.id, now)) applied++;
+      if (await applyDueScheduledPlanChange(id, now)) applied++;
     } catch (error) {
-      errors.push(`plan change ${doc.id}: ${String(error)}`);
+      errors.push(`plan change ${id}: ${String(error)}`);
     }
   }
   return applied;
 }
-
-const dateOf = (v: unknown): Date | null =>
-  v instanceof Timestamp ? v.toDate() : v instanceof Date ? v : null;
 
 /**
  * The same two emails as for a waiver, for a paid month: nothing renews by itself, so a
@@ -1449,12 +1445,24 @@ async function notifyPaidPeriods(now: Date, errors: string[]): Promise<{ warned:
   let warned = 0;
   let due = 0;
   const warnFrom = new Date(now.getTime() + PLAN_FEE_WARNING_MS);
-  const snap = await adminDb.collection(COLLECTIONS.TENANTS).where("nextBillingDate", "<=", warnFrom).get();
-  for (const doc of snap.docs) {
-    const t = doc.data();
-    const paidThrough = dateOf(t.nextBillingDate);
+  const rows = await db()
+    .select({
+      id: tenants.id,
+      status: tenants.status,
+      nextBillingDate: tenants.nextBillingDate,
+      planPeriodEndingNotifiedFor: tenants.planPeriodEndingNotifiedFor,
+      planPeriodDueNotifiedFor: tenants.planPeriodDueNotifiedFor,
+    })
+    .from(tenants)
+    .where(lte(tenants.nextBillingDate, warnFrom))
+    .orderBy(byteOrder(tenants.id));
+  for (const t of rows) {
+    const paidThrough = t.nextBillingDate;
     if (!paidThrough || t.status === "suspended") continue;
     const stamp = paidThrough.getTime();
+    const doc = { id: t.id };
+    const mark = (values: { planPeriodEndingNotifiedFor?: number; planPeriodDueNotifiedFor?: number }) =>
+      db().update(tenants).set(values).where(eq(tenants.id, t.id));
     try {
       if (paidThrough > now && t.planPeriodEndingNotifiedFor !== stamp) {
         const state = await getPlanFeeState(doc.id, now);
@@ -1463,14 +1471,14 @@ async function notifyPaidPeriods(now: Date, errors: string[]): Promise<{ warned:
           await notifyPlanFeeEnding({ tenantId: doc.id, endsAt: paidThrough });
           warned++;
         }
-        await doc.ref.update({ planPeriodEndingNotifiedFor: stamp });
+        await mark({ planPeriodEndingNotifiedFor: stamp });
       } else if (paidThrough <= now && t.planPeriodDueNotifiedFor !== stamp) {
         const state = await getPlanFeeState(doc.id, now);
         if (state?.status === "payment-due") {
           await notifyPlanFeeDue(doc.id, state.locksAt);
           due++;
         }
-        await doc.ref.update({ planPeriodDueNotifiedFor: stamp });
+        await mark({ planPeriodDueNotifiedFor: stamp });
       }
     } catch (error) {
       errors.push(`tenant ${doc.id}: ${String(error)}`);
@@ -1486,23 +1494,33 @@ async function notifyPaidPeriods(now: Date, errors: string[]): Promise<{ warned:
 async function notifyAddonRenewals(now: Date, errors: string[]): Promise<number> {
   let sent = 0;
   const warnFrom = new Date(now.getTime() + PLAN_FEE_WARNING_MS);
-  const snap = await adminDb.collectionGroup("entitlements").where("currentPeriodEnd", "<=", warnFrom).get();
-  for (const doc of snap.docs) {
-    const e = doc.data();
-    const endsAt = dateOf(e.currentPeriodEnd);
-    const tenantId = doc.ref.parent.parent?.id;
-    if (!endsAt || !tenantId || endsAt <= now) continue;
-    if (e.source !== "purchase" || e.pricingModel !== "subscription") continue;
+  const rows = await db()
+    .select()
+    .from(entitlements)
+    .where(
+      and(
+        gt(entitlements.currentPeriodEnd, now),
+        lte(entitlements.currentPeriodEnd, warnFrom),
+        eq(entitlements.source, "purchase"),
+        eq(entitlements.pricingModel, "subscription")
+      )
+    );
+  for (const e of rows) {
+    const endsAt = e.currentPeriodEnd!;
+    const { tenantId, addonKey } = e;
     if (e.renewalNotifiedFor === endsAt.getTime()) continue;
     try {
-      const addon = await readAddon(doc.id);
+      const addon = await readAddon(addonKey);
       if (addon?.active) {
         await notifyAddonRenewalDue({ tenantId, addonName: addon.name, amountKobo: addon.amount, endsAt });
         sent++;
       }
-      await doc.ref.update({ renewalNotifiedFor: endsAt.getTime() });
+      await db()
+        .update(entitlements)
+        .set({ renewalNotifiedFor: endsAt.getTime() })
+        .where(and(eq(entitlements.tenantId, tenantId), eq(entitlements.addonKey, addonKey)));
     } catch (error) {
-      errors.push(`entitlement ${tenantId}/${doc.id}: ${String(error)}`);
+      errors.push(`entitlement ${tenantId}/${addonKey}: ${String(error)}`);
     }
   }
   return sent;
@@ -1523,19 +1541,17 @@ async function notifyAddonRenewals(now: Date, errors: string[]): Promise<number>
  *
  * ## The stamp
  *
- * `planFeeLockNotifiedAt` on the tenant document, so this sends once per
+ * `planFeeLockNotifiedAt` on the tenant row, so this sends once per
  * lapse rather than daily. Every path that can clear a lock clears the stamp
  * too (see `clearPlanFeeLockNotice`), so a tenant who pays, lapses again six
  * months later and locks again is told again.
  *
  * ## Cost
  *
- * One read per tenant per day, plus the plan-fee resolution for the few that
- * could plausibly be due. That is the same bet `getActiveWaiversByTenant`
- * already makes about this collection being small, and it is bounded by a
- * daily schedule rather than by request volume. If the tenant count ever
- * makes this uncomfortable, the right fix is an index on the fields that
- * decide it, not a silent lock.
+ * The tenants not yet told and not suspended, then the plan-fee resolution
+ * for each, once a day. If the tenant count ever makes this uncomfortable,
+ * the right fix is narrowing the query on the fields that decide it, not a
+ * silent lock.
  */
 async function notifyNewlyLockedTenants(
   now: Date,
@@ -1543,27 +1559,24 @@ async function notifyNewlyLockedTenants(
 ): Promise<number> {
   let sent = 0;
 
-  const tenants = await adminDb.collection(COLLECTIONS.TENANTS).get();
+  // Already told about this lapse (cleared when they pay), and suspended
+  // tenants, are left out. A suspended tenant is dark for an entirely
+  // different reason and has already had `owner.account_suspended`. Two
+  // emails about two kinds of "you are switched off" would read as one
+  // confused message.
+  const rows = await db()
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(and(isNull(tenants.planFeeLockNotifiedAt), sql`${tenants.status} <> 'suspended'`))
+    .orderBy(byteOrder(tenants.id));
 
-  for (const doc of tenants.docs) {
-    const data = doc.data();
-
-    // Already told about this lapse. Cleared when they pay.
-    if (data.planFeeLockNotifiedAt) continue;
-
-    // A suspended tenant is dark for an entirely different reason and has
-    // already had `owner.account_suspended`. Two emails about two kinds of
-    // "you are switched off" would read as one confused message.
-    if (data.status === "suspended") continue;
-
+  for (const doc of rows) {
     try {
       const state = await getPlanFeeState(doc.id, now);
       if (!state?.locked) continue;
 
       await notifyPlanFeeLocked(doc.id, state.locksAt ?? now);
-      await doc.ref.update({
-        planFeeLockNotifiedAt: FieldValue.serverTimestamp(),
-      });
+      await db().update(tenants).set({ planFeeLockNotifiedAt: new Date() }).where(eq(tenants.id, doc.id));
       sent++;
     } catch (error) {
       errors.push(`tenant ${doc.id}: ${String(error)}`);
@@ -1593,10 +1606,11 @@ const REAP_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 /** Deletions per run. The bound that keeps this inside rule 1. */
 const REAP_LIMIT = 100;
 
-/** Vouchers examined per run, which is the Firestore half of the same bound. */
+/** Vouchers examined per run, the database half of the same bound. */
 const REAP_SCAN_LIMIT = 300;
 
-const REAP_CURSOR = "cronState/voucher-reap";
+/** The `cron_state` row that holds the reap's cursor and retry list. */
+const REAP_CURSOR = "voucher-reap";
 
 /**
  * Deletes the hotspot users of long-expired vouchers from the routers.
@@ -1675,13 +1689,13 @@ async function loadUsernameSiblings(
 
   for (const [tenantId, names] of namesByTenant) {
     for (const batch of chunk([...names], USERNAME_CHUNK)) {
-      const snap = await adminDb
-        .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-        .where("username", "in", batch)
-        .get();
+      const rows = await db()
+        .select()
+        .from(vouchers)
+        .where(and(eq(vouchers.tenantId, tenantId), inArray(vouchers.username, batch)));
 
-      for (const doc of snap.docs) {
-        const view = reapViewOf(doc.id, doc.data());
+      for (const row of rows) {
+        const view = reapViewOf(row.id, row);
         const key = `${tenantId}/${view.username}`;
         siblings.set(key, [...(siblings.get(key) ?? []), view]);
       }
@@ -1691,19 +1705,48 @@ async function loadUsernameSiblings(
   return siblings;
 }
 
+/** A voucher's place in the retry list, kept in the path form the list has always used. */
+const voucherPath = (tenantId: string, id: string) => `tenants/${tenantId}/vouchers/${id}`;
+function parseVoucherPath(path: string): { tenantId: string; id: string } | null {
+  const m = /^tenants\/([^/]+)\/vouchers\/([^/]+)$/.exec(path);
+  return m ? { tenantId: m[1], id: m[2] } : null;
+}
+
+type VoucherRow = typeof vouchers.$inferSelect;
+
+/** Reads the retried vouchers. False when the read failed, so the list carries over untouched. */
+async function readRetryRows(retries: ReapRetry[], into: Map<string, VoucherRow>, errors: string[]): Promise<boolean> {
+  try {
+    const byTenant = new Map<string, string[]>();
+    for (const entry of retries) {
+      const at = parseVoucherPath(entry.path);
+      if (at) byTenant.set(at.tenantId, [...(byTenant.get(at.tenantId) ?? []), at.id]);
+    }
+    for (const [tenantId, ids] of byTenant) {
+      const rows = await db()
+        .select()
+        .from(vouchers)
+        .where(and(eq(vouchers.tenantId, tenantId), inArray(vouchers.id, ids)));
+      for (const row of rows) into.set(voucherPath(row.tenantId, row.id), row);
+    }
+    return true;
+  } catch (error) {
+    // They carry over untouched, since a path neither failed nor settled
+    // this run keeps its place in the list.
+    errors.push(`reap retry read failed: ${String(error)}`);
+    return false;
+  }
+}
+
 async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
   const errors: string[] = [];
   const now = new Date();
   const cutoff = new Date(now.getTime() - REAP_AFTER_MS);
 
-  const cursorRef = adminDb.doc(REAP_CURSOR);
-  const cursorDoc = await cursorRef.get();
-  const state = cursorDoc.data() ?? {};
-  const after =
-    state.expiresAt instanceof Timestamp
-      ? (state.expiresAt as Timestamp).toDate()
-      : new Date(0);
-  const previousRetries = reapRetriesOf(state.retry);
+  const [stateRow] = await db().select().from(cronState).where(eq(cronState.id, REAP_CURSOR));
+  const stateData = (stateRow?.data ?? {}) as Record<string, unknown>;
+  const after = stateRow?.expiresAt ?? new Date(0);
+  const previousRetries = reapRetriesOf(stateData.retry);
 
   const tally = { scanned: 0, deleted: 0, keptInUse: 0, keptInGrace: 0, retried: 0 };
   const summaryOf = (retryPending: number, gaveUp: number) => ({
@@ -1715,31 +1758,19 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
   // Earlier failures first: they have waited longest, and they are the ones
   // the cursor has already gone past and will never bring back by itself.
   // See `ReapRetry` in lib/voucher-reap.ts.
-  let retryDocs: FirebaseFirestore.DocumentSnapshot[] = [];
-  if (previousRetries.length > 0) {
-    try {
-      retryDocs = await adminDb.getAll(
-        ...previousRetries.map((entry) => adminDb.doc(entry.path))
-      );
-    } catch (error) {
-      // They carry over untouched, since a path neither failed nor settled
-      // this run keeps its place in the list.
-      errors.push(`reap retry read failed: ${String(error)}`);
-    }
-  }
+  const retryRows = new Map<string, VoucherRow>();
+  const retryReadOk =
+    previousRetries.length === 0 || (await readRetryRows(previousRetries, retryRows, errors));
 
-  let slice: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  let slice: VoucherRow[] = [];
   if (after < cutoff) {
     try {
-      const snapshot = await adminDb
-        .collectionGroup("vouchers")
-        .where("status", "==", "expired")
-        .where("expiresAt", ">", after)
-        .where("expiresAt", "<=", cutoff)
-        .orderBy("expiresAt", "asc")
-        .limit(REAP_SCAN_LIMIT)
-        .get();
-      slice = snapshot.docs;
+      slice = await db()
+        .select()
+        .from(vouchers)
+        .where(and(eq(vouchers.status, "expired"), gt(vouchers.expiresAt, after), lte(vouchers.expiresAt, cutoff)))
+        .orderBy(asc(vouchers.expiresAt), byteOrder(vouchers.id))
+        .limit(REAP_SCAN_LIMIT);
     } catch (error) {
       errors.push(`reap query failed: ${String(error)}`);
     }
@@ -1748,22 +1779,23 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
   // A retried voucher that no longer exists has nothing left to delete for.
   const settled: string[] = [];
   const failed: string[] = [];
-  const candidates: Array<{
-    doc: FirebaseFirestore.DocumentSnapshot;
-    fromSlice: boolean;
-  }> = [];
+  const candidates: Array<{ row: VoucherRow; path: string; fromSlice: boolean }> = [];
   const seen = new Set<string>();
-  for (const doc of retryDocs) {
-    if (!doc.exists) {
-      settled.push(doc.ref.path);
-      continue;
+  if (retryReadOk) {
+    for (const entry of previousRetries) {
+      const row = retryRows.get(entry.path);
+      if (!row) {
+        settled.push(entry.path);
+        continue;
+      }
+      seen.add(entry.path);
+      candidates.push({ row, path: entry.path, fromSlice: false });
     }
-    seen.add(doc.ref.path);
-    candidates.push({ doc, fromSlice: false });
   }
-  for (const doc of slice) {
-    if (seen.has(doc.ref.path)) continue;
-    candidates.push({ doc, fromSlice: true });
+  for (const row of slice) {
+    const path = voucherPath(row.tenantId, row.id);
+    if (seen.has(path)) continue;
+    candidates.push({ row, path, fromSlice: true });
   }
 
   // Which names this batch is about, gathered before anything is deleted so
@@ -1771,16 +1803,11 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
   // candidate. Rows that can never be reaped are left out of the lookup but
   // still walked below, because the cursor has to move past them.
   const namesByTenant = new Map<string, Set<string>>();
-  for (const { doc } of candidates) {
-    const data = doc.data()!;
-    const tenantId: string | undefined =
-      data.tenantId ?? doc.ref.parent.parent?.id;
-    if (!tenantId || !data.locationId || typeof data.username !== "string") {
-      continue;
-    }
-    const names = namesByTenant.get(tenantId) ?? new Set<string>();
-    names.add(data.username);
-    namesByTenant.set(tenantId, names);
+  for (const { row } of candidates) {
+    if (!row.locationId || !row.username) continue;
+    const names = namesByTenant.get(row.tenantId) ?? new Set<string>();
+    names.add(row.username);
+    namesByTenant.set(row.tenantId, names);
   }
 
   let siblings: Map<string, ReapView[]>;
@@ -1800,15 +1827,10 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
 
   let highWater = after;
 
-  for (const { doc, fromSlice } of candidates) {
+  for (const { row: voucher, path, fromSlice } of candidates) {
     if (tally.deleted >= REAP_LIMIT) break;
 
-    const voucher = doc.data()!;
-    const path = doc.ref.path;
-    const expiresAt =
-      voucher.expiresAt instanceof Timestamp
-        ? voucher.expiresAt.toDate()
-        : null;
+    const expiresAt = voucher.expiresAt;
 
     // The cursor advances past every slice row this loop finishes with,
     // including the ones it skips or fails on - otherwise a voucher that can
@@ -1818,19 +1840,19 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
     if (fromSlice) tally.scanned++;
     else tally.retried++;
 
-    const tenantId = voucher.tenantId ?? doc.ref.parent.parent?.id;
+    const tenantId = voucher.tenantId;
 
     try {
-      if (!tenantId || !voucher.locationId) {
+      if (!voucher.locationId) {
         settled.push(path);
         continue;
       }
 
       // The one question this job gets wrong if it asks it of a single
-      // document: a revive leaves this voucher expired while a newer one on
+      // row: a revive leaves this voucher expired while a newer one on
       // the same credential is the live plan. See lib/voucher-reap.ts. Asked
       // again of a retry too, since a customer may have come back since.
-      const view = reapViewOf(doc.id, voucher);
+      const view = reapViewOf(voucher.id, voucher);
       const verdict = reapVerdict(
         view,
         siblings.get(`${tenantId}/${view.username}`) ?? [view],
@@ -1860,19 +1882,19 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
         result.success || /not found/i.test(result.error ?? "");
 
       if (!gone) {
-        errors.push(`voucher ${doc.id}: ${result.error ?? "unknown error"}`);
+        errors.push(`voucher ${voucher.id}: ${result.error ?? "unknown error"}`);
         failed.push(path);
         continue;
       }
 
-      await doc.ref.update({
-        routerUserReapedAt: FieldValue.serverTimestamp(),
-        routerUserRemovedBy: "reaper",
-      });
+      await db()
+        .update(vouchers)
+        .set({ routerUserReapedAt: new Date(), routerUserRemovedBy: "reaper" })
+        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, voucher.id)));
       settled.push(path);
       tally.deleted++;
     } catch (error) {
-      errors.push(`voucher ${doc.id}: ${String(error)}`);
+      errors.push(`voucher ${voucher.id}: ${String(error)}`);
       failed.push(path);
     } finally {
       if (fromSlice && expiresAt && expiresAt > highWater) highWater = expiresAt;
@@ -1892,18 +1914,22 @@ async function runVoucherReap(): Promise<Omit<CronResult, "job" | "ms">> {
 
   if (highWater > after || retriesChanged) {
     try {
-      await cursorRef.set(
-        {
-          ...(highWater > after ? { expiresAt: Timestamp.fromDate(highWater) } : {}),
+      const values = {
+        expiresAt: highWater > after ? highWater : (stateRow?.expiresAt ?? null),
+        data: {
+          ...stateData,
           retry: retries.map((entry) => ({
             path: entry.path,
             attempts: entry.attempts,
-            firstFailedAt: Timestamp.fromDate(entry.firstFailedAt),
+            firstFailedAt: entry.firstFailedAt,
           })),
-          updatedAt: FieldValue.serverTimestamp(),
         },
-        { merge: true }
-      );
+        updatedAt: new Date(),
+      };
+      await db()
+        .insert(cronState)
+        .values({ id: REAP_CURSOR, ...values })
+        .onConflictDoUpdate({ target: cronState.id, set: values });
     } catch (error) {
       errors.push(`reap state write failed: ${String(error)}`);
     }

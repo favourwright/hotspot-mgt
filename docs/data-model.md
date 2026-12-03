@@ -48,6 +48,7 @@ There's a legacy `"admin"` role value some old accounts might still have in Fire
   scheduledPlanChange,      // { planId, planName, effectiveAt, requestedAt, requestedBy, acceptFrozenLimits } | null: a move to a cheaper plan waiting for the paid time to run out (lib/plan-change-apply.ts)
   overflow,                 // { mode: "overflow"|"hard_cap", feePercent, maxCustomers, termsVersion, startsAt } | absent: the overflow terms this tenant was given (lib/overflow-terms.ts)
   planFeeLockNotifiedAt,    // send-once stamp for the "sales paused" email
+  planPeriodEndingNotifiedFor, planPeriodDueNotifiedFor, // paid-through ms each plan-period email went for
   customerLimitNotice,      // { level, limit, sentAt, reminded }: last customer-limit email, once per crossing (lib/customer-limit-notice.ts)
   knomadPayeeReference,     // their payee at Knomad Pay; null until made, and sales are refused
   bankName, bankCode, accountNumber, accountName,
@@ -325,7 +326,7 @@ webhookDeliveries/{eventId}_{endp}   one per endpoint per event: status, attempt
 
 A pending purchase is written by `/api/purchase/initiate` and holds the tenant, plan, location, buyer, intent, device, and the agreed amount with its price and fee parts and the split sent to Knomad Pay. Fulfilment takes all of those from it. `expiresAt` (30 minutes) is informational only: a late payment that matches is still honoured. `deleteAt` (90 days) is purged by the reconcile cron. Shape in `lib/pending-purchases.ts`.
 
-A ledger holds the decision (`intent`: mint, revive or extend, voucher id, username, password, and for a renewal the exact RouterOS patch), a lease (`leaseUntil`, `attempts`), and one progress flag per step (`bookkeepingApplied`, `router`, `voucherWritten`, `paymentWritten`, `state`, `notifiedAt`). It carries `deleteAt` (90 days); the `payment-reconcile` cron deletes ledgers past it, because the project is on Spark and Firestore TTL policies need Blaze. The payment document is the permanent record. A payment with no ledger is a sale fulfilled before the ledger existed and is read exactly as before. Shapes in `lib/fulfilment-runner.ts`; why in `docs/billing-and-payments.md`.
+A ledger holds the decision (`intent`: mint, revive or extend, voucher id, username, password, and for a renewal the exact RouterOS patch), a lease (`leaseUntil`, `attempts`), and one progress flag per step (`bookkeepingApplied`, `router`, `voucherWritten`, `paymentWritten`, `state`, `notifiedAt`). It carries `deleteAt` (90 days); the `payment-reconcile` cron deletes ledgers past it. The payment document is the permanent record. A payment with no ledger is a sale fulfilled before the ledger existed and is read exactly as before. Shapes in `lib/fulfilment-runner.ts`; why in `docs/billing-and-payments.md`.
 
 ### `PlatformConfig`
 A single document at `platform/config`:

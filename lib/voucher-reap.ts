@@ -95,6 +95,11 @@ export function reapViewOf(id: string, data: Record<string, unknown>): ReapView 
 
 function toDate(value: unknown): Date | null {
   if (value instanceof Date) return value;
+  // Times inside the reap state's JSON come back from Postgres as ISO strings.
+  if (typeof value === "string") {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
   if (
     value &&
     typeof value === "object" &&

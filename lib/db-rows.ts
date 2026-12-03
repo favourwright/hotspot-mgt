@@ -35,6 +35,8 @@ export const NESTED_DATES: Record<string, string[]> = {
   fulfilments: ["intent.expiresAt", "intent.voucherBase.renewal.previousExpiresAt"],
   voucherBatches: ["codes.[].activatedAt", "codes.[].voidedAt"],
   emailConfig: ["templates.*.updatedAt"],
+  // voucher-reap's retry list (lib/cron-jobs.ts).
+  cronState: ["data.retry.[].firstFailedAt"],
 };
 
 /** Matches a concrete path, one entry per key (`[]` for an array item), against a pattern. */
