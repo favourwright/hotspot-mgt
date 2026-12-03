@@ -99,6 +99,13 @@
       "when": 1796310543059,
       "tag": "0013_better_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796322111438,
+      "tag": "0014_email_usage",
+      "breakpoints": true
     }
   ]
 }

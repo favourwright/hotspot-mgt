@@ -1022,6 +1022,18 @@ export const emailConfig = app.table("email_config", {
   templates: jsonb(),
   alertRecipients: text().array(),
   supportEmail: text(),
+  /** The provider's daily sending limit, typed in on the page; only the meter reads it. */
+  dailySendLimit: integer(),
+  updatedAt: ts(),
+});
+
+/** Emails sent per UTC day, one per recipient (lib/email-usage.ts). Counters only. */
+export const emailUsage = app.table("email_usage", {
+  /** YYYY-MM-DD, UTC. */
+  day: text().primaryKey(),
+  sent: integer().notNull().default(0),
+  dropped: integer().notNull().default(0),
+  failed: integer().notNull().default(0),
   updatedAt: ts(),
 });
 

@@ -32,6 +32,8 @@ import {
 } from "@/components/ui/dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
+import { Meter } from "@/components/system/meter"
+import type { EmailUsageDay } from "@/lib/email-usage"
 
 type SwitchMap = Record<string, EmailSwitch>
 
@@ -47,6 +49,19 @@ interface EmailsClientProps {
   initialSwitches: SwitchMap
   initialEmailSettings: EmailSettings
   mailtrapConfigured: boolean
+  /** The last 7 UTC days, oldest first, today last (lib/email-usage.ts). */
+  usage: EmailUsageDay[]
+}
+
+function dayLabel(day: string, index: number, count: number): string {
+  if (index === count - 1) return "Today"
+  if (index === count - 2) return "Yesterday"
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-NG", {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  })
 }
 
 export function EmailsClient({
@@ -54,6 +69,7 @@ export function EmailsClient({
   initialSwitches,
   initialEmailSettings,
   mailtrapConfigured,
+  usage,
 }: EmailsClientProps) {
   const [switches, setSwitches] = useState<SwitchMap>(initialSwitches)
   const [preview, setPreview] = useState<Preview | null>(null)
@@ -66,6 +82,9 @@ export function EmailsClient({
   )
   const [supportEmail, setSupportEmail] = useState(
     initialEmailSettings.supportEmail
+  )
+  const [dailyLimit, setDailyLimit] = useState(
+    initialEmailSettings.dailySendLimit ? String(initialEmailSettings.dailySendLimit) : ""
   )
   const [settingsDirty, setSettingsDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -164,6 +183,12 @@ export function EmailsClient({
         .map((r) => r.trim())
         .filter((r) => r.length > 0)
 
+      const limitText = dailyLimit.trim()
+      const limitValue = limitText ? Number(limitText) : null
+      if (settingsDirty && limitValue !== null && (!Number.isInteger(limitValue) || limitValue <= 0)) {
+        throw new Error("The daily sending limit must be a whole number above 0, or empty")
+      }
+
       if (settingsDirty && cleanedRecipients.length === 0) {
         throw new Error(
           "Add at least one alert recipient, or platform alerts reach nobody"
@@ -182,6 +207,7 @@ export function EmailsClient({
                 settings: {
                   alertRecipients: cleanedRecipients,
                   supportEmail: supportEmail.trim(),
+                  dailySendLimit: limitValue,
                 },
               }
             : {}),
@@ -198,7 +224,7 @@ export function EmailsClient({
         description:
           dirty.size > 0
             ? `${dirty.size} email${dirty.size === 1 ? "" : "s"} updated.`
-            : "Recipient settings updated.",
+            : "Email settings updated.",
         type: "success",
       })
     } catch (err) {
@@ -262,6 +288,84 @@ export function EmailsClient({
           yourself a test, before switching it on.
         </AlertDescription>
       </Alert>
+
+      <SurfaceCard>
+        <SurfaceCardHeader>
+          <SurfaceCardTitle>Sending today</SurfaceCardTitle>
+          <SurfaceCardDescription>
+            Emails sent per day (UTC), one per recipient, which is how the
+            provider counts them. Past its daily limit the provider drops
+            emails and nothing resends them.
+          </SurfaceCardDescription>
+        </SurfaceCardHeader>
+        <SurfaceCardContent className="space-y-6">
+          {(() => {
+            const today = usage[usage.length - 1]
+            const limit = initialEmailSettings.dailySendLimit
+            return (
+              <div className="space-y-2">
+                <Meter
+                  label="Sent today"
+                  used={today?.sent ?? 0}
+                  total={limit}
+                  format={(n) => n.toLocaleString("en-NG")}
+                  criticalAt={0.8}
+                />
+                {today && today.dropped > 0 && (
+                  <p className="text-xs text-destructive">
+                    {today.dropped} dropped today at the provider&apos;s daily
+                    limit. They were not delivered and will not be resent.
+                  </p>
+                )}
+              </div>
+            )
+          })()}
+
+          <div className="space-y-2">
+            <Label className="text-sm font-medium">Last 7 days</Label>
+            <div className="divide-y divide-border rounded-md border border-border text-sm">
+              {[...usage].reverse().map((d, i) => {
+                const index = usage.length - 1 - i
+                return (
+                  <div key={d.day} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-muted-foreground">{dayLabel(d.day, index, usage.length)}</span>
+                    <span className="tabular-nums">
+                      {d.sent.toLocaleString("en-NG")} sent
+                      {d.dropped > 0 && (
+                        <span className="text-destructive"> &middot; {d.dropped} dropped at limit</span>
+                      )}
+                      {d.failed > 0 && (
+                        <span className="text-muted-foreground"> &middot; {d.failed} failed</span>
+                      )}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="daily-limit" className="text-sm font-medium">
+              Provider&apos;s daily sending limit
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              From your Mailtrap plan. Only used to draw the meter above; leave
+              empty if the plan has no daily limit.
+            </p>
+            <Input
+              id="daily-limit"
+              inputMode="numeric"
+              value={dailyLimit}
+              placeholder="e.g. 150"
+              onChange={(e) => {
+                setDailyLimit(e.target.value.replace(/[^0-9]/g, ""))
+                setSettingsDirty(true)
+              }}
+              className="max-w-40 text-sm"
+            />
+          </div>
+        </SurfaceCardContent>
+      </SurfaceCard>
 
       <SurfaceCard>
         <SurfaceCardHeader>

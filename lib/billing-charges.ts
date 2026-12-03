@@ -31,9 +31,14 @@ import type { PaymentStanding } from "@/lib/payment-standing";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { estimateProcessingFee } from "@/lib/processing-fees";
 import { getEffectiveBilling } from "@/lib/fee-waivers";
-import { addonIntervalMs, PLAN_INTERVAL_MS } from "@/lib/billing-periods";
+import { addonIntervalMs, DAY_MS, PLAN_INTERVAL_MS } from "@/lib/billing-periods";
 import { invalidateBillingLock } from "@/lib/billing-lock";
-import { notifyPlanPaid, notifyPlatformPaymentReview, notifyPurchaseReceived } from "@/lib/notifications";
+import {
+  notifyPlanPaid,
+  notifyPlatformBillingPayment,
+  notifyPlatformPaymentReview,
+  notifyPurchaseReceived,
+} from "@/lib/notifications";
 import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { formatDay, formatNaira } from "@/lib/utils";
 import { getBillingPlanById } from "@/lib/billing-plans";
@@ -104,6 +109,21 @@ async function writeChargeRevenue(tx: Tx, charge: BillingCharge, tenantId: strin
     .insert(platformRevenue)
     .values({ id: revenueEntryId("charge", charge.reference), ...chargeRevenue({ ...charge, tenantId, paidAt }) })
     .onConflictDoNothing();
+}
+
+/**
+ * Tells the platform a tenant's payment was applied. Only the call that applied
+ * it sends this, beside the owner's receipt; a failure is logged, never thrown,
+ * because the payment has already been given.
+ */
+function tellPlatform(charge: BillingCharge, tenantId: string, item: string, detail: string): Promise<void> {
+  return notifyPlatformBillingPayment({
+    tenantId,
+    reference: charge.reference,
+    item,
+    amountKobo: charge.amountKobo,
+    detail,
+  }).catch((error) => console.error(`[billing] platform email for ${charge.reference} not sent:`, error));
 }
 
 /**
@@ -402,6 +422,13 @@ async function applyPlanCharge(charge: BillingCharge, paidAt: Date): Promise<Con
     await notifyPlanPaid(tenantId, applied.periodTo!, charge.amountKobo).catch((error) =>
       console.error(`[billing] receipt for ${charge.reference} not sent:`, error)
     );
+    const plan = charge.planId ? await getBillingPlanById(charge.planId).catch(() => null) : null;
+    await tellPlatform(
+      charge,
+      tenantId,
+      `A month of ${plan?.name ?? "their plan"}`,
+      `Paid from ${formatDay(applied.periodFrom!)} to ${formatDay(applied.periodTo!)}.`
+    );
   }
   console.info(`[billing] ${charge.reference}: plan for ${tenantId} paid to ${applied.periodTo?.toISOString()}`);
   return { state: "applied", charge: applied };
@@ -475,6 +502,19 @@ async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promi
       detail: `You're now on ${plan.name}, with everything it includes.${next}`,
       path: "/admin/settings",
     }).catch((error) => console.error(`[billing] receipt for ${charge.reference} not sent:`, error));
+    const fromPlan = charge.fromPlanId ? await getBillingPlanById(charge.fromPlanId).catch(() => null) : null;
+    const paidThrough = charge.quotedPaidThrough ?? outcome.paidThrough;
+    const daysLeft = paidThrough ? Math.max(0, (paidThrough.getTime() - charge.createdAt.getTime()) / DAY_MS) : null;
+    const pricing =
+      fromPlan && paidThrough && daysLeft !== null
+        ? ` The difference between ${formatNaira(plan.monthlyFee)} and ${formatNaira(fromPlan.monthlyFee)} a month, for the ${daysLeft.toFixed(1)} of 30 days left of their paid month (to ${formatDay(paidThrough)}).`
+        : "";
+    await tellPlatform(
+      charge,
+      tenantId,
+      `Upgrade to ${plan.name}`,
+      `Moved from ${fromPlan?.name ?? "their previous plan"} to ${plan.name}.${pricing}`
+    );
   }
   console.info(`[billing] ${charge.reference}: ${tenantId} moved to ${plan.id}`);
   return { state: "applied", charge: outcome.applied };
@@ -509,6 +549,7 @@ async function applyCreditsCharge(charge: BillingCharge, paidAt: Date): Promise<
       detail: `You now have ${balance} credits. They are used after your plan's codes each cycle, and they never expire.`,
       path: "/admin/generate",
     }).catch((error) => console.error(`[billing] receipt for ${charge.reference} not sent:`, error));
+    await tellPlatform(charge, tenantId, `${credits} voucher generation credits`, `Their balance is now ${balance} credits.`);
   }
 
   console.info(`[billing] ${charge.reference}: ${credits} credits for ${tenantId}`);
@@ -561,6 +602,12 @@ async function applyAddonCharge(charge: BillingCharge, paidAt: Date): Promise<Co
         : "It is yours to keep: there is nothing more to pay.",
       path: "/admin/addons",
     }).catch((error) => console.error(`[billing] receipt for ${charge.reference} not sent:`, error));
+    await tellPlatform(
+      charge,
+      tenantId,
+      `${addon.name ?? key} addon`,
+      applied.periodTo ? `Paid until ${formatDay(applied.periodTo)}.` : "A one-time purchase."
+    );
   }
   console.info(`[billing] ${charge.reference}: ${key} for ${tenantId}${applied.periodTo ? ` to ${applied.periodTo.toISOString()}` : ""}`);
   return { state: "applied", charge: applied };

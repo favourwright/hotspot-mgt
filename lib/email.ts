@@ -27,6 +27,7 @@ import { getEmailSwitches } from "@/lib/email-switches";
 import { getEmailSettings } from "@/lib/email-settings";
 import { renderEmail } from "@/lib/email-content";
 import { isMailtrapConfigured, sendMailtrapEmail } from "@/lib/mailtrap";
+import { isDailyLimitError, recordEmailUsage } from "@/lib/email-usage";
 
 export type EmailSendOutcome =
   | { sent: true; messageIds?: string[] }
@@ -116,6 +117,7 @@ export async function sendEmail(
     });
 
     if (!result.success) {
+      await recordEmailUsage(isDailyLimitError(result.error) ? "dropped" : "failed", recipients.length);
       console.error(`[email] ${key}: send failed - ${result.error}`);
       return { sent: false, reason: "send-failed", detail: result.error };
     }
@@ -124,6 +126,7 @@ export async function sendEmail(
     // sent and an email that was never attempted look identical in the
     // journal, which is exactly the ambiguity that made "I got no email"
     // impossible to answer from the logs alone.
+    await recordEmailUsage("sent", recipients.length);
     console.info(`[email] ${key}: sent to ${recipients.join(", ")}`);
     return { sent: true, messageIds: result.messageIds };
   } catch (error) {

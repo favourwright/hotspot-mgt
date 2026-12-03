@@ -1015,6 +1015,9 @@ export const EmailSettingsSchema = z.object({
   // separate from alertRecipients on purpose: the inbox that should receive a
   // split-mismatch alert is rarely the one a customer should be emailing.
   supportEmail: z.string().email().or(z.literal("")).default(""),
+  // The email provider's daily sending limit, typed in from its plan, so the
+  // page can show today's sends against it. Null: not set, shown as unlimited.
+  dailySendLimit: z.number().int().positive().nullable().default(null),
   updatedAt: z.date().nullable().default(null),
 });
 

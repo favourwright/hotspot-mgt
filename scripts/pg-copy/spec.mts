@@ -202,6 +202,8 @@ export const SPECS: Spec[] = [
     omitNulls: true,
     nestedDates: NESTED_DATES.emailConfig,
   },
+  // Daily email counters, keyed by UTC day; the documents also store `day`.
+  { table: t.emailUsage, name: "emailUsage", from: top("emailUsage"), idColumn: "day", idInDoc: true },
   { table: t.wgPeers, name: "wgPeers", from: top("wgPeers"), idColumn: "id" },
   { table: t.docsFeedback, name: "docsFeedback", from: top("docsFeedback"), idColumn: "id" },
   // voucher-reap's cursor is `expiresAt`; everything else it keeps goes in `data`.
