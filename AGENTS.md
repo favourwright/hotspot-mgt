@@ -97,3 +97,6 @@ broken, so they stay here rather than in the runbook.
 - Never price an addon without grandfathering existing users first (step 5b) - it is an outage, not a config change.
 - A new cron job is not scheduled by deploying it - the user has to add it on cron-job.org (step 5c).
 - Never point Firebase's action URL at `/auth/action` before that page is deployed and reachable (step 5d) - it breaks password reset for everyone, silently.
+
+
+be concise with responses

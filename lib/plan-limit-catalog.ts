@@ -37,6 +37,12 @@ export interface PlanLimitDefinition {
   key: PlanLimitKey;
   /** The row name, wherever limits are listed: usage panel, downgrade warning, plan editor. */
   label: string;
+  /**
+   * The row name in the tenant's usage panel, where `label` alone misleads.
+   * "Active customers" there read as customers with a plan still running, so
+   * a count that held for 30 days after a run of daily plans looked stuck.
+   */
+  usageLabel?: string;
   /** Said after the label where the period matters, as "Active customers (last 30 days)". */
   qualifier: string | null;
   /** What is counted now: "43 of 50 active customers". */
@@ -69,6 +75,7 @@ export const PLAN_LIMIT_CATALOG: Record<PlanLimitKey, PlanLimitDefinition> = {
   maxCustomers: {
     key: "maxCustomers",
     label: "Active customers",
+    usageLabel: `Customers who paid in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days`,
     qualifier: `last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days`,
     nouns: { one: "active customer", many: "active customers" },
     allowanceNouns: {
@@ -76,7 +83,7 @@ export const PLAN_LIMIT_CATALOG: Record<PlanLimitKey, PlanLimitDefinition> = {
       many: ACTIVE_CUSTOMER_LIMIT_NOUN,
     },
     limitName: "customer",
-    counts: `Customers who paid in the last ${ACTIVE_CUSTOMER_WINDOW_DAYS} days.`,
+    counts: `Each customer counts for ${ACTIVE_CUSTOMER_WINDOW_DAYS} days after their last purchase, however long the plan they bought lasts.`,
     stops: "sales",
     atLimit:
       "Brand-new customers are turned away before they can pay. Returning customers can always buy.",

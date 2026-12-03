@@ -324,7 +324,13 @@ const noticeOf = async (id: string) => (await tenantDoc(id).get()).data()?.custo
   check("notice: shares the line the panel last counted", cached?.used === 4);
   await getPlanUsage(tenant.id, tenant.planId);
   const fresh = await getCustomerUsage(tenant.id, tenant.planId);
-  check("notice: and catches up once the panel counts again", fresh?.used === 3 && fresh?.state === "ok" && fresh?.nextSeatFreesAt === null, JSON.stringify(fresh));
+  check("notice: and catches up once the panel counts again", fresh?.used === 3 && fresh?.state === "ok", JSON.stringify(fresh));
+  const calmFreesAt = fresh?.nextSeatFreesAt ? new Date(fresh.nextSeatFreesAt) : null;
+  check(
+    "panel: says when the next customer stops counting even far from the limit",
+    calmFreesAt !== null && Math.abs(calmFreesAt.getTime() - (daysAgo(9).getTime() + 30 * DAY)) < 1000,
+    String(calmFreesAt)
+  );
 }
 
 console.log(failed === 0 ? `All ${passed} cases passed.` : `\n${failed} failure(s), ${passed} passed`);

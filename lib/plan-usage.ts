@@ -127,7 +127,8 @@ async function sellingBeyondLimit(tenantId: string, planId: string): Promise<Ove
 async function readCustomerLine(
   tenantId: string,
   allowed: number | null,
-  overflow: OverflowContext | null = null
+  overflow: OverflowContext | null = null,
+  { alwaysNextSeat = false } = {}
 ): Promise<PlanUsageLine> {
   const now = new Date();
   if (overflow) {
@@ -148,7 +149,12 @@ async function readCustomerLine(
     used,
     allowed,
     state,
-    nextSeatFreesAt: needsAttention(state) ? await nextSeatFreesAt(tenantId, now) : null,
+    // The notice only needs it near the limit. The settings panel always
+    // shows it, so an owner sees the count fall on its own.
+    nextSeatFreesAt:
+      allowed !== null && (alwaysNextSeat || needsAttention(state))
+        ? await nextSeatFreesAt(tenantId, now)
+        : null,
   };
 }
 
@@ -211,7 +217,9 @@ export async function getPlanUsage(
   const customerKey = `${tenantId}:${planId}:${overflow?.state ?? "cap"}`;
   customerCache.invalidate(customerKey);
   const [customers, routers, locations, generated] = await Promise.all([
-    customerCache.get(customerKey, () => readCustomerLine(tenantId, limits.maxCustomers, overflow)),
+    customerCache.get(customerKey, () =>
+      readCustomerLine(tenantId, limits.maxCustomers, overflow, { alwaysNextSeat: true })
+    ),
     resource("maxRouters"),
     resource("maxLocations"),
     codes(),

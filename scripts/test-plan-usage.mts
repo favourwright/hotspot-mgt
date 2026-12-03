@@ -44,6 +44,7 @@ for (const key of PLAN_LIMIT_KEYS) {
   check(`${key}: entry is keyed by itself`, entry.key === key);
   const texts = {
     label: entry.label,
+    usageLabel: entry.usageLabel ?? entry.label,
     counts: entry.counts,
     atLimit: entry.atLimit,
     frees: entry.frees,
@@ -64,6 +65,7 @@ for (const key of PLAN_LIMIT_KEYS) {
 // Pinned, because a plan card or a downgrade warning that quietly changes
 // is the drift this file exists to stop.
 check("label with its period", limitLabel("maxCustomers", { qualified: true }) === "Active customers (last 30 days)");
+check("usage panel names the window", PLAN_LIMIT_CATALOG.maxCustomers.usageLabel === "Customers who paid in the last 30 days");
 check("label without a period", limitLabel("maxRouters", { qualified: true }) === "Routers");
 check("plan card: one", allowanceText("maxLocations", 1) === "Up to 1 location");
 check("plan card: unlimited", allowanceText("maxRouters", null) === "Unlimited routers");

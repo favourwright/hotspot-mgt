@@ -53,7 +53,7 @@ function Bar({ line, tone }: { line: PlanUsageLine; tone: Tone }) {
       critical={tone === "danger"}
       aria-valuenow={line.used}
       aria-valuemax={line.allowed}
-      aria-label={`${PLAN_LIMIT_CATALOG[line.key].label}: ${line.used} of ${line.allowed}`}
+      aria-label={`${PLAN_LIMIT_CATALOG[line.key].usageLabel ?? PLAN_LIMIT_CATALOG[line.key].label}: ${line.used} of ${line.allowed}`}
     />
   );
 }
@@ -126,7 +126,7 @@ function CustomersRow({ line, tenantSlug }: { line: PlanUsageLine; tenantSlug: s
           href={tenantHref(tenantSlug, def.managePath ?? "/admin")}
           className="text-sm font-medium hover:underline"
         >
-          {def.label}
+          {def.usageLabel ?? def.label}
         </Link>
         <Figure line={line} />
       </div>
@@ -137,10 +137,8 @@ function CustomersRow({ line, tenantSlug }: { line: PlanUsageLine; tenantSlug: s
         {/* Who can still buy only means something when there is a limit. */}
         {line.allowed !== null && (
           <>
-            {" "}Returning customers can always buy
-            {line.nextSeatFreesAt
-              ? `, and the next seat frees on ${formatDay(line.nextSeatFreesAt)}.`
-              : "."}
+            {" "}Returning customers can always buy.
+            {line.nextSeatFreesAt && ` The next customer stops counting on ${formatDay(line.nextSeatFreesAt)}.`}
           </>
         )}
       </p>
