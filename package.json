@@ -88,6 +88,7 @@
     "env:check": "bash scripts/check-env-parity.sh",
     "env:diff": "bash scripts/push-env.sh --diff",
     "env:push": "bash scripts/push-env.sh",
+    "maintenance": "bash scripts/maintenance.sh",
     "test:knomad-pay": "tsx scripts/test-knomad-pay.mts",
     "test:knomad-pay-payees": "tsx scripts/test-knomad-pay-payees.mts",
     "test:payout-account": "tsx scripts/test-payout-account.mts",

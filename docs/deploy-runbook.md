@@ -257,6 +257,11 @@ curl -s -o /dev/null -w "%{http_code}\n" https://superadmin.ogawifi.online/
 
 A deploy isn't done until `BUILD_ID` matches and every one of those returns `200`.
 
+**Any deploy can be done behind maintenance mode** (`npm run maintenance --
+on|off|status`, `vps/maintenance/README.md`) when it must not serve a half-way
+state, such as a data migration: check the new build from the VPS on
+`127.0.0.1:3000`, then turn maintenance off and run the external checks.
+
 Nothing above signs in, and development shares the live Firebase project, so the
 flows that depend on `/api/auth/me` and `/api/voucher/*` need a person, once, after
 any change to them: sign in as an owner (lands on the dashboard, name in the nav)
@@ -417,6 +422,54 @@ email it ships off (`docs/emails.md`), and until it is on, a payment provider ou
 only `[alert]` lines in the journal. Send yourself the test send from the same page
 first: the sending account has been hitting its daily limit (2026-11-28 onwards), and an
 alert that cannot be delivered is no alert.
+
+## 5g. Cutover: Firestore to Postgres and Better Auth - once
+
+The one-time move of `docs/plans/supabase-migration.md` (phases 5 and 7).
+About 20 minutes, at a quiet hour, with the user's go-ahead for that hour.
+Before the window: steps 0 and 1 above (env check, `deps:check`, the
+`NEXT_PUBLIC_*` diff, a clean local build) and `npm run db:check -- --target
+production` against the still-empty production database.
+
+1. **Maintenance on.** `npm run maintenance -- on` (it fails unless the site
+   then answers 503). Routers keep working; buying and dashboards pause;
+   webhooks and cron calls get the 503 and retry. From here nothing writes
+   Firestore.
+2. **Copy the data**, once, about 2,400 Firestore reads:
+   `npm run pg:copy -- --target production`. It refuses a non-empty target,
+   writes in one transaction and runs three checks. **Any failure: stop,
+   `npm run maintenance -- off`, and you are still on Firestore**, nothing lost.
+3. **Copy the logins.** A fresh export (anyone who signed up since a
+   rehearsal is in it), outside the repo:
+   `firebase auth:export <file> --format=json --project hotspot-mgt`, then
+   `npm run auth:import -- --target production <file> --dry-run`, the same
+   without `--dry-run`, and delete the file. The dry run also counts logins
+   with no profile yet; those get one at their first sign-in.
+4. **Push the new server values** (step 5d):
+   `npm run env:push -- DATABASE_URL BETTER_AUTH_SECRET FIREBASE_HASH_SIGNER_KEY FIREBASE_HASH_SALT_SEPARATOR FIREBASE_HASH_ROUNDS FIREBASE_HASH_MEM_COST`.
+   It restarts the old build, which ignores them.
+5. **Deploy** the build: steps 2 to 4 above, except that the external curls
+   now answer 503. Check the new build from the VPS itself instead:
+   ```bash
+   ssh -i ~/.ssh/ssh-key-2026-06-06.key ubuntu@193.123.183.184 '
+     for p in / /auth /onboarding "/api/auth/check-slug?slug=deploy-check" /api/auth/me; do
+       printf "%s %s\n" "$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000$p")" "$p"
+     done'
+   ```
+   Every line 200, and `BUILD_ID` matches. **Up to here, rollback is
+   redeploying the previous build and `maintenance off`: nothing is lost.**
+6. **Maintenance off**, `npm run maintenance -- off`, then the external curls
+   of step 4, all 200.
+7. **A person checks:** sign in with an account from before (its Firebase
+   hash is replaced on the way), as owner and superadmin; one real purchase
+   on a test location with a real router.
+8. **Watch** the first `payment-reconcile` and `router-health` ticks in
+   `journalctl -u hotspot-mgt`. Reconcile picks up any payment made during
+   the window.
+
+After step 6, new writes exist only in Postgres. Rolling back then needs
+`npm run pg:copy-back` for the rows written since: a decision, not an
+emergency. Firestore stays untouched and read-only for 30 days either way.
 
 ## 6. WireGuard manager - separate from everything above, only when `vps/wg-manager/app.py` changed
 
