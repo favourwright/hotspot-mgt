@@ -245,6 +245,12 @@ export async function getTenantRouters(
  * Fetch all plans for a tenant, optionally
  * filtered by locationId
  */
+/** One plan, parsed; null when the tenant has no such plan. */
+export async function getTenantPlan(tenantId: string, planId: string): Promise<Plan | null> {
+  const [row] = await db().select().from(plans).where(and(eq(plans.tenantId, tenantId), eq(plans.id, planId)));
+  return row ? rowTo.plan(row) : null;
+}
+
 export async function getTenantPlans(
   tenantId: string,
   locationId?: string
@@ -397,6 +403,37 @@ export async function getVoucherCredential(
     dropRejectedNulls(VoucherCredentialSchema.shape, row)
   );
   return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Saves a customer's handle and password at one tenant and returns the
+ * suffix their username carries. The suffix is generated once and kept for
+ * ever after, since rotating it would change the username behind their back:
+ * the update never touches it, so two first saves racing keep whichever
+ * landed first, and both are answered with that one.
+ */
+export async function saveVoucherCredential(input: {
+  tenantId: string;
+  uid: string;
+  handle: string;
+  password: string;
+  suffixIfNew: string;
+}): Promise<string> {
+  const [stored] = await db()
+    .insert(voucherCredentials)
+    .values({
+      tenantId: input.tenantId,
+      uid: input.uid,
+      handle: input.handle,
+      suffix: input.suffixIfNew,
+      password: input.password,
+    })
+    .onConflictDoUpdate({
+      target: [voucherCredentials.tenantId, voucherCredentials.uid],
+      set: { handle: input.handle, password: input.password, updatedAt: new Date() },
+    })
+    .returning({ suffix: voucherCredentials.suffix });
+  return stored.suffix;
 }
 
 /**

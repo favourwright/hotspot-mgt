@@ -12,8 +12,7 @@
  * having already moved.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow } from "@/lib/tenant-row";
 import {
   absoluteUrl,
   platformRecipients,
@@ -86,13 +85,9 @@ interface TenantSummary {
  */
 async function loadTenant(tenantId: string): Promise<TenantSummary | null> {
   try {
-    const doc = await adminDb
-      .collection(COLLECTIONS.TENANTS)
-      .doc(tenantId)
-      .get();
-    if (!doc.exists) return null;
+    const data = await readTenantRow(tenantId);
+    if (!data) return null;
 
-    const data = doc.data()!;
     const slug = String(data.slug ?? "");
 
     return {

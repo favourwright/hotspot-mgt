@@ -28,7 +28,8 @@ const { RouterSchema } = await import("../types/schemas");
 
 const PASSWORD = "tenant-router-p@ss/word";
 const KEY = randomBytes(32).toString("base64");
-const isDelete = (value: unknown) => value?.constructor?.name === "DeleteTransform";
+// Cleared: a null column, which is what the old form becomes on a row.
+const isDelete = (value: unknown) => value === null;
 
 // No key: nothing changes.
 delete process.env.ROUTER_SECRETS_KEY;

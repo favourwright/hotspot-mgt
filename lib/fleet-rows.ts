@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { locations, plans, routers } from "@/lib/db-schema";
+import { locations, plans, routers, vouchers } from "@/lib/db-schema";
 
 /**
  * One of a tenant's locations, routers or plans by id, or null. Raw rows:
@@ -35,4 +35,10 @@ export function planResponse(row: typeof plans.$inferSelect) {
     createdAt: createdAt?.toISOString(),
     updatedAt: updatedAt?.toISOString(),
   };
+}
+
+/** One voucher's row, or undefined. Raw: dates as Dates, absent fields null. */
+export async function readVoucherRow(tenantId: string, id: string) {
+  const [row] = await db().select().from(vouchers).where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id)));
+  return row;
 }

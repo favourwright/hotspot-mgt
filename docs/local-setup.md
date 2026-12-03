@@ -140,7 +140,7 @@ npm run lint          # currently broken - a pre-existing eslint-plugin-react/ES
 
 The tests that run against the Firestore emulator (`test:seat-race`,
 `test:overflow-live`, `test:plan-change-apply`, `test:customer-limit`,
-`test:capacity-race`, `test:billing-review`, `test:display-order`) start it with
+`test:capacity-race`, `test:billing-review`) start it with
 `firebase emulators:exec`, and `firebase-tools` refuses any Java before 21 with
 "firebase-tools no longer supports Java version before 21". If your default Java is
 older, point the shell at 21 first, for example with Homebrew's:

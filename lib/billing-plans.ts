@@ -12,8 +12,8 @@ import { getPlatformConfig } from "@/lib/platform-config";
 import { createDocCache } from "@/lib/doc-cache";
 import type { FeeBearer } from "@/lib/processing-fees";
 import {
-  nextDisplayPositionSql,
-  writeDisplayOrderSql,
+  nextDisplayPosition,
+  writeDisplayOrder,
   type OrderScope,
 } from "@/lib/display-order-server";
 
@@ -136,7 +136,7 @@ function orderedBillingPlans(): OrderScope {
 /** One past the last active plan. Every billing plan has a position, so the
  * null that means "an unplaced list" cannot happen here; 0 is safe if it did. */
 async function lastBillingPosition(): Promise<number> {
-  return (await nextDisplayPositionSql(orderedBillingPlans())) ?? 0;
+  return (await nextDisplayPosition(orderedBillingPlans())) ?? 0;
 }
 
 /**
@@ -211,7 +211,7 @@ export async function updateBillingPlan(
  * plan exactly once. Throws `StaleOrderError` when it does not.
  */
 export async function reorderBillingPlans(ids: readonly string[]): Promise<void> {
-  await writeDisplayOrderSql(orderedBillingPlans(), ids);
+  await writeDisplayOrder(orderedBillingPlans(), ids);
   for (const id of ids) invalidateBillingPlan(id);
 }
 

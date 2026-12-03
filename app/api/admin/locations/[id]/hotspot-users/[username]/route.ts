@@ -8,9 +8,9 @@ import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { getHotspotUserDetail } from "@/lib/hotspot-user-detail";
 import { getRouterForLocation } from "@/lib/router-config";
 import { deleteHotspotUser } from "@/lib/mikrotik";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { vouchers } from "@/lib/db-schema";
 
 // One user's full detail, fetched when the dialog opens rather than being
 // carried in the list response - it includes the password.
@@ -166,14 +166,14 @@ export async function DELETE(
     // delete, which has already happened on the router.
     if (detail.voucher) {
       try {
-        await adminDb
-          .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-          .doc(detail.voucher.id)
-          .update({
-            routerUserReapedAt: FieldValue.serverTimestamp(),
+        await db()
+          .update(vouchers)
+          .set({
+            routerUserReapedAt: new Date(),
             routerUserRemovedBy: "owner",
             routerUserMissingSince: null,
-          });
+          })
+          .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, detail.voucher.id)));
       } catch (error) {
         console.error(
           `[hotspot-users] recording the delete of ${username} on voucher ${detail.voucher.id}:`,

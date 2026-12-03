@@ -37,7 +37,7 @@
     "test:customer-limit-notice": "tsx scripts/test-customer-limit-notice.mts",
     "test:plan-usage": "tsx scripts/test-plan-usage.mts",
     "test:customer-limit": "firebase emulators:exec --only firestore --project demo-customer-limit \"tsx scripts/test-customer-limit.mts\"",
-    "test:display-order": "firebase emulators:exec --only firestore --project demo-display-order \"tsx scripts/test-display-order.mts\"",
+    "test:display-order": "tsx scripts/test-display-order.mts",
     "test:coupons": "tsx scripts/test-coupons.mts",
     "test:billing-note": "tsx scripts/test-billing-note.mts",
     "test:email-content": "tsx scripts/test-email-content.mts",
@@ -103,7 +103,6 @@
     "pg:copy": "tsx scripts/pg-copy/to-postgres.mts",
     "pg:copy-back": "tsx scripts/pg-copy/to-firestore.mts",
     "pg:copy-back:test": "firebase emulators:exec --only firestore --project demo-pg-copy \"tsx scripts/pg-copy/to-firestore.mts --target staging --into emulator\"",
-    "test:display-order-sql": "tsx scripts/test-display-order-sql.mts",
     "test:capacity-race-sql": "tsx scripts/test-capacity-race-sql.mts"
   },
   "dependencies": {

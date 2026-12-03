@@ -1,8 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { plans } from "@/lib/db-schema";
 import {
-  nextDisplayPositionSql,
-  writeDisplayOrderSql,
+  nextDisplayPosition,
+  writeDisplayOrder,
   type OrderScope,
 } from "@/lib/display-order-server";
 import { invalidateTenantPlans } from "@/lib/plans-cache";
@@ -18,13 +18,13 @@ function locationPlans(tenantId: string, locationId: string): OrderScope {
 
 /**
  * Where a new plan at this location goes: last, or unplaced (`null`) while
- * the location's plans have never been reordered. See `nextDisplayPositionSql`.
+ * the location's plans have never been reordered. See `nextDisplayPosition`.
  */
 export function nextPlanPosition(
   tenantId: string,
   locationId: string
 ): Promise<number | null> {
-  return nextDisplayPositionSql(locationPlans(tenantId, locationId));
+  return nextDisplayPosition(locationPlans(tenantId, locationId));
 }
 
 /**
@@ -36,7 +36,7 @@ export async function reorderLocationPlans(
   locationId: string,
   ids: readonly string[]
 ): Promise<void> {
-  await writeDisplayOrderSql(locationPlans(tenantId, locationId), ids);
+  await writeDisplayOrder(locationPlans(tenantId, locationId), ids);
   // The storefront and portal cache the plan list; customers should see the
   // new order on their next page view, not in a minute.
   invalidateTenantPlans(tenantId);

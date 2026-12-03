@@ -16,8 +16,9 @@
 
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { getActiveCustomerCount } from "@/lib/firestore-helpers";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, asc, eq, gte } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { customers } from "@/lib/db-schema";
 import {
   ACTIVE_CUSTOMER_WINDOW_DAYS,
   activeCustomerWindowStart,
@@ -91,13 +92,13 @@ export interface PlanUsage {
  * single-field index.
  */
 async function nextSeatFreesAt(tenantId: string, now: Date): Promise<string | null> {
-  const oldest = await adminDb
-    .collection(TENANT_COLLECTIONS.customers(tenantId))
-    .where("lastPurchaseAt", ">=", activeCustomerWindowStart(now))
-    .orderBy("lastPurchaseAt", "asc")
-    .limit(1)
-    .get();
-  const at = oldest.docs[0]?.data().lastPurchaseAt?.toDate?.() as Date | undefined;
+  const [oldest] = await db()
+    .select({ at: customers.lastPurchaseAt })
+    .from(customers)
+    .where(and(eq(customers.tenantId, tenantId), gte(customers.lastPurchaseAt, activeCustomerWindowStart(now))))
+    .orderBy(asc(customers.lastPurchaseAt))
+    .limit(1);
+  const at = oldest?.at;
   return at ? new Date(at.getTime() + ACTIVE_CUSTOMER_WINDOW_DAYS * DAY_MS).toISOString() : null;
 }
 

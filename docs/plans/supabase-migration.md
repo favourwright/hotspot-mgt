@@ -238,6 +238,7 @@ Progress (branch `supabase-migration`):
 | Superadmin billing, waivers, entitlement reads and grants | Ported: lib/fee-waivers.ts, `getEntitlement`, the superadmin billing, waivers and entitlements routes. `readTenantFields` (lib/tenant-row.ts) is the document-shaped tenant read for code that reads a few fields with `??` |
 | Paginated lists | Ported: lib/transactions.ts, lib/vouchers-list.ts, on `keysetBefore` (lib/db-rows.ts): `(created_at, id collate "C") <`, so a cursor issued by the Firestore version lands on the same row. Every page of every tenant joins up with no gap or repeat on staging |
 | Dashboards and the stats rollup | Ported: lib/stats-rollup.ts, lib/dashboard-stats.ts, scripts/backfill-stats.mts (now takes `--target`). Month rows are merged per day in a locked transaction, as the Firestore merge write did. All 457 stored days recompute to the same figures but one: a tenant created 2026-10-15 and deleted since |
+| Customer voucher reads, small owner routes | Ported: /api/voucher/[id], /mine, /usage, can-purchase, voucher credentials (an upsert that never rewrites the suffix, so racing first saves agree on one), hotspot-user delete stamp, voucher archive, the portal's device lookup, notifications' tenant read, the payee reference write, the next-seat time. `routerPasswordUpdateFields` clears with null, not `FieldValue.delete()`. lib/plan-map.ts waits for the router-health cron (phase 4), which shares its voucher read |
 | Onboarding (create-tenant) | Phase 4: its tenant write is batched with the signup charge (`prepareSignupClaim` in billing-charges) |
 
 Rules the port follows:
@@ -287,9 +288,10 @@ Firestore, and count a script's reads before running it. The cutover copy
 is one pass (about 2,400 reads), taken after a reset.
 
 Tests still on the Firestore emulator, to convert: test:capacity-race (its
-router, location and tunnel cases moved to test:capacity-race-sql),
-test:customer-limit, test:signup (and the
-others listed under phase 4).
+router, location, tunnel, hook and API key cases moved to
+test:capacity-race-sql), test:customer-limit, test:signup (and the
+others listed under phase 4). test:display-order is converted: it runs on
+PGlite and the `-sql` copy is gone.
 
 Docs to update when this lands: `scripts/seed-addons.mts` now needs
 `--target` (docs/addons.md, runbook step 5b), and so does

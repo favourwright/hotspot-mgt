@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { FieldValue } from "firebase-admin/firestore";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { verifyAuthenticated, handleAuthError } from "@/lib/auth-helpers";
-import { getTenantBySlug, getVoucherCredential } from "@/lib/firestore-helpers";
+import { getTenantBySlug, getVoucherCredential, saveVoucherCredential } from "@/lib/firestore-helpers";
 import {
   generateHandleSuffix,
   normaliseHandle,
@@ -132,20 +129,13 @@ export async function PUT(
     // customer's username behind their back, which is the one outcome this
     // whole feature exists to prevent.
     const existing = await getVoucherCredential(tenantId, verifiedUser.uid);
-    const suffix = existing?.suffix ?? generateHandleSuffix();
-
-    await adminDb
-      .collection(TENANT_COLLECTIONS.voucherCredentials(tenantId))
-      .doc(verifiedUser.uid)
-      .set(
-        {
-          handle,
-          suffix,
-          password,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
+    const suffix = await saveVoucherCredential({
+      tenantId,
+      uid: verifiedUser.uid,
+      handle,
+      password,
+      suffixIfNew: existing?.suffix ?? generateHandleSuffix(),
+    });
 
     return NextResponse.json({
       success: true,

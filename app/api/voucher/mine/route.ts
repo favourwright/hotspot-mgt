@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { vouchers } from "@/lib/db-schema";
+import { byteOrder } from "@/lib/db-rows";
 import { verifyAuthenticated, handleAuthError } from "@/lib/auth-helpers";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -36,16 +38,16 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const snapshot = await adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .where("userId", "==", user.uid)
-      .orderBy("createdAt", "desc")
-      .limit(CUSTOMER_VOUCHER_PAGE)
-      .get();
+    const rows = await db()
+      .select()
+      .from(vouchers)
+      .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.userId, user.uid)))
+      .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+      .limit(CUSTOMER_VOUCHER_PAGE);
 
     return NextResponse.json({
       success: true,
-      data: snapshot.docs.map((doc) => serializeCustomerVoucher(doc.id, doc.data())),
+      data: rows.map((row) => serializeCustomerVoucher(row.id, row)),
     });
   } catch (error) {
     const { message, status } = handleAuthError(error);

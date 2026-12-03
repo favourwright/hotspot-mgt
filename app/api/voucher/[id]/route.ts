@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { readVoucherRow } from "@/lib/fleet-rows";
 import { verifyAuthenticated, handleAuthError } from "@/lib/auth-helpers";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -38,13 +37,9 @@ export async function GET(
       );
     }
 
-    const doc = await adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .doc(id)
-      .get();
-    const data = doc.data();
+    const data = await readVoucherRow(tenantId, id);
 
-    if (!doc.exists || !data || data.userId !== user.uid) {
+    if (!data || data.userId !== user.uid) {
       return NextResponse.json(
         { success: false, error: "Voucher not found" },
         { status: 404 }
@@ -53,7 +48,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: serializeCustomerVoucher(doc.id, data),
+      data: serializeCustomerVoucher(data.id, data),
     });
   } catch (error) {
     const { message, status } = handleAuthError(error);

@@ -1,38 +1,20 @@
 /**
- * The order plans are shown in, and writing the order an owner dragged them
- * into.
- *
- * The reading rules are pure: placed plans first, in their positions, then
- * the never-placed ones cheapest first, with nothing left to Firestore's
- * return order. The writing half needs a real Firestore, because what it
- * guards against is a list that changed between the page loading and the
- * drop: so this runs against the emulator and refuses to run anywhere else.
+ * The order a person drags a list into: the reading rules (`sortPlans`), and
+ * writing it to Postgres. Runs on PGlite (scripts/test-db.mts), so no
+ * database server and nothing outside this process is touched.
  *
  *   npm run test:display-order
  */
-import { generateKeyPairSync } from "node:crypto";
+import { startTestDb } from "./test-db.mjs";
 
-if (!process.env.FIRESTORE_EMULATOR_HOST) {
-  console.error("Refusing to run: FIRESTORE_EMULATOR_HOST is not set. Use `npm run test:display-order`.");
-  process.exit(1);
-}
-
-process.env.FIREBASE_ADMIN_PROJECT_ID = "demo-display-order";
-process.env.FIREBASE_ADMIN_CLIENT_EMAIL = "test@demo-display-order.iam.gserviceaccount.com";
-process.env.FIREBASE_ADMIN_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
-
-await fetch(
-  `http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-display-order/databases/(default)/documents`,
-  { method: "DELETE" }
-);
-
-const { adminDb } = await import("../lib/firebase-admin");
-const { sortPlans, applyDisplayOrder, sortByDisplayOrder } = await import("../lib/display-order");
+await startTestDb();
+const { db } = await import("../lib/db");
+const { plans, tenants } = await import("../lib/db-schema");
+const { and, eq, sql } = await import("drizzle-orm");
 const { writeDisplayOrder, nextDisplayPosition, StaleOrderError } = await import(
   "../lib/display-order-server"
 );
+const { sortPlans, applyDisplayOrder, sortByDisplayOrder } = await import("../lib/display-order");
 
 let failed = 0;
 let total = 0;
@@ -56,11 +38,11 @@ async function rejectsStale(name: string, run: () => Promise<unknown>) {
   }
 }
 
-// --- reading -------------------------------------------------------------
+// --- reading ---------------------------------------------------------------
 
 const day = new Date("2026-11-01T10:00:00Z");
 const later = new Date("2026-11-02T10:00:00Z");
-const plan = (id: string, price: number, sortOrder?: number, createdAt = day) => ({
+const pricedPlan = (id: string, price: number, sortOrder?: number, createdAt = day) => ({
   id,
   price,
   createdAt,
@@ -70,22 +52,22 @@ const ids = (list: { id: string }[]) => list.map((p) => p.id);
 
 check(
   "never-placed plans list cheapest first",
-  ids(sortPlans([plan("weekly", 5000), plan("hour", 200), plan("daily", 1000)])),
+  ids(sortPlans([pricedPlan("weekly", 5000), pricedPlan("hour", 200), pricedPlan("daily", 1000)])),
   ["hour", "daily", "weekly"]
 );
 check(
   "placed plans come first, in their positions, ahead of cheaper unplaced ones",
-  ids(sortPlans([plan("new", 100), plan("b", 900, 1), plan("a", 5000, 0)])),
+  ids(sortPlans([pricedPlan("new", 100), pricedPlan("b", 900, 1), pricedPlan("a", 5000, 0)])),
   ["a", "b", "new"]
 );
 check(
   "equal price falls back to the older plan first",
-  ids(sortPlans([plan("second", 500, undefined, later), plan("first", 500)])),
+  ids(sortPlans([pricedPlan("second", 500, undefined, later), pricedPlan("first", 500)])),
   ["first", "second"]
 );
 check(
   "a JSON-round-tripped createdAt sorts the same as a Date",
-  ids(sortPlans([plan("second", 500, undefined, later), { ...plan("first", 500), createdAt: day.toISOString() as unknown as Date }])),
+  ids(sortPlans([pricedPlan("second", 500, undefined, later), { ...pricedPlan("first", 500), createdAt: day.toISOString() as unknown as Date }])),
   ["first", "second"]
 );
 check(
@@ -99,57 +81,66 @@ check(
   [{ id: "a", sortOrder: 1 }, { id: "b", sortOrder: 0 }, { id: "other", sortOrder: 7 }]
 );
 
-// --- writing -------------------------------------------------------------
+// --- writing ---------------------------------------------------------------
 
-const plans = adminDb.collection("tenants/t1/plans");
-const scope = plans.where("locationId", "==", "main");
-await Promise.all([
-  plans.doc("hour").set({ locationId: "main", price: 200 }),
-  plans.doc("daily").set({ locationId: "main", price: 1000 }),
-  plans.doc("weekly").set({ locationId: "main", price: 5000 }),
-  plans.doc("annex").set({ locationId: "annex", price: 300 }),
-]);
+await db().insert(tenants).values({
+  id: "t1",
+  slug: "t1",
+  businessName: "Test",
+  ownerUid: "u1",
+  ownerEmail: "owner@example.com",
+  status: "active",
+  planId: "p",
+  platformFeePercent: 10,
+  monthlyFee: 0,
+});
+const plan = (id: string, locationId: string, price: number) => ({
+  id,
+  tenantId: "t1",
+  locationId,
+  locationName: locationId,
+  name: id,
+  price,
+  duration: "1h",
+  routerDurationValue: 1,
+  routerDurationUnit: "h",
+  mikrotikProfile: "default",
+  active: true,
+});
+await db().insert(plans).values([plan("hour", "main", 200), plan("daily", "main", 1000), plan("weekly", "main", 5000), plan("annex", "annex", 300)]);
+
+const scope = { table: plans, where: and(eq(plans.tenantId, "t1"), eq(plans.locationId, "main")) };
+const positions = async () =>
+  Object.fromEntries(
+    (await db().select({ id: plans.id, sortOrder: plans.sortOrder }).from(plans).orderBy(plans.id)).map((r) => [r.id, r.sortOrder]),
+  );
+// xmin is the transaction that last wrote the row: unchanged means not rewritten.
+const version = async (id: string) =>
+  (await db().select({ v: sql<string>`xmin::text` }).from(plans).where(eq(plans.id, id)))[0].v;
 
 check("a never-ordered location has no next position", await nextDisplayPosition(scope), null);
 
 await writeDisplayOrder(scope, ["weekly", "hour", "daily"]);
-const positions = async () =>
-  Object.fromEntries((await plans.get()).docs.map((d) => [d.id, d.get("sortOrder") ?? null]));
-check("the order is written as 0..n-1", await positions(), {
-  annex: null,
-  daily: 2,
-  hour: 1,
-  weekly: 0,
-});
-check("another location's plans are untouched", (await plans.doc("annex").get()).get("sortOrder"), undefined);
+check("the order is written as 0..n-1", await positions(), { annex: null, daily: 2, hour: 1, weekly: 0 });
+check("another location's plans are untouched", (await positions()).annex, null);
 check("once ordered, the next position is last", await nextDisplayPosition(scope), 3);
 
-const before = (await plans.doc("weekly").get()).updateTime;
+const before = await version("weekly");
 await writeDisplayOrder(scope, ["weekly", "daily", "hour"]);
-check(
-  "a plan whose position did not change is not rewritten",
-  (await plans.doc("weekly").get()).updateTime?.isEqual(before!) ?? false,
-  true
-);
+check("a plan whose position did not change is not rewritten", await version("weekly"), before);
 
-await rejectsStale("an order missing a plan is refused", () =>
-  writeDisplayOrder(scope, ["weekly", "daily"])
-);
+await rejectsStale("an order missing a plan is refused", () => writeDisplayOrder(scope, ["weekly", "daily"]));
 await rejectsStale("an order naming another location's plan is refused", () =>
-  writeDisplayOrder(scope, ["weekly", "daily", "annex"])
+  writeDisplayOrder(scope, ["weekly", "daily", "annex"]),
 );
 await rejectsStale("an order naming a plan twice is refused", () =>
-  writeDisplayOrder(scope, ["weekly", "daily", "daily"])
+  writeDisplayOrder(scope, ["weekly", "daily", "daily"]),
 );
-await plans.doc("monthly").set({ locationId: "main", price: 15000 });
+await db().insert(plans).values(plan("monthly", "main", 15000));
 await rejectsStale("an order from before a plan was added is refused", () =>
-  writeDisplayOrder(scope, ["weekly", "daily", "hour"])
+  writeDisplayOrder(scope, ["weekly", "daily", "hour"]),
 );
-check(
-  "a refused order writes nothing",
-  await positions(),
-  { annex: null, daily: 1, hour: 2, monthly: null, weekly: 0 }
-);
+check("a refused order writes nothing", await positions(), { annex: null, daily: 1, hour: 2, monthly: null, weekly: 0 });
 
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);

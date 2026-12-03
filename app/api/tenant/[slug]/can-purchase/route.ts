@@ -4,10 +4,8 @@ import {
   getCustomerVouchers,
   getTenantBySlug,
   getVoucherCredential,
-  parsePlan,
+  getTenantPlan,
 } from "@/lib/firestore-helpers";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import {
   describePurchaseOptions,
   parseRenewalModes,
@@ -55,11 +53,7 @@ export async function GET(
     let options = null;
 
     if (planId && locationId) {
-      const planDoc = await adminDb
-        .collection(TENANT_COLLECTIONS.plans(tenant.id))
-        .doc(planId)
-        .get();
-      const plan = parsePlan(planDoc);
+      const plan = await getTenantPlan(tenant.id, planId);
 
       if (plan) {
         const [history, credential] = await Promise.all([
