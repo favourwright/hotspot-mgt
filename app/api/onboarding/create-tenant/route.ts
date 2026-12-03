@@ -8,7 +8,6 @@ import { writeTermsLogEntry } from "@/lib/overflow-terms";
 import { verifyAuthenticated, handleAuthError } from "@/lib/auth-helpers";
 import { isSlugAvailable } from "@/lib/firestore-helpers";
 import { CreateTenantSchema } from "@/types/schemas";
-import { syncUserClaims } from "@/lib/auth-claims-admin";
 import { invalidateTenant } from "@/lib/tenant-cache";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { notifyOwnerWelcome, notifyPlatformNewTenant } from "@/lib/notifications";
@@ -299,11 +298,6 @@ export async function POST(request: NextRequest) {
       }
       throw error;
     }
-
-    // The caller must refreshSession() after this returns - the role change
-    // only reaches the server once a new token (and session cookie) carries
-    // these claims.
-    await syncUserClaims(verifiedUser.uid, "owner", tenantId);
 
     // If anyone hit /{slug} before this moment, "no such tenant" is cached
     // against it. Clear that so the new portal is reachable immediately.

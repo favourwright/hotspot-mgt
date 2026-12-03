@@ -42,7 +42,6 @@ import {
 } from "@/components/system/empty-state"
 import { PageHeader } from "@/components/system/page-header"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 import { formatDay, formatNaira } from "@/lib/utils"
 
 interface CouponsClientProps {
@@ -50,13 +49,10 @@ interface CouponsClientProps {
 }
 
 async function authedFetch(url: string, init?: RequestInit) {
-  if (!auth?.currentUser) throw new Error("Not authenticated")
-  const token = await auth.currentUser.getIdToken()
   const response = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
       ...(init?.headers ?? {}),
     },
   })

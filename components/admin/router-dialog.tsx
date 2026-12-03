@@ -23,7 +23,6 @@ import {
 } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
 import { Copy, CircleCheck, Info, Loader2, AlertTriangle, ArrowLeft } from "lucide-react";
-import { auth } from "@/lib/firebase";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { Router } from "@/types/schemas";
 import { EditRouterForm } from "@/components/admin/router-dialog/edit-router-form";
@@ -149,16 +148,11 @@ export function RouterDialog({
     setError("");
 
     try {
-      if (!auth || !auth.currentUser) {
-        throw new Error("Not authenticated");
-      }
-      const token = await auth.currentUser.getIdToken();
 
       const response = await fetch("/api/admin/routers/provision", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           publicKey: wgPublicKey.trim(),
@@ -205,17 +199,9 @@ export function RouterDialog({
 
     for (let i = 0; i < maxAttempts; i++) {
       try {
-        if (!auth || !auth.currentUser) {
-          return { reachable: false, handshakeEverOccurred };
-        }
-        const token = await auth.currentUser.getIdToken();
-
         const response = await fetch(
           `/api/admin/routers/tunnel-status/${assignedIp}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
           }
         );
 
@@ -271,16 +257,11 @@ export function RouterDialog({
       // Tunnel confirmed - now testing credentials
       setTestingCredentials(true);
 
-      if (!auth || !auth.currentUser) {
-        throw new Error("Not authenticated");
-      }
-      const token = await auth.currentUser.getIdToken();
 
       const testResponse = await fetch("/api/admin/routers/test-connection", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           routerIp: wgAssignedIp,

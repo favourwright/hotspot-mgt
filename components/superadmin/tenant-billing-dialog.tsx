@@ -26,7 +26,6 @@ import {
 } from "@/components/system/dropdown-menu"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 import { describeFeeDiscount, formatDay, formatNaira } from "@/lib/utils"
 import { GenerationCreditsPanel } from "@/components/superadmin/generation-credits-panel"
 
@@ -84,13 +83,10 @@ interface BillingData {
 }
 
 async function authedFetch(url: string, init?: RequestInit) {
-  if (!auth?.currentUser) throw new Error("Not authenticated")
-  const token = await auth.currentUser.getIdToken()
   const response = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
       ...(init?.headers ?? {}),
     },
   })

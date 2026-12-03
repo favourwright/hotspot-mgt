@@ -55,7 +55,6 @@ import {
   Tags,
   Users,
 } from "lucide-react"
-import { auth } from "@/lib/firebase"
 import { apiClient } from "@/lib/api-client"
 import { applyDisplayOrder, sortByDisplayOrder } from "@/lib/display-order"
 import { useOrderSave } from "@/hooks/use-order-save"
@@ -212,13 +211,10 @@ export function BillingPlansClient({
   const handleRestore = async (plan: BillingPlan) => {
     setLoadingId(plan.id)
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
       const response = await fetch(
         `/api/superadmin/billing-plans/${plan.id}/restore`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
         }
       )
       const data = await response.json()
@@ -242,11 +238,8 @@ export function BillingPlansClient({
     const plan = deleteTarget
     setLoadingId(plan.id)
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
       const response = await fetch(`/api/superadmin/billing-plans/${plan.id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
       })
       const data = await response.json()
       if (!data.success) throw new Error(data.error)

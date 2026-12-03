@@ -1,6 +1,5 @@
 "use client"
 
-import type { User } from "@firebase/auth"
 import { UNKNOWN_STANDING, worthAskingAgain, type PaymentStanding } from "@/lib/payment-standing"
 
 /**
@@ -13,7 +12,6 @@ import { UNKNOWN_STANDING, worthAskingAgain, type PaymentStanding } from "@/lib/
  * the server's reason (those are the owner's to read).
  */
 export async function confirmBillingPayment(
-  user: User | null,
   reference: string,
   { attempts = 10, waitMs = 3000 }: { attempts?: number; waitMs?: number } = {}
 ): Promise<
@@ -25,10 +23,8 @@ export async function confirmBillingPayment(
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
     try {
-      const token = await user?.getIdToken()
       const response = await fetch(`/api/admin/billing/charges/${encodeURIComponent(reference)}`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       })
       const json = await response.json()
       if (json.success) {

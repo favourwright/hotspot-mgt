@@ -1,26 +1,27 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { readTenantRow } from "@/lib/tenant-row";
-import { verifyAuthenticated, handleAuthError, AuthError } from "@/lib/auth-helpers";
+import { getSessionUser } from "@/lib/session";
 import type { AccountSummary } from "@/lib/account-client";
 
+export const dynamic = "force-dynamic";
+
 /**
- * Who the signed-in account is, for the browser's own use.
+ * Who the signed-in account is, for the browser's own use: the one place
+ * client code learns it, on every page load (providers/auth-provider.tsx).
  *
- * Replaces reading users/{uid} and tenants/{id} through the client SDK. That
- * sent an owner's whole tenant document to the browser, bank details and payment
- * codes included, to render a name and build a link. These four fields are what
- * the client has ever used, and a redirect hint or a nav label is all this
- * decides: every page and API route still authorizes on the server.
+ * The tenant is four fields, not the row: bank details and payment codes
+ * have no business in a browser. A redirect hint or a nav label is all this
+ * decides; every page and API route still authorizes on the server.
  *
- * Only called when claims cannot answer: for an owner's tenant, or an account
- * that predates claims, which verifyAuthenticated backfills on the way through.
- * "No such account yet" is an answer here rather than an error, because the auth
- * listener can legitimately ask before /api/auth/register has created it.
+ * Signed out is an answer (`data: null`), not an error. A database that
+ * cannot be reached is a 500, so the browser never reads an outage as a
+ * sign-out.
  */
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const user = await verifyAuthenticated(request.headers.get("authorization"));
+    const user = await getSessionUser();
+    if (!user) return NextResponse.json({ success: true, data: null });
 
     let tenant: AccountSummary["tenant"] = null;
     if (user.tenantId) {
@@ -36,16 +37,14 @@ export async function GET(request: NextRequest) {
     }
 
     const summary: AccountSummary = {
+      user: { uid: user.uid, email: user.email, emailVerified: user.emailVerified },
       role: user.role,
       tenantId: user.tenantId,
       tenant,
     };
     return NextResponse.json({ success: true, data: summary });
   } catch (error) {
-    if (error instanceof AuthError && error.message === "User not found") {
-      return NextResponse.json({ success: true, data: null });
-    }
-    const { message, status } = handleAuthError(error);
-    return NextResponse.json({ success: false, error: message }, { status });
+    console.error("[auth/me]", error);
+    return NextResponse.json({ success: false, error: "Could not check your session" }, { status: 500 });
   }
 }

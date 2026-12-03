@@ -72,6 +72,7 @@ const SAMPLES: Record<string, unknown> = {
   missing_list: "A9ZZF4R5, CT66J206, UFDPUXEV",
   month: "November 2026",
   monthly_fee: "₦3,000.00",
+  new_email: "new-address@example.com",
   new_plan: "Pay as you earn",
   next_billing_date: "27 December 2026",
   overflow_amount: "₦4,140.00",

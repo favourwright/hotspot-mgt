@@ -1,4 +1,4 @@
-import { adminAuth } from "@/lib/firebase-admin";
+import { loginByEmail } from "@/lib/email-identity";
 
 /**
  * Who bought a voucher, from a charge's metadata and the payer's email. The checkout
@@ -15,10 +15,6 @@ export async function resolveSaleBuyer(
 ): Promise<{ uid: string; email: string } | null> {
   if (metadataUserId && email) return { uid: metadataUserId, email };
   if (!email) return null;
-  try {
-    const user = await adminAuth.getUserByEmail(email);
-    return { uid: user.uid, email };
-  } catch {
-    return null;
-  }
+  const login = await loginByEmail(email);
+  return login ? { uid: login.id, email } : null;
 }

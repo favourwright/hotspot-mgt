@@ -27,8 +27,8 @@ import { getGenerationOption } from "@/lib/generation-option";
  * result as a prop. The guard still decides whether anything is shown at
  * all; it just no longer has to be the thing that fetches it.
  *
- * `EmailVerificationNotice` stays a client component - it reads the live
- * Firebase user, because `emailVerified` flips without a page load and a
+ * `EmailVerificationNotice` stays a client component - it reads the auth
+ * store, which follows `emailVerified` without a page load, where a
  * server-rendered copy would keep insisting the address is unconfirmed until
  * something else happened to re-render. A server parent rendering a client
  * child is fine; it is the other direction that is not.

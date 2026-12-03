@@ -103,12 +103,10 @@ export function PortalCheckoutDialog({
     (async () => {
       setChecking(true);
       try {
-        const token = await user.getIdToken();
         const response = await fetch(
           `/api/tenant/${tenantSlug}/can-purchase?planId=${encodeURIComponent(
             plan.id
-          )}&locationId=${encodeURIComponent(plan.locationId)}`,
-          { headers: { Authorization: `Bearer ${token}` } }
+          )}&locationId=${encodeURIComponent(plan.locationId)}`
         );
         const data = await response.json();
         if (cancelled) return;
@@ -160,12 +158,10 @@ export function PortalCheckoutDialog({
     try {
       // The server starts the charge and records what was agreed; the checkout
       // can only pay that. See app/api/purchase/initiate.
-      const token = await user.getIdToken();
       const response = await fetch("/api/purchase/initiate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           tenantSlug,

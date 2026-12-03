@@ -76,7 +76,9 @@ Then fill in every value. What each one is, and where it comes from:
 
 | Variable | Where it comes from |
 |---|---|
-| `NEXT_PUBLIC_FIREBASE_API_KEY` through `NEXT_PUBLIC_FIREBASE_APP_ID` | Firebase Console → Project Settings → your Web App's config object |
+| `BETTER_AUTH_SECRET` | `openssl rand -base64 32`, a different value per file. Signs the login cookie; changing it signs everyone out |
+| `FIREBASE_HASH_SIGNER_KEY`, `FIREBASE_HASH_SALT_SEPARATOR`, `FIREBASE_HASH_ROUNDS`, `FIREBASE_HASH_MEM_COST` | Only for accounts imported from Firebase (`npm run auth:import`). Firebase Console → Authentication → Users → the menu → Password hash parameters. The signer key is a secret. Blank is fine on a fresh setup with no imported accounts |
+| `NEXT_PUBLIC_FIREBASE_API_KEY` through `NEXT_PUBLIC_FIREBASE_APP_ID` | No longer read (the browser has no Firebase). Leave as they are until the project is closed |
 | `FIREBASE_ADMIN_PROJECT_ID` | Same as `project_id` in the service account JSON from step 3.5 |
 | `FIREBASE_ADMIN_CLIENT_EMAIL` | Same as `client_email` in that JSON |
 | `FIREBASE_ADMIN_PRIVATE_KEY` | Same as `private_key` in that JSON - paste it with the literal `\n` escapes intact (don't convert them to real newlines) |
@@ -109,7 +111,7 @@ Open `http://localhost:3000`.
 
 ## 8. Create your first account (and make it superadmin)
 
-Register normally through the app's own sign-up form, using the exact email you set as `SUPERADMIN_EMAIL` in step 5. That account is automatically granted the `superadmin` role the moment it registers - there's no separate admin-creation step or script. Log in and you should land on `/superadmin`.
+Register normally through the app's own sign-up form, using the exact email you set as `SUPERADMIN_EMAIL` in step 5. The role is granted at sign-in, and only once the address is confirmed: click the verification email (needs Mailtrap), or on a local or staging database set `auth_user.email_verified` to true for that account by hand. Then sign out and in again, and you should land on `/superadmin`.
 
 From there:
 - **Superadmin → Billing Plans**: create at least one billing plan - onboarding has nothing to offer a new tenant until one exists.
@@ -132,24 +134,13 @@ npm run lint          # currently broken - a pre-existing eslint-plugin-react/ES
 ## If something's not working
 
 - **"This query needs an index" error** → you skipped or need to re-run step 6.
-- **Registering doesn't make you superadmin** → double check `SUPERADMIN_EMAIL` in `.env.development.local` *exactly* matches the email you registered with (case doesn't matter, but typos do), and that you restarted `npm run dev` after editing `.env.development.local` - Next.js only reads env files at process start, a running dev server won't pick up a mid-session edit.
+- **Registering doesn't make you superadmin** → the address must be confirmed first, then sign in again (step 8). Also double check `SUPERADMIN_EMAIL` in `.env.development.local` *exactly* matches the email you registered with (case doesn't matter, but typos do), and that you restarted `npm run dev` after editing `.env.development.local` - Next.js only reads env files at process start, a running dev server won't pick up a mid-session edit.
 - **"This business can't take payments just yet"** → the tenant has no payee at Knomad Pay staging: run `KNOMAD_PAY_URL=… KNOMAD_PAY_API_KEY=… npm run knomad-pay:payees -- --target staging --tenant <slug> --apply` with the staging values (scripts read `.env.production` first otherwise).
 - **Checkout** leaves for Monnify's sandbox page and comes back to `http://localhost:3000/<slug>/payment-return/<voucher|billing>/<reference>`; pay with Monnify's sandbox test card.
 
-## Emulator tests need Java 21
+## Database tests
 
-`test:signup` still runs against the Firebase Auth and Firestore emulators
-(until Better Auth replaces them), started with `firebase emulators:exec`, and
-`firebase-tools` refuses any Java before 21 with "firebase-tools no longer
-supports Java version before 21". If your default Java is older, point the
-shell at 21 first, for example with Homebrew's:
-
-```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21
-export PATH="$JAVA_HOME/bin:$PATH"
-```
-
-The other database tests need no emulator: most run on PGlite inside the
+No test needs an emulator: most run on PGlite inside the
 test process, and the two that need real concurrent connections
 (`test:capacity-race-sql`, `test:seat-race`) take `--target staging`, refuse
 any other target, and delete what they make.

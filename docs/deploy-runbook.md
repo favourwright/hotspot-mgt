@@ -338,40 +338,32 @@ ssh -i ~/.ssh/ssh-key-2026-06-06.key ubuntu@193.123.183.184 \
 
 A failing job returns 200 and alerts nobody, by design. → `docs/cron-jobs.md`
 
-## 5d. Firebase console - the action URL, only when touching auth emails
+## 5d. Login secrets - once, before the deploy that ships Better Auth
 
-Every link we send ourselves (verification, email change, password reset) is
-already moved onto `/auth/action` by `lib/action-link.ts`, whatever this is
-set to. The setting still decides where Firebase's own mail lands: the
-`recoverEmail` undo link, and a password reset on the fallback path. It is one
-project-wide value, not a per-template one,
-however the console's "customize action URL" control makes it look - so there
-is no way to move one flow at a time, which is why the handler covers all four
-modes.
+Sign-in is Better Auth (`lib/auth.ts`). A production server without
+`BETTER_AUTH_SECRET` refuses to start its auth, so set these **before** that
+deploy, each with the user's sign-off like any credential:
 
-```bash
-npm run auth:action-url                      # read what is set now
-npm run auth:action-url -- --set custom      # point at /auth/action
-npm run auth:action-url -- --set default     # roll back to Firebase's page
-```
+1. `BETTER_AUTH_SECRET`: `openssl rand -base64 32`, into `.env.production`
+   only (development has its own). Changing it later signs everyone out.
+2. `FIREBASE_HASH_SIGNER_KEY`, `FIREBASE_HASH_SALT_SEPARATOR`,
+   `FIREBASE_HASH_ROUNDS`, `FIREBASE_HASH_MEM_COST`: Firebase console,
+   Authentication > Users > the menu > Password hash parameters. Into both
+   env files (the same project's values). Without them no imported account
+   can sign in.
+3. `npm run env:check`, then `npm run env:push -- BETTER_AUTH_SECRET
+   FIREBASE_HASH_SIGNER_KEY FIREBASE_HASH_SALT_SEPARATOR FIREBASE_HASH_ROUNDS
+   FIREBASE_HASH_MEM_COST`.
+4. Import the accounts, in the same window as the database copy:
+   `firebase auth:export <file outside the repo> --format=json --project hotspot-mgt`,
+   then `npm run auth:import -- --target production <file> --dry-run`, the
+   same without `--dry-run`, and delete the file. It holds every password
+   hash.
+5. After the deploy: sign in with an account that existed before (its hash
+   is replaced on the way), sign out, and check `/api/auth/me` answers
+   `data: null`.
 
-**Google currently refuses this change** with
-`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`, through both the console and the API, and
-it is not a misconfiguration at our end - see `docs/open-items.md`. Links keep
-landing on Firebase's own handler, which works; only the branding is blocked.
-The script reports the reason in one line and changes nothing when refused.
-
-It also refuses to set `custom` unless the page already returns 200 and its
-host is an authorized domain, and reads the value back afterwards.
-
-**Flipping it before the page is live breaks every action link at once,
-including password resets already sitting in someone's inbox.** Order is:
-deploy, confirm the page externally, then set it.
-
-The handler must keep covering `verifyEmail`, `verifyAndChangeEmail`,
-`recoverEmail` and `resetPassword`. Dropping one does not fail anywhere - the
-email still sends and the link still resolves, it just lands on a page that
-cannot finish the job. → `docs/auth-and-security.md`
+Firebase's action URL setting no longer matters: every account link is ours.
 
 ## 5e. Overflow billing rollout - once, after the deploy that ships it
 

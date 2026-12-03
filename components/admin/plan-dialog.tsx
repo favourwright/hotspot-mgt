@@ -320,14 +320,9 @@ export function PlanDialog({
       // Push on-login script if needed
       if (shouldPushScript && planId) {
         try {
-          const { auth } = await import("@/lib/firebase");
-          const token = auth && auth.currentUser ? await auth.currentUser.getIdToken() : null;
-          if (token) {
+          {
             const scriptResponse = await fetch(`/api/admin/plans/${planId}/push-login-script`, {
               method: "POST",
-              headers: {
-                "Authorization": `Bearer ${token}`,
-              },
             });
 
             if (!scriptResponse.ok) {
@@ -347,9 +342,6 @@ export function PlanDialog({
             // Silently push expiry system setup (best effort)
             fetch(`/api/admin/locations/${data.locationId}/setup-expiry-system`, {
               method: "POST",
-              headers: {
-                "Authorization": `Bearer ${token}`,
-              },
             }).catch((err) => {
               console.warn("Failed to setup expiry system:", err);
             });

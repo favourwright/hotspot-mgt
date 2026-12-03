@@ -123,10 +123,7 @@ export async function notifyCustomerWelcome(email: string): Promise<void> {
  * is written against - and getting that pairing wrong sends an owner a
  * customer-shaped email with a blank business name.
  *
- * The link itself is minted by the Admin SDK (generateEmailVerificationLink /
- * generateVerifyAndChangeEmailLink) and only delivered here, so Firebase keeps
- * ownership of the token and we keep ownership of what it looks like. See
- * docs/auth-and-security.md.
+ * The link itself is made by lib/email-identity.ts and only delivered here.
  *
  * Returns the send outcome rather than void, unlike everything else in this
  * file. A change-email flow that silently skipped - which is what an

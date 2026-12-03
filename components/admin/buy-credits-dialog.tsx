@@ -15,7 +15,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { auth } from "@/lib/firebase"
 import { leaveForCheckout } from "@/lib/checkout-return"
 import { formatNaira } from "@/lib/utils"
 
@@ -46,10 +45,9 @@ export function BuyCreditsDialog({ open, onOpenChange, priceKobo, minCredits, ma
     setBusy(true)
     setError("")
     try {
-      const token = await auth?.currentUser?.getIdToken()
       const prepared = await fetch("/api/admin/voucher-generation/credits/checkout", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ credits: count }),
       }).then((r) => r.json())
       if (!prepared.success) {

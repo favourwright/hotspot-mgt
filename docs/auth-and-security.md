@@ -6,147 +6,60 @@ This doc covers how login actually works end to end, and - deliberately - the re
 
 ## How a login actually works
 
-1. **Signing up** is one request to this app, `POST /api/auth/signup` with the email and password. The server creates the Firebase login, the `users/{uid}` document (always `"customer"`) and the custom claims, then returns a custom token the browser signs in with (`signInWithCustomToken`). If the profile cannot be written the login is deleted again, so an account is either whole or absent. **Signing in** is still the browser talking to Firebase directly (`signInWithEmailAndPassword`), followed by `POST /api/auth/register`, which re-syncs claims, reconciles a changed email and is the only place `"superadmin"` is granted (the address must match `SUPERADMIN_EMAIL`, or legacy `ADMIN_EMAIL`, and be verified). An `owner` role is only ever granted later, by completing tenant onboarding - see `docs/billing-and-payments.md`. Why signup moved to the server is the next section but one.
-2. **A login with no profile is given one, not refused.** `verifyAuthToken` (`lib/auth-helpers.ts`) creates the customer profile the first time such a token is used. All three creators (signup, register, this repair) go through `createCustomerProfile` (`lib/user-profile.ts`), which uses `create()` so only the first sends the welcome email.
-3. The client then calls `POST /api/auth/session` with the ID token, which mints an **httpOnly session cookie** - see below for why this exists at all.
-4. `providers/auth-provider.tsx` keeps a `Zustand` store (`stores/auth-store.ts`) in sync client-side via Firebase's `onIdTokenChanged` listener - this is what client components read (`useAuthStore`) to decide what to render (e.g. "Login" vs "Logout" in a nav bar).
+Better Auth (`lib/auth.ts`), email and password only, on our own tables in Postgres (`auth_user`, `auth_session`, `auth_account`, `auth_verification`). It replaced Firebase Auth in phase 7 of `docs/plans/supabase-migration.md`. Every call goes through `auth().api` from server code: **Better Auth's HTTP handler is not mounted**, so none of its endpoints are reachable from outside. The browser talks only to our own routes under `/api/auth`, which keep the rate limits, the one-request signup and our own emails.
 
-Two genuinely separate credentials exist simultaneously after login, and it matters which one is used where:
+1. **Signing up** is one request, `POST /api/auth/signup`. It makes the login, the `users` profile row (always `"customer"`) and the session cookie together. If the profile cannot be written the login is deleted again, so an account is either whole or absent (see "Logins with no profile" below).
+2. **Signing in** is `POST /api/auth/sign-in`: checks the password, sets the session cookie, and answers with role, tenant and tenant slug for the redirect. It is also the only place `"superadmin"` is granted (see "Who is the superadmin"), and where an imported Firebase hash is replaced (see "Moving off Firebase").
+3. **Every request** resolves the caller with `getSessionUser()` (`lib/session.ts`): the session from the cookie, then role and tenant from the `users` row. Two primary-key reads, cached per request. `getServerUser()` (`lib/server-auth.ts`) serves server components; the `verify*` helpers in `lib/auth-helpers.ts` serve API routes. Both read the same thing.
+4. **The browser** learns who is signed in from `GET /api/auth/me`, once per page load (`providers/auth-provider.tsx`), into a Zustand store (`stores/auth-store.ts`) that only decides what to render. It holds no credential. Same-origin `fetch` sends the cookie by itself, so no request attaches anything.
+5. **Signing out** is `DELETE /api/auth/session`: the session row is deleted and the cookie cleared.
 
-| | ID token | Session cookie |
-|---|---|---|
-| Lifetime | ~1 hour, auto-refreshed | 5 days |
-| Where it lives | In memory / attached manually per-request | httpOnly browser cookie, sent automatically |
-| Who reads it | API routes, via an `Authorization: Bearer` header the client attaches itself | Server components, via `cookies()` - nothing to attach manually, the browser just sends it |
-| Minted by | Firebase client SDK | `POST /api/auth/session`, which this app added |
+One credential, one cookie:
 
-## Why the session cookie exists at all
+| | Session cookie (`ogawifi.session_token`) |
+|---|---|
+| Lifetime | 7 days, rolled forward at most once a day while used |
+| Scope | `Domain=ogawifi.online`: the apex, `superadmin.` and every `{slug}.` (host-only on localhost or an IP) |
+| Flags | httpOnly, `SameSite=Lax`, Secure on https |
+| Checked | Signature, then the `auth_session` row on every request, so a deleted session is gone at once |
+
+The `verify*` helpers still take the `Authorization` header as an argument, which they no longer read. It was the Firebase ID token the browser attached to every call; keeping the parameter meant the hundred-odd routes did not all change in the same commit. **Do not add a header-based path back**: the cookie is the only credential.
+
+**Role and tenant are read fresh on every request**, from `users`. With Firebase they rode in the token as custom claims, which made every role change need a token refresh and a re-minted cookie (`refreshSession()` had to be called after onboarding, or a new owner was locked out of their own dashboard). Postgres answers in a few milliseconds, so the snapshot and the whole class of bugs that came with it are gone. `refreshSession()` still exists, and now only updates the browser's store.
+
+**A database outage is not a logout.** `getSessionUser()` lets a failed query throw, and `/api/auth/me` answers 500, never `data: null`. Treating an unreachable database as "signed out" sends a valid session back to `/auth` in a loop - which happened, under Firebase, and is far worse than a visible error.
+
+## Why there is server-side auth at all
 
 For a long time, this app had **no server-side authentication whatsoever**. Every `page.tsx` under `/admin` and `/superadmin` was a server component that fetched and rendered real data (payments, bank details, router credentials) based on nothing but the tenant existing - not who was asking. `proxy.ts` (the middleware) does no auth checking either; by original design, it explicitly defers all validation to "the layout below" - and the layouts were `"use client"` components, which can't run before the server component has already fetched and sent the data.
 
-The actual exposure: any authenticated user - or literally anyone who could reach the URL at all, since there wasn't even a login check - received a tenant's real payment history, bank account details, and router IPs in the server-rendered response, before a single line of client-side authorization logic ever ran. A client-side "flash" of the UI (briefly showing protected content before redirecting an unauthorized viewer away) was the *visible* symptom that led to finding this - but fixing the flash alone would have done nothing, since the data was already in the HTML response by the time any client-side check could react to it.
+The actual exposure: anyone who could reach the URL received a tenant's real payment history, bank account details, and router IPs in the server-rendered response, before a single line of client-side authorization logic ever ran. A client-side "flash" of the UI was the *visible* symptom that led to finding this - but fixing the flash alone would have done nothing, since the data was already in the HTML.
 
-The fix was to give server components a way to know who's asking, which meant adding actual server-side session verification where there had been none:
+The gates that fixed it:
 
-- `lib/server-auth.ts` - `getServerUser()` reads the session cookie, verifies it via the Firebase Admin SDK (`verifySessionCookie`, with revocation checking on), then resolves the caller's role/tenantId from the token's **custom claims** (see below). It falls back to a Firestore read only for accounts whose tokens predate claims, and backfills them on the way through.
-- `lib/tenant-context.ts`'s `requireTenantOwner(slug)` - the single gate every `/{tenantSlug}/admin/*` page now calls *before* fetching any tenant data: resolves the tenant, verifies the session, confirms the caller owns this specific tenant (or is a superadmin, who gets view-only access - see below), and redirects/404s otherwise.
+- `lib/tenant-context.ts`'s `requireTenantOwner(slug)` - the single gate every `/{tenantSlug}/admin/*` page calls *before* fetching any tenant data: resolves the tenant, verifies the session, confirms the caller owns this specific tenant (or is a superadmin, who gets view-only access - see below), and redirects/404s otherwise.
 - `lib/server-auth.ts`'s `requireSuperAdmin()` - the equivalent gate for every `/superadmin/*` page.
-
-One practical consequence worth knowing: anyone who was already logged in before this shipped has no session cookie yet (it's only minted by `/api/auth/session`, called from login/register) - they get redirected to `/auth` once, a one-time re-login, not a bug.
 
 ### The client-side "flash" itself - a separate, smaller bug
 
-Independent of the data-exposure issue above, `app/[tenantSlug]/admin/layout.tsx` and `app/(onboarding)/layout.tsx` had a real rendering bug: they checked `if (loading) return null` before deciding whether to render their children, but never checked the actual authorization outcome before rendering - so for one render cycle, protected UI would paint before a `useEffect`-driven redirect could kick the user back out. `app/superadmin/layout.tsx` already had the correct pattern (`if (loading) return null; if (userRole !== "superadmin") return null;`) - the fix was just making the other two match it: render nothing until every redirect condition has been positively ruled out, not just until loading has finished.
+`app/[tenantSlug]/admin/layout.tsx` and `app/(onboarding)/layout.tsx` checked `if (loading) return null` before rendering their children, but never checked the actual authorization outcome - so for one render cycle, protected UI would paint before a `useEffect`-driven redirect could kick the user back out. The fix: render nothing until every redirect condition has been positively ruled out, not just until loading has finished.
 
-## Crossing subdomains: the session cookie is not enough
+## Crossing subdomains
 
-Auth here has two halves, and only one of them crosses origins.
+One domain-wide cookie, read by the server everywhere, and a browser store filled from the server: there is nothing per-origin left to disagree.
 
-- The **session cookie** is scoped to the root domain (`sessionCookieDomain()`), so it is sent to the apex, `superadmin.ogawifi.online` and every `{slug}.ogawifi.online`. Server components authenticate fine everywhere.
-- **Firebase's own client-side auth state is per-origin.** The JS SDK persists to IndexedDB, and `ogawifi.online` and `starlink.ogawifi.online` are different origins with different IndexedDBs. There is no Firebase setting that changes this.
+Under Firebase this was the hardest part of the app. The SDK kept its own client-side auth state per origin (IndexedDB), so `{slug}.ogawifi.online` looked signed out while the cookie said otherwise, and signing out on one subdomain left the apex signed in. Fixing that took a token exchange (`/api/auth/bootstrap`), a readable hint cookie (`session_present`), a reconciliation table (`lib/session-reconcile.ts`) and a sign-in-in-flight counter, and still produced a redirect loop between `/auth` and `/superadmin` twice. All of it is deleted. The rule it settled on - **the server's session is the only truth, and the browser asks rather than believes** - is now simply how it works, and `SignedInGate` cannot loop because the store it reads comes from the same cookie the server's guards read.
 
-So a tenant owner signed in at the apex who opens their subdomain is authenticated as far as every server render is concerned, and *signed out* as far as the browser is concerned. The visible symptoms are severe and look unrelated to each other: the admin layout sees `user === null` and redirects to `/auth`, and every API call that sends `Authorization: Bearer <idToken>` has no token to send. Superadmin is the worst case - `superadmin.ogawifi.online` opening a tenant's `{slug}.ogawifi.online/admin` is a third origin again.
+A sign-in on one subdomain is a sign-in everywhere, and a sign-out anywhere is a sign-out everywhere, because there is one cookie.
 
-The fix is a **bootstrap exchange**: `POST /api/auth/bootstrap` verifies the session cookie and returns `adminAuth.createCustomToken(uid)`; `restoreClientSession()` (`lib/session-client.ts`) signs in with it. `AuthProvider` runs this the first time `onIdTokenChanged` reports no user, so client auth follows the server session onto any subdomain. Four details are load-bearing:
+## Moving off Firebase
 
-- **`loading` stays `true` during the attempt.** Releasing it would let the admin layout see `loading:false, user:null` and redirect to `/auth` mid-restore - the exact bug this is meant to fix.
-- **It is attempted once per mount** (`restoreAttempted` ref). A failed restore must not retry on every signed-out event.
-- **The hint cookie.** `session_present` is a non-httpOnly companion set and cleared alongside the real session cookie, and exists only so the client can tell whether the exchange is worth a round trip. Without it every anonymous page view - the captive portal, a tenant storefront, `/auth` itself - would fire a request that can only 401. Its value is the session's uid ("1" on sessions minted before 2026-10-30, read as unknown), so the client can also spot an origin still signed in as a different account and switch it to the cookie's (`lib/session-reconcile.ts`). The server never trusts it: forging it buys one 401, or a browser that re-asks who it is. The privacy policy (section 6) says what it holds; keep the two in step.
-- **Sign-out must clear the server session, not just Firebase.** `clearSession()` deletes both cookies *before* `signOut()` fires the listener, so there is nothing left to restore from. A bare `signOut(auth)` leaves the cookie behind and the bootstrap signs the user straight back in - sign-out appears to do nothing. `components/tenant/tenant-nav.tsx` had exactly that bug; it was harmless until the bootstrap existed, and now routes through the shared `useAuth().logout`.
+Accounts came across with their Firebase uid and password hash (`npm run auth:import`, from `firebase auth:export`), so nobody reset a password and every `users` row, voucher and payment still points at the right account.
 
-`POST`, not `GET`, is the CSRF boundary: the session cookie is `SameSite=Lax`, which keeps it off cross-site POSTs entirely, so another origin cannot drive the exchange on a visitor's behalf and read back a credential.
-
-### The other direction, which is what actually loops
-
-The bootstrap repairs **cookie present, browser blank**. Nothing repaired
-**browser signed in, cookie gone**, and that is the state a sign-out
-creates: `clearSession()` clears the cookie for the whole domain, and
-`signOut()` clears Firebase's persistence *for the origin it ran on*. No
-page of ours runs on the apex at that moment, so the apex keeps a perfectly
-usable Firebase user pointing at a session that no longer exists.
-
-The result is a redirect loop, and it is not subtle:
-
-1. `ogawifi.online/superadmin` - no cookie, so `requireSuperAdmin()`
-   redirects to `/auth?redirect=/superadmin`.
-2. `/auth` - a Firebase user, so `SignedInGate` sends them to `/superadmin`.
-3. Go to 1.
-
-Signing out of a subdomain and then opening the apex is the way to hit it on
-purpose. **It also happens with nobody signing out of anything**: the
-session cookie lasts 5 days and a Firebase refresh token lasts far longer,
-so an idle account arrives here on its own, and a revoked session arrives
-immediately.
-
-The rule is now **the session cookie is the truth in both directions**, and
-there are two places that enforce it:
-
-- `reconcileClientSession()` (`lib/session-client.ts`), run by `AuthProvider`
-  on every pass of the auth listener. With the hint cookie present it
-  answers from `document.cookie` and costs nothing; without it, it asks
-  `GET /api/auth/session` and, on an explicit `active: false`, signs this
-  origin out. `loading` stays `true` across that sign-out for the same
-  reason it does across a restore - a guard that sees `loading:false,
-  user:null` mid-flight redirects to `/auth`.
-- `SignedInGate` asks the server **before it bounces anyone**, with
-  `force: true`. It is the one page where a disagreement can close a loop,
-  which is what makes one round trip worth paying there; the forced check is
-  also the only thing that catches a *revoked* cookie, which leaves the hint
-  cookie behind and so passes the cheap test.
-
-Three decisions inside that are load-bearing:
-
-- **A stale client session is discarded, never re-minted.** Minting a fresh
-  cookie from the live Firebase credential would be the friendlier repair
-  and is the wrong one: the commonest way into this state is a deliberate
-  sign-out on another origin, and re-minting would undo it. The same
-  argument rules out `revokeRefreshTokens()` as the fix, which would
-  additionally sign the account out on every device it owns.
-- **Only an explicit `active: false` is a logout.** A 500, an unreachable
-  Firestore, a dropped request: all of those mean "ask again later".
-  `getServerUser()` already refuses to treat a failed document read as a
-  sign-out for exactly this reason, and reading it the other way here would
-  rebuild the same loop from the other side.
-- **A sign-in in flight suspends the check.** `onIdTokenChanged` fires the
-  instant Firebase creates the credential, which is before
-  `establishSession()` can mint the cookie - the one moment the browser is
-  correctly ahead of the server. `beginSignIn()` marks that window, and both
-  auth forms open it *before* calling Firebase, not after.
-
-The decision table is pure, in `lib/session-reconcile.ts`, and pinned by
-`npm run test:session-reconcile`.
-
-## Role and tenant live in the token, not in Firestore
-
-**This reverses an earlier design, and the old behaviour is documented in places that may still be lying to you.** It used to be that every authenticated request re-read `users/{uid}` from Firestore to learn the caller's role - described at the time as a feature, because a role change took effect immediately rather than after the cookie's 5-day life.
-
-The cost of that was one Firestore read *per request*: every API call, every server render, every token refresh in `auth-provider.tsx`. Combined with other unbounded reads, this was part of what exhausted the project's daily Firestore read quota (see `docs/decisions-and-gotchas.md`). Authentication was being paid for over and over to learn something that changes perhaps twice in an account's lifetime.
-
-Role and `tenantId` are now **Firebase custom claims**, carried inside the ID token that is already being verified on every request. Resolving the caller costs nothing extra.
-
-- `lib/auth-claims.ts` - pure helpers (`normalizeRole`, `claimsFrom`). Deliberately free of `firebase-admin` imports so client components can use it; the Admin SDK must not reach the browser bundle.
-- `lib/auth-claims-admin.ts` - `syncUserClaims()` (server-only) writes claims. **Must be called anywhere `role` or `tenantId` changes**, or the token and the document drift apart: `/api/auth/register`, `/api/onboarding/create-tenant`, `scripts/fix-admin-role.ts`.
-
-  **An unconfirmed elevation is refused, never rewritten.** The route can
-  decline to sync claims at all, and that is a distinct outcome from syncing
-  a lower role. It exists because the first version of this check did the
-  latter: unable to confirm a `superadmin` document against
-  `SUPERADMIN_EMAIL`, it wrote `customer`, and a stale value for that
-  variable on the VPS then demoted the real superadmin on every sign-in. The
-  rule is that a failure to *confirm* must never become a *write*, because
-  what failed was our configuration and not the account. `npm run
-  test:register-claims` pins the whole table, including that case by name.
-
-  **The claims this route mints are only as trustworthy as the document they come from.** `/api/auth/register` runs on every sign-in and syncs claims from `users/{uid}`, and nothing downstream re-reads that document - `claimsFrom(decoded)` is the whole check. That makes the write rules on `users/{uid}` load-bearing for every authorization decision in the app, which is why they are now `if false` in both directions, and why the route confirms the two elevations the document can ask for rather than copying them: `"superadmin"` only for the `SUPERADMIN_EMAIL` address, and an owner's `tenantId` against that tenant's own `ownerUid`. The ownership read only happens when the claim is actually changing, so a normal sign-in still costs nothing extra.
-- `backfillUserClaims()` - the same write, but at most once per account per process, used only by the read-path fallback.
-
-### The consequences you have to design around
-
-**A session cookie is a snapshot.** It carries whatever claims its ID token had when it was minted, and a server render cannot re-mint a cookie - `cookies()` is writable only from route handlers and server actions. So **any flow that changes a signed-in user's role must also call `refreshSession()`** (`lib/session-client.ts`), which forces a token refresh and re-mints the cookie. Onboarding does this when a customer becomes an owner; without it, the new owner would be locked out of their own dashboard.
-
-**Accounts predating claims self-heal, but not instantly.** `POST /api/auth/session` backfills claims at mint time and tells the client to come back with a refreshed token, so each legacy account pays one read once rather than one per request for the cookie's whole life.
-
-**A Firestore outage is not a logout.** `getServerUser()` catches a failed *cookie verification* and returns null, but deliberately lets a failed *document read* throw. Treating an unreachable database as "signed out" sends a valid session back to `/auth` in a loop - which happened, and is far worse than a visible error.
+- **Old passwords work once.** An imported account's `auth_account.password` is `firebase$<hash>$<salt>`. `lib/auth.ts` verifies that with Firebase's modified scrypt (`lib/firebase-scrypt.ts`, pinned against Firebase's published example by `npm run test:firebase-scrypt`) using the project's hash parameters (`FIREBASE_HASH_*`), and the sign-in route replaces it with Better Auth's own. A wrong parameter would mean nobody imported can sign in, so it is checked against real exported hashes on staging before cutover.
+- **Old sessions last out their 5 days.** A browser still carrying the Firebase `session` cookie is accepted (`lib/session.ts`, `firebase-admin`'s `verifySessionCookie` - Auth, not Firestore) until it expires, so nobody is signed out by the switch. Sign-in and sign-out clear it.
+- **Old emailed links do not.** A reset or verification link Firebase made before the switch carries a code our server does not know, and the page says it has expired, which it nearly has anyway (an hour for a reset). Asking again gives one of ours.
+- After 30 days with no Firebase session left and no rollback, `firebase-admin`, `FIREBASE_*` and the project go (phase 7 step 7).
 
 ## Which tenant a request acts on
 
@@ -167,11 +80,9 @@ The header is a **hint, not a grant** - it is attacker-controllable and authoriz
 
 `verifyOwner()` (in `lib/auth-helpers.ts`) accepts both `"owner"` and `"superadmin"` tokens - this is the origin of every "a superadmin can see any tenant's admin area, but can't perform owner-only actions" behavior across the app. In practice this means: a superadmin visiting `/{tenantSlug}/admin/routers` sees the real data and the page renders, but every create/edit/delete button is conditionally hidden for that role in the UI - the server-side gate alone only decides *can this request be fetched*, not *can this specific action be performed*; each mutating component separately checks role before offering the action at all.
 
-## A superadmin registering for the first time - a real timing bug
+## A superadmin registering for the first time - a timing bug, now impossible
 
-Recall from above: on registration, `/api/auth/register` is what decides and stores `role`. But `providers/auth-provider.tsx`'s `onIdTokenChanged` listener fires the instant Firebase Auth creates the user - which can be *before* `/api/auth/register` has actually created the Firestore document. If that listener's Firestore read loses that race, it finds no document yet and sets `userRole` to `null` for the rest of that browser session - permanently, since nothing re-triggers that listener again until the next full token refresh.
-
-(Signup now makes the document on the server before the browser is signed in at all, see the 2026-11-29 section, so the listener finds it on its first read. What follows is the history.) The fix in `register-form.tsx` was: force a token refresh (`getIdToken(true)`) immediately after `/api/auth/register` responds, which re-fires `onIdTokenChanged` - by now the document genuinely exists, so the listener picks up the correct role. The deeper fix in `/api/auth/register` itself: it now re-checks the superadmin email match on *every* call, even for an already-existing account, and self-heals the stored role if it's wrong - so even if this exact race were somehow hit again (e.g. a stale server process with an outdated `SUPERADMIN_EMAIL` env var at the moment of registration - this happened for real, once, during local development), the account doesn't stay permanently misassigned; the very next time that route runs for that uid, it corrects itself.
+Under Firebase, the browser's auth listener fired the moment Firebase created the login, before `/api/auth/register` had written the profile, so a first-time superadmin could read "no role" and keep it for the session. Signup now makes login and profile in one server request before the browser knows anything, and the browser asks `/api/auth/me` rather than reading a profile itself, so there is no listener to lose the race. The lesson kept from it: the superadmin check runs on **every** sign-in, not only the first, so an account misassigned by a stale `SUPERADMIN_EMAIL` corrects itself at its next sign-in.
 
 ## Logins with no profile, behind a busy hotspot - 2026-11-29
 
@@ -180,9 +91,9 @@ Signup used to be two requests from the browser: `createUserWithEmailAndPassword
 Two fixes, either of which closes it:
 
 - **Signup is one server request** (`app/api/auth/signup/route.ts`). The browser never holds a login without a profile. A retry whose first try did land gets `EMAIL_EXISTS`, and the form signs in with the password just typed instead (`components/auth/register-form.tsx`), so a lost answer costs nothing.
-- **The server repairs a missing profile on first use** (`verifyAuthToken`), which also covers accounts made before the change. It only ever makes a customer, which is what signup would have made.
+- **The server repairs a missing profile on first use** (`getSessionUser`, and sign-in), which also covers accounts made before the change. It only ever makes a customer, which is what signup would have made.
 
-`npm run test:signup` (Auth and Firestore emulators) pins both, and that six simultaneous creators send one welcome email. A 401 on the availability check now says to sign in again rather than "availability".
+`npm run test:signup` (PGlite) pins both: a profile that cannot be written takes the login back out, and a retry starts clean. A 401 on the availability check now says to sign in again rather than "availability".
 
 ## The one place rules were the primary mechanism, and were wrong
 
@@ -240,8 +151,7 @@ that route is already where the person ends up: the account page is in the
 nav, and the notice renders there too, directly above the card that offers
 the change.
 
-That also means **OTP was the wrong tool** and was not built. Firebase has no
-email OTP, so it would have been a custom build with its own rate-limiting
+That also means **OTP was the wrong tool** and was not built. It would have been a custom build with its own rate-limiting
 and brute-force surface, to buy an experience advantage - staying in one tab
 on a phone - that only pays off in the one place verification cannot happen
 at all.
@@ -257,13 +167,13 @@ before) and tenant settings.
 mailbox.** Not controlling it is the commonest reason to want the change, so
 the confirmation link goes to the **new** address and the old one is only ever
 notified. A typo'd signup therefore self-heals: sign in, change the address,
-confirm from the new inbox. Firebase sends its own revocation mail to the old
-address afterwards (`RECOVER_EMAIL`), which is the right shape for a safety
-net - it cannot block anything.
+confirm from the new inbox. The old address is told afterwards
+(`account.email_changed`), which is the right shape for a safety net - it
+cannot block anything.
 
 The case that genuinely cannot self-heal is **typo'd email + lost password +
 signed out**: no credential and no mailbox, and the password reset goes to the
-dead address. That needs `adminAuth.updateUser` by hand. The live session is
+dead address. That needs `auth_user.email` changed by hand (then `reconcileEmail`). The live session is
 the asset, which is why the profile page must stay reachable without a
 re-login.
 
@@ -284,164 +194,83 @@ Not the owner, and they render read-only with the tenant's real values. The
 same rule that already governs the API ("a superadmin can view, not act") now
 governs what the page claims to be about.
 
-### Re-auth is enforced on the server, not by the dialog
+### Re-auth is enforced on the server
 
 Changing an email is a full account takeover if a stolen session can do it
-unchallenged: move the recovery address, then reset the password to it. The
-client SDK's `verifyBeforeUpdateEmail` would refuse a stale session itself
-with `auth/requires-recent-login` - but we mint the link with the Admin SDK
-(`generateVerifyAndChangeEmailLink`) so the email can go through Mailtrap
-branded like the other 23, and **the Admin SDK does not enforce that.**
+unchallenged: move the recovery address, then reset the password to it. So
+`POST /api/auth/change-email` takes the current password in the same request
+and checks it (`checkPassword`, `lib/email-identity.ts`) before any link is
+made; wrong is a 401. Required whether or not the current address is
+verified: the threat is the live session, and if anything it is worse
+unverified, since the real owner gets no warning they can read.
 
-So `lib/email-identity.ts` checks `auth_time` on the caller's token against a
-5-minute window. `auth_time` is when the user last really authenticated and -
-unlike `iat` - does not move on a token refresh, so the check cannot be
-satisfied by calling `getIdToken(true)`. Only `reauthenticateWithCredential`
-moves it, which is exactly what the password dialog does. Required whether or
-not the current address is verified: the threat is the live session, and if
-anything it is worse unverified, since the real owner gets no warning they
-can read.
+(Under Firebase this was an `auth_time` window on the ID token, because the
+Admin SDK that minted the link did not enforce recent sign-in itself. A
+password in the request is simpler and cannot be satisfied by a refresh.)
 
 ### Where our copies of the address catch up
 
-The change commits when the user clicks a link - possibly on another device,
-possibly signed out - so there is no moment we can hook to write the copies.
-`reconcileEmail()` instead reads Firebase Auth as the authority and fixes
-whatever differs: `users/{uid}.email`, `tenants/{id}.ownerEmail`, and each
-`tenants/*/customers/{uid}.email` (needs the `COLLECTION_GROUP` override on
-`customers.uid`). It runs from the action handler when the user happens to be
-signed in there, and from `/api/auth/register` - which the login form now
-calls on every sign-in, making true what that route's comments already
-claimed.
+The change commits when the user clicks the link, so `applyEmailChange`
+writes `auth_user.email` and then `reconcileEmail()` fixes whatever differs:
+`users.email`, `tenants.ownerEmail`, and each tenant's customer row. The
+login's address is the authority. A unique-violation at that moment (someone
+took the address after the link was sent) is reported as in-use, not a 500.
 
 **`Voucher.userEmail` and `Payment.userEmail` deliberately do not follow.**
 They record who bought what, at the address they bought it under. Rewriting
 them would quietly revise history, the same reasoning that forbids deleting a
-voucher document to clear reconciliation drift - and a receipt that no longer
-matches the one Paystack sent is worse than one addressed to an old inbox.
+voucher to clear reconciliation drift - and a receipt that no longer matches
+the one the gateway sent is worse than one addressed to an old inbox.
 
-## The custom action handler at `/auth/action`
+The old address gets `account.email_changed` (always on), telling it what
+happened and to contact support if it was not them. There is no undo link:
+an undo link sent to an address the user may no longer control is a second
+takeover path, and support can reverse it by hand.
 
-> **Live for every link we send, by a workaround.** Google refuses the project
-> setting that would point links at it (see "Why it is not switched on"
-> below), so `lib/action-link.ts` moves each link onto this page instead: the
-> link only carries a one-time `oobCode`, which Firebase checks wherever it is
-> presented from. Reset, verification and email-change links all land here.
-> Only mail Firebase still sends itself (the `recoverEmail` undo link to an
-> old address, and the browser fallback for a reset) reaches Firebase's page.
+## Emailed links: `/auth/action`
 
-The intent is that all Firebase email links land on our own page rather than
-`<project>.firebaseapp.com/__/auth/action`.
+Every account link we send - confirm an address, change it, reset a password -
+is our own single-use token (`lib/auth-tokens.ts`), and lands on
+`/auth/action?mode=...&oobCode=...&continueUrl=...` on the apex. The page posts
+the code to `POST /api/auth/action`, which spends it.
 
-**It is on the apex and must stay there.** The authorized-domain list takes no
-wildcards, so a per-tenant subdomain could never be listed; one fixed URL is
-authorised once and serves every tenant. Returning to a subdomain afterwards
-is our own `window.location` redirect, with the `continueUrl` validated
-through `lib/safe-redirect.ts` - it arrives in a query string and ends up in a
-navigation, which is precisely the gadget that module exists to close.
+- **Stored hashed.** `auth_verification` keeps the sha256 of the token, never
+  the token, so a database read cannot be turned into working links.
+- **Spent atomically.** `DELETE ... RETURNING` takes the row; two clicks race
+  and exactly one wins. The second sees "expired or already used".
+- **Lifetimes by purpose:** reset 1 hour, email change 24 hours, verification
+  3 days. Making a token also clears expired ones.
+- **A reset can be read without being spent** (`check: true`), so the page
+  shows whose password it is about to set before asking for one.
+- **A reset ends every session** for that account, in the same transaction as
+  the new password.
 
-### `ActionCodeSettings.url` is the continue URL, not the handler
+The query string keeps Firebase's names (`mode`, `oobCode`) so the page did not
+change shape; the codes themselves are ours. A Firebase link from before the
+move is an unknown code, so it reads as expired.
 
-Two different things, and conflating them is a silent defect: the handler is
-the project-level `callbackUri`, while `url` on a generated link is only where
-the user goes **after** the action completes. Setting `url` to `/auth/action`
-sends the "Continue" button back to the handler with no code in the query
-string, where it correctly reports the link as incomplete - a dead end at the
-end of an otherwise successful flow.
+**It is on the apex and must stay there.** One fixed URL serves every tenant.
+Returning to a subdomain afterwards is our own `window.location` redirect, with
+the `continueUrl` validated through `lib/safe-redirect.ts` - it arrives in a
+query string and ends up in a navigation, which is precisely the gadget that
+module exists to close.
 
-`continueUrl()` in `lib/email-identity.ts` returns `/auth` on the apex. The
-apex is forced, not chosen: a continue URL must be an authorized domain, and
-tenant subdomains can never be listed.
+### Password reset
 
-### It has to handle every mode, not just verification
-
-Pointing a template at this page takes Firebase's own handler out of the loop
-for that template - and **password reset was already in production**. A
-handler that only knew about `verifyEmail` would leave resets landing on a
-page that shrugged: the email still sending, the link still valid, nobody able
-to finish, and nothing failing anywhere to tell us.
-
-| Mode | Handled by |
-| --- | --- |
-| `verifyEmail` | `applyActionCode` |
-| `verifyAndChangeEmail` | `applyActionCode`, then reconcile |
-| `recoverEmail` | `applyActionCode` - the undo link sent to the **old** address |
-| `resetPassword` | `verifyPasswordResetCode` then `confirmPasswordReset`, with the new-password form |
-
-Anything else says so plainly rather than rendering a blank card. Codes are
-inspected with `checkActionCode` before being spent, so an expired link
-produces "ask for a new one" instead of a raw error - which is where people
-otherwise give up and email support.
-
-### Why it is not switched on
-
-`notification.sendEmail.callbackUri` is a single project-wide value, and
-Google rejects changing it:
-
-```
-PATCH .../admin/v2/projects/hotspot-mgt/config?updateMask=notification.sendEmail.callbackUri
-400 INVALID_ARGUMENT  EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED
-```
-
-It is not a misconfiguration on our side, and we checked each candidate:
-
-- `ogawifi.online` **is** in the authorized-domains list.
-- `/auth/action` **is** deployed and returns 200.
-- The credential **can** write the field: a deliberate no-op PATCH of the
-  same value succeeds. Only an actual change is refused.
-- The Firebase console hits this same API, which is why it fails there too
-  with its own unhelpful "An error occurred updating action URL".
-
-Other projects report the same pattern on the same field, unresolved - sender
-name and reply-to save fine while the action URL and subject are refused.
-Plausibly an anti-abuse lock, since those are exactly the fields that would
-let someone redirect auth links elsewhere, but that is inference and not
-documented by Google.
-
-Reproduce or roll forward with `npm run auth:action-url`, which prints the
-reason in one line instead of a stack dump.
-
-### The deploy ordering, for when it is allowed
-
-Flipping the setting before the page is live breaks every action link at once,
-**including password resets already in someone's inbox**. So: deploy, check
-`/auth/action` externally, then set it. The script enforces both - it refuses
-to set `custom` unless the page returns 200 and its host is authorized.
-
-There is no partial migration. One value serves verification, email change and
-password reset, which is why the handler covers all four modes rather than
-only the one we set out to brand.
-
-### Password reset is sent by us, with Firebase as the fallback
-
-*Since 2026-11-27.* It used to be the browser calling Firebase's
-`sendPasswordResetEmail()`: Firebase's unbranded email, landing on Firebase's
-page. It stayed that way because `sendEmail()` swallows every failure, right
-for a notification and wrong for the email standing between someone and their
-account. `POST /api/auth/password-reset` now sends `account.password_reset`
-and owes four things the browser call got for free or did not need:
+`POST /api/auth/password-reset` sends `account.password_reset` through Mailtrap,
+and owes three things:
 
 - **The same answer for everyone.** An address with no account gets the reply
-  an account holder gets. Our own failure is handled on the server too: a
-  reply saying "ours failed" could only ever reach an account holder.
-- **Never silently nothing.** The route reads the send outcome, and when ours
-  did not go, has Firebase send its own through the same Identity Toolkit call
-  the browser makes (`firebaseSendsPasswordReset`). The worst case is how every
-  reset worked before. If the route itself is unreachable, the form makes the
-  old browser call.
+  an account holder gets.
 - **It cannot be switched off.** The catalog flags it `alwaysOn`; the
   superadmin page shows it locked.
-- **A rate limit**, per IP and per address. Firebase's endpoint limits itself;
-  without one, ours would let anyone make our Mailtrap account mail any
-  address on demand.
+- **A rate limit**, per IP and per address, or anyone could make our Mailtrap
+  account mail any address on demand.
 
-**The account is looked up before a link is minted.** With Firebase's email
-enumeration protection on, `generatePasswordResetLink` for an unknown address
-gets a 200 with no link and surfaces it as `auth/internal-error`, which looks
-exactly like an outage. `getUserByEmail` is what says "no account".
-
-One known leak, shared with the browser call it replaced: an address with an
-account takes longer to answer, because something is sent.
+There is no fallback sender any more (Firebase used to be one). If we cannot
+make the link the route answers 503 and the form says to try again; a failed
+send after that is logged. One known leak: an address with an account takes
+longer to answer, because something is sent.
 
 ## Firestore rules deny the client SDK everything
 
@@ -462,25 +291,29 @@ the Firestore SDK returns to a chunk (`scripts/check-client-bundle.mts`). The tr
 is that a voucher page polls once a minute while visible instead of holding a
 listener, and the bundle lost about 1 MB, which matters most on the captive portal.
 
-`users/{uid}` still matters even though no client can touch it: `role` and
-`tenantId` there are what `/api/auth/register` turns into custom claims.
+Postgres keeps the same rule: the browser has no database connection at all,
+and row level security is on for every table with no policies, so the
+Supabase API keys reach nothing (`npm run db:check`). `users.role` and
+`users.tenantId` are what every request's authorization reads.
 
-## Who is the superadmin: only the token can say
+## Who is the superadmin
 
-`/api/auth/register` used to compare `SUPERADMIN_EMAIL` with an `email` field in
-the JSON body, and only checked `uid` against the token. Any signed-in account could
-post the address and receive real superadmin claims. `npm run audit:security` lists
-who holds the role, and is the way to check nobody used this.
+`/api/auth/register` (Firebase era) used to compare `SUPERADMIN_EMAIL` with an
+`email` field in the JSON body, so any signed-in account could post the address
+and receive the role. `npm run audit:security -- --target production` lists who
+holds the role and is the way to check nobody did.
 
-`lib/superadmin-identity.ts` now reads the verified token and nothing else, and the
-route no longer parses `email` from the body. Two levels:
+Now the grant happens only in `POST /api/auth/sign-in`, after the password has
+been checked, from the login's own address (`lib/superadmin-identity.ts`). Two
+levels:
 
-- **Holding the address** is enough to keep a role the document already records.
-- **Being granted the role also takes `email_verified`.** Firebase does not require
-  control of an address to register it, and `SUPERADMIN_EMAIL` has named an address
-  with no account before, so anyone could have claimed it first. A new superadmin
-  has to confirm their email and sign in again. An unverified one stays `customer`,
-  which is the same as the refusal rule above: never a demotion.
+- **Holding the address** is enough to keep a role the profile already records.
+- **Being granted the role also takes a verified address.** Signup does not
+  prove control of an address, and `SUPERADMIN_EMAIL` has named an address with
+  no account before, so anyone could have claimed it first. A new superadmin
+  confirms their email and signs in again. An unverified one stays `customer`:
+  never a demotion. A changed `SUPERADMIN_EMAIL` does not demote the account
+  that holds the role either; that is a manual step.
 
 ## Calling a router: a guard of its own
 
@@ -530,7 +363,7 @@ once hooks exist makes every stored secret unreadable.
 
 ## Superadmin has no second factor, by choice
 
-Decided 2026-11-02. Firebase TOTP needs the Identity Platform upgrade, which caps a
+Decided 2026-11-02, under Firebase: its TOTP needed the Identity Platform upgrade, which caps a
 Spark project at 3,000 daily active users, and neither that cap nor a paid plan is
 wanted. A TOTP system of our own is more than this one account justifies. So the
 protection is the account itself: a long unique password, and a strong second factor

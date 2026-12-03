@@ -62,10 +62,8 @@ export function VoucherCredentialsCard({
 
     (async () => {
       try {
-        const token = await user.getIdToken();
         const response = await fetch(
-          `/api/tenant/${tenantSlug}/voucher-credentials`,
-          { headers: { Authorization: `Bearer ${token}` } }
+          `/api/tenant/${tenantSlug}/voucher-credentials`
         );
         const data = await response.json();
         if (cancelled || !data.success || !data.data) return;
@@ -109,14 +107,12 @@ export function VoucherCredentialsCard({
 
     setSaving(true);
     try {
-      const token = await user!.getIdToken();
       const response = await fetch(
         `/api/tenant/${tenantSlug}/voucher-credentials`,
         {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ handle: normalised, password }),
         }

@@ -40,8 +40,7 @@ export function CustomerProfileClient({
 
   // Nothing here means anything without an account, so a signed-out visitor
   // goes to sign in and comes back - the same `?next=` round trip the portal
-  // uses, and necessary for the same reason: Firebase persists auth per
-  // origin, so a tenant subdomain cannot know who is there without it.
+  // uses.
   useEffect(() => {
     if (loading || user) return;
     window.location.assign(authUrlWithNext(window.location.href));

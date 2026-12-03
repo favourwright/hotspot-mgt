@@ -19,7 +19,6 @@ import {
 import { Panel } from "@/components/system/surface-card";
 import { limitLabel } from "@/lib/plan-limit-catalog";
 import { toast } from "@/components/ui/toast";
-import { useAuth } from "@/providers/auth-provider";
 import { Step2ChoosePlan } from "@/components/onboarding/step-choose-plan";
 import type { OnboardingPlan } from "@/components/onboarding/types";
 import { formatDay, formatNaira } from "@/lib/utils";
@@ -94,7 +93,6 @@ export function PlanChangeDialog({
   currentPlanName: string;
 }) {
   const router = useRouter();
-  const { user } = useAuth();
 
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -125,10 +123,7 @@ export function PlanChangeDialog({
     setLoading(true);
     setError(null);
     try {
-      const token = await user?.getIdToken();
-      const response = await fetch("/api/admin/billing/plan", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const response = await fetch("/api/admin/billing/plan");
       const json = await response.json();
       if (!json.success) throw new Error(json.error || "Couldn't load plans");
       setPlans(json.data.plans);
@@ -154,12 +149,10 @@ export function PlanChangeDialog({
     setSaving(true);
     setError(null);
     try {
-      const token = await user?.getIdToken();
       const response = await fetch("/api/admin/billing/plan", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           planId: selected.id,

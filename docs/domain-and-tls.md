@@ -300,13 +300,12 @@ Editing `.env.local` on the VPS and restarting the service does **nothing**
 for them. Build locally with the new value, then rsync - the full procedure
 and the pre-flight diff are in `AGENTS.md`.
 
-### Client auth has to be bootstrapped on a subdomain
+### One session cookie covers every subdomain
 
-The session cookie reaching a subdomain is only half of being signed in -
-Firebase's client-side auth state is per-origin and does not follow it. This
-is handled by `POST /api/auth/bootstrap`, which trades the cookie for a
-custom token. Anything that generates a link to a tenant subdomain depends
-on it. → `docs/auth-and-security.md`
+The login cookie is set with `Domain=` the root domain (`crossSubDomainCookies`
+in `lib/auth.ts`), and the browser holds no other auth state, so a sign-in on
+the apex is a sign-in on every tenant subdomain and `superadmin.`. Under
+Firebase this needed a token exchange per origin. → `docs/auth-and-security.md`
 
 ### The subdomain is canonical, and link generation depends on it
 
@@ -362,8 +361,11 @@ the root domain and the installer writes it to each router:
 ogawifi.online, *.ogawifi.online,          # the portal itself
 *.monnify.com,                             # Monnify's hosted checkout
 fonts.googleapis.com, fonts.gstatic.com,   # pulled at render time
-*.googleapis.com, *.firebaseapp.com
+*.googleapis.com, *.firebaseapp.com      # Firebase sign-in, unused since Better Auth
 ```
+
+The last line is harmless and goes at the next portal change that needs
+reinstalls anyway; removing it alone is not worth reinstalling every router.
 
 If the domain ever changes, **every already-installed router carries the old
 allow-list** and must be reinstalled from the location's admin page - DNS
@@ -446,29 +448,6 @@ old links working while leaving exactly one way the app is actually served.
 A tenant path survives the hop: `:8080/starlink/admin` redirects to
 `ogawifi.online/starlink/admin`, which `proxy.ts` then sends on to
 `starlink.ogawifi.online/admin`.
-
-## Firebase authorized domains
-
-Firebase Auth keeps its own allow-list of domains, separate from everything
-above. `ogawifi.online` has been added to it, alongside the defaults
-(`localhost`, `hotspot-mgt.firebaseapp.com`, `hotspot-mgt.web.app`).
-
-**It does not accept wildcards**, so `*.ogawifi.online` cannot be listed and
-tenant subdomains are not individually listable either - there is one per
-tenant and they're created at runtime. That is fine today because the list
-only gates OAuth popup/redirect sign-in (unused - this app is email/password)
-and email action links with a `continueUrl` (not set - `sendPasswordResetEmail`
-is called without one, so reset links go to Firebase's own handler on an
-already-authorized domain).
-
-It becomes a real constraint the moment either of those changes. If social
-sign-in or a branded password-reset continue URL is ever added, it has to
-run on the apex, not on a tenant subdomain.
-
-To inspect or change the list without the console:
-`GET`/`PATCH https://identitytoolkit.googleapis.com/admin/v2/projects/<id>/config`
-with `updateMask=authorizedDomains`, authenticated with the admin service
-account.
 
 ## Known gaps
 

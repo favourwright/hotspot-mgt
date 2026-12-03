@@ -6,7 +6,6 @@ import { CircleCheck, Loader2 } from "lucide-react";
 import { Button } from "@/components/system/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAuth } from "@/providers/auth-provider";
 /** A bank as /api/onboarding/banks lists it: Knomad Pay's (Monnify's) list. */
 interface BankOption {
   name: string;
@@ -72,7 +71,6 @@ export function Step3BankDetails({
     };
   }, [setError]);
 
-  const { user } = useAuth();
 
   const handleVerifyAccount = async () => {
     if (!state.bankCode || state.accountNumber.length !== 10) return;
@@ -81,13 +79,11 @@ export function Step3BankDetails({
     setError(null);
 
     try {
-      const token = await user?.getIdToken();
 
       const response = await fetch("/api/onboarding/verify-account", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           accountNumber: state.accountNumber,

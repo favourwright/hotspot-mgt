@@ -32,7 +32,6 @@ import {
 } from "@/components/ui/dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 
 type SwitchMap = Record<string, EmailSwitch>
 
@@ -94,13 +93,10 @@ export function EmailsClient({
   const renderEmail = async (email: EmailDefinition, send: boolean) => {
     setBusyKey(email.key)
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
       const response = await fetch("/api/superadmin/emails/preview", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ key: email.key, send }),
       })
@@ -156,8 +152,6 @@ export function EmailsClient({
     setError("")
 
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
 
       // Only the rows that actually changed - a full map would overwrite a
       // switch another superadmin flipped while this page was open.
@@ -180,7 +174,6 @@ export function EmailsClient({
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           ...(dirty.size > 0 ? { switches: payload } : {}),

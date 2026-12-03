@@ -2,10 +2,8 @@
 
 import { useErrorState } from "@/components/system/use-error-state";
 import { useState } from "react";
-import { sendPasswordResetEmail } from "@firebase/auth";
 import { ArrowLeft, MailCheck } from "lucide-react";
 
-import { auth } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,41 +24,15 @@ export function ForgotPasswordForm({
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
 
-  // Only reached when our route could not be used at all. Same behaviour as
-  // before the route existed, including the enumeration rule below.
-  const firebaseFallback = async () => {
-    if (!auth) {
-      setError("Authentication not initialized");
-      return;
-    }
-    try {
-      await sendPasswordResetEmail(auth, email);
-      setSent(true);
-    } catch (err: unknown) {
-      const code = (err as { code?: string }).code;
-      if (code === "auth/invalid-email") {
-        setError("That doesn't look like a valid email address.");
-      } else if (code === "auth/too-many-requests") {
-        setError("Too many attempts. Wait a few minutes and try again.");
-      } else {
-        // Anything else -- including `auth/user-not-found` -- reports
-        // success. Telling a stranger whether an address has an account
-        // here turns this form into an account-enumeration oracle.
-        console.error("Password reset error:", err);
-        setSent(true);
-      }
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setLoading(true);
 
     try {
-      // Ours first: our email, our landing page. The route answers the same
-      // whether or not the address has an account, and falls back to
-      // Firebase's own email itself when ours cannot go.
+      // The route answers the same whether or not the address has an
+      // account: telling a stranger which addresses are registered here
+      // would make this form an account-enumeration oracle.
       const response = await fetch("/api/auth/password-reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -71,19 +43,11 @@ export function ForgotPasswordForm({
         setSent(true);
         return;
       }
-      if (response.status === 400 || response.status === 429) {
-        const data = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setError(data?.error ?? "Couldn't send reset link");
-        return;
-      }
-      // Any other status means the route itself broke, so fall through to
-      // the browser's own Firebase call, which is how this always worked.
-      throw new Error(`password-reset route responded ${response.status}`);
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      setError(data?.error ?? "Couldn't send reset link. Please try again.");
     } catch (routeError) {
-      console.error("Password reset route failed, using Firebase:", routeError);
-      await firebaseFallback();
+      console.error("Password reset failed:", routeError);
+      setError("We couldn't reach the server. Check your connection and try again.");
     } finally {
       setLoading(false);
     }

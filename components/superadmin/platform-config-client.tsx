@@ -16,7 +16,6 @@ import { Button } from "@/components/system/button"
 import { PageHeader } from "@/components/system/page-header"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 import { formatDate } from "@/lib/utils"
 
 const koboToNaira = (kobo: number) => String(kobo / 100)
@@ -62,14 +61,11 @@ export function PlatformConfigClient({
     setError("")
 
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
 
       const response = await fetch("/api/platform/config", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           feeBearer: config.feeBearer,

@@ -70,6 +70,78 @@ export const users = app.table(
   (t) => [index().on(t.email), index().on(t.tenantId)],
 );
 
+/* -------------------------------------------------------- Better Auth */
+// The login itself (lib/auth.ts). Property names are what Better Auth expects.
+// `users` above stays the profile (role, tenant) and is independent of these:
+// no foreign key, so a profile copied from Firestore never depends on its
+// login having been imported. auth_user.id is the account's uid, kept from
+// Firebase for every imported account.
+
+const updatedAt = () => ts().notNull().defaultNow().$onUpdate(() => new Date());
+
+export const authUser = app.table("auth_user", {
+  id: text().primaryKey(),
+  name: text().notNull().default(""),
+  email: text().notNull().unique(),
+  emailVerified: boolean().notNull().default(false),
+  image: text(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const authSession = app.table(
+  "auth_session",
+  {
+    id: text().primaryKey(),
+    expiresAt: ts().notNull(),
+    token: text().notNull().unique(),
+    ipAddress: text(),
+    userAgent: text(),
+    userId: text()
+      .notNull()
+      .references(() => authUser.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.userId)],
+);
+
+export const authAccount = app.table(
+  "auth_account",
+  {
+    id: text().primaryKey(),
+    accountId: text().notNull(),
+    providerId: text().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => authUser.id, { onDelete: "cascade" }),
+    accessToken: text(),
+    refreshToken: text(),
+    idToken: text(),
+    accessTokenExpiresAt: ts(),
+    refreshTokenExpiresAt: ts(),
+    scope: text(),
+    /** Better Auth's own hash, or `firebase$...` until that account next signs in (lib/firebase-scrypt.ts). */
+    password: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.userId)],
+);
+
+export const authVerification = app.table(
+  "auth_verification",
+  {
+    id: text().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: ts().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index().on(t.identifier)],
+);
+
 export const tenants = app.table(
   "tenants",
   {

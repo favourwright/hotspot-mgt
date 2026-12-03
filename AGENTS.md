@@ -78,7 +78,7 @@ it** - several steps exist because skipping them caused a real outage, and the
 runbook is the only place that says which.
 
 Open it when you are: deploying; changing an env var; adding or changing a
-Firestore query, an addon price, a cron job, or a Firebase auth email; editing
+Firestore query, an addon price, a cron job, or a login secret; editing
 `vps/wg-manager/app.py`; or touching the domain, DNS or TLS. If none of those
 apply, you do not need it.
 
@@ -96,7 +96,7 @@ broken, so they stay here rather than in the runbook.
 - A deploy isn't "done" until `BUILD_ID` matches and the external curl checks in step 4 all return `200`.
 - Never price an addon without grandfathering existing users first (step 5b) - it is an outage, not a config change.
 - A new cron job is not scheduled by deploying it - the user has to add it on cron-job.org (step 5c).
-- Never point Firebase's action URL at `/auth/action` before that page is deployed and reachable (step 5d) - it breaks password reset for everyone, silently.
+- Never deploy Better Auth without `BETTER_AUTH_SECRET` and the `FIREBASE_HASH_*` values on the VPS first (step 5d) - without them nobody signs in.
 
 
 be concise with responses

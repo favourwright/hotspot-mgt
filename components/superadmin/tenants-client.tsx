@@ -48,7 +48,6 @@ import {
   Search,
   Wallet,
 } from "lucide-react"
-import { auth } from "@/lib/firebase"
 import { tenantUrl } from "@/lib/tenant-url";
 import { formatDay } from "@/lib/utils"
 import { TenantBillingDialog } from "./tenant-billing-dialog"
@@ -103,14 +102,11 @@ export function TenantsClient({ initialTenants }: TenantsClientProps) {
   ) => {
     setLoadingId(tenantId)
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
 
       const response = await fetch(`/api/superadmin/tenants/${tenantId}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ status }),
       })

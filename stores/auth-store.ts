@@ -1,36 +1,37 @@
 import { create } from "zustand";
-import { User } from "@firebase/auth";
-import type { TenantSummary } from "@/lib/account-client";
+import type { AccountSummary, SessionUser, TenantSummary } from "@/lib/account-client";
 
+/**
+ * Who is signed in, for the UI only. Filled from /api/auth/me
+ * (lib/session-client.ts). The server never trusts any of it: every page and
+ * API route checks the session cookie itself.
+ */
 interface AuthState {
-  // Existing - unchanged
-  user: User | null;
+  user: SessionUser | null;
   userRole: "superadmin" | "owner" | "customer" | null;
   loading: boolean;
-  // New - tenant context
   tenant: TenantSummary | null;
   tenantId: string | null;
-  // Existing actions - unchanged
-  setUser: (user: User | null) => void;
-  setUserRole: (role: "superadmin" | "owner" | "customer" | null) => void;
+  setAccount: (account: AccountSummary | null) => void;
   setLoading: (loading: boolean) => void;
   reset: () => void;
-  // New actions
   setTenant: (tenant: TenantSummary | null) => void;
   setTenantId: (tenantId: string | null) => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
-  // Existing state
   user: null,
   userRole: null,
   loading: true,
-  // New state
   tenant: null,
   tenantId: null,
-  // Existing actions
-  setUser: (user) => set({ user }),
-  setUserRole: (userRole) => set({ userRole }),
+  setAccount: (account) =>
+    set({
+      user: account?.user ?? null,
+      userRole: account?.role ?? null,
+      tenantId: account?.role === "owner" ? account.tenantId : null,
+      tenant: account?.role === "owner" ? account.tenant : null,
+    }),
   setLoading: (loading) => set({ loading }),
   reset: () =>
     set({
@@ -40,7 +41,6 @@ export const useAuthStore = create<AuthState>((set) => ({
       tenant: null,
       tenantId: null,
     }),
-  // New actions
   setTenant: (tenant) => set({ tenant }),
   setTenantId: (tenantId) => set({ tenantId }),
 }));

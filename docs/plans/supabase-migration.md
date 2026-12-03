@@ -242,7 +242,8 @@ Progress (branch `supabase-migration`):
 | Money paths (phase 4) | Ported as one group: voucher fulfilment and its ledger, payment reviews, the voucher retry, customer seats, holds and the overflow month tallies, the overflow notice, statement and admin view, customer-limit notices, pending purchases, purchase eligibility, voucher generation (batches, the code index as `generated_codes` rows, usage, credits and their ledger), billing charges, plan change apply, the billing and addon checkout routes, and create-tenant (tenant, waiver, terms log, signup charge and owner upgrade in one transaction; UNIQUE on slug and owner replaces the marker documents). Migrations 0006 to 0011 add the fields the code wrote and no copied document had, reshape `credit_ledger` (`meter`, `by`, `source`), and let a pending signup charge have no tenant. On staging: test:capacity-race-sql 23/23 (now with batches across a router and one signup per slug), test:seat-race 28/28, revenue:reconcile 303 of 303, overflow:reconcile clean. On PGlite: test:overflow-live 39, test:plan-change-apply 47, test:billing-review 25, test:customer-limit 36. The Firestore `createWithinCapacity` is gone and the Sql one has its name |
 | Money scripts | revenue:refund, revenue:reconcile, overflow:reconcile, knomad-pay:payees and addons:seed take `--target`. test:capacity-race (emulator) is deleted |
 | Cron jobs | Ported: all seven, with lib/plan-map.ts. Notice stamps that were never on a copied document got columns (0012: the waiver and paid-period emails). Voucher-expiry closes out every stale voucher in one statement instead of 300 a tick. The purge deletes everything past `deleteAt` instead of 100 per table. The reap cursor and retry list live in the `cron_state` row `voucher-reap`, retry paths kept in Firestore form so a copied list still reads. test:cron-jobs on PGlite: 26/26 |
-| Still on Firestore | The Firestore parsers left in lib/firestore-helpers.ts, test:signup (Auth emulator, goes with phase 7), and one-off backfill and audit scripts |
+| Auth (phase 7) | Built: Better Auth on Drizzle (lib/auth.ts, migration 0013: `auth_user`, `auth_session`, `auth_account`, `auth_verification`, RLS on). Our own routes call `auth().api`; the handler is not mounted. Sign-in, signup, sign-out, `/api/auth/me`, and our own single-use link tokens (lib/auth-tokens.ts) for verification, email change and reset. Role and tenant read from `users` per request; custom claims, the bootstrap exchange, the hint cookie and session reconcile are deleted. No Firebase SDK in the browser (the bundle check fails on it). Firebase hashes verify once with lib/firebase-scrypt.ts and are replaced; old Firebase session cookies are read until they expire. scripts/auth-import.mts loads `firebase auth:export`. test:signup on PGlite 44/44, test:firebase-scrypt 3/3, a live signup, sign-in and sign-out against staging. audit:security reads Postgres. Not yet: the import rehearsed with real hashes, /security-review |
+| Still on Firestore | The Firestore parsers left in lib/firestore-helpers.ts, and one-off backfill scripts |
 
 Rules the port follows:
 - **Module by module** (decided 2026-12-03). Each module moves wholly to
@@ -291,10 +292,8 @@ session, run parity against that copy, never reread whole collections from
 Firestore, and count a script's reads before running it. The cutover copy
 is one pass (about 2,400 reads), taken after a reset.
 
-Tests still on the Firestore emulator: test:signup only (it drives the
-Auth emulator, and is rewritten with Better Auth in phase 7). Every other
-database test runs on PGlite, or on staging under throwaway ids when it
-needs real concurrent connections.
+No test uses a Firebase emulator any more. Database tests run on PGlite, or
+on staging under throwaway ids when they need real concurrent connections.
 
 Known failure, not from this work: test:overflow-classify fails one copy
 check ("card line: says the limit and the rate") on `main` as well.
@@ -375,8 +374,12 @@ After 30 days without a rollback:
 
 ### Phase 7: move auth off Firebase, then close the project
 
-Decided 2026-12-03. Its own cutover, after phase 5 has run cleanly; never in
-the same window as the database.
+Decided 2026-12-03. Changed the same day: built before the database cutover
+and shipped in the same window, so one end-to-end test covers both (the user
+wants to test once). Failures stay isolable because Firebase remains the
+fallback for 30 days: old hashes verify at sign-in and old session cookies
+are still read until they expire (5 days), and the project is not deleted
+until that window closes.
 
 **What there is:** email and password only (no Google, phone or link
 sign-in), 157 users, about 20 files: 8 in the browser on `@firebase/auth`,
@@ -403,12 +406,15 @@ makes the links.
    verified once, at the user's next sign-in, with Firebase's modified
    scrypt, then replaced with Better Auth's own. The hash key is a secret:
    never printed, never committed.
-3. **Nobody signed out.** For a transition window (30 days), a request
-   carrying a valid Firebase session cookie is verified with
-   `firebase-admin` once and exchanged for a new session.
+3. **Nobody signed out.** A request carrying a valid Firebase session
+   cookie is verified with `firebase-admin` (Auth, not Firestore) and
+   accepted read-only until it expires, at most 5 days. Built that way
+   instead of exchanging it for a new session: it needs no write, and the
+   next sign-in replaces it anyway.
 4. Verification, password reset and email change: our own single-use
-   tokens, sent by the emails that exist today. `/auth/action` keeps
-   answering old Firebase links until they have expired.
+   tokens, sent by the emails that exist today. An old Firebase link reads
+   as expired (a reset lasts an hour anyway). The old address gets
+   `account.email_changed` in place of Firebase's undo mail.
 5. Remove `@firebase/app` and `@firebase/auth` from the browser, and the
    session bootstrap (`/api/auth/bootstrap`): a cookie on the parent domain
    is enough once nothing lives in the browser's IndexedDB.

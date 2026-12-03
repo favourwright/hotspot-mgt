@@ -75,12 +75,10 @@ export function CheckoutDialog({ open, onOpenChange, plan, locationName, tenantS
       // and starts the charge at Knomad Pay. The checkout below can only pay
       // that charge, so nothing in this browser decides the price, the
       // split or whose sale it is. See app/api/purchase/initiate/route.ts.
-      const token = await user.getIdToken();
       const response = await fetch("/api/purchase/initiate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           tenantSlug,

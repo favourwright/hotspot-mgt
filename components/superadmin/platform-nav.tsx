@@ -44,7 +44,6 @@ export function SuperAdminNav() {
       items={items}
       overflow={overflow}
       user={{
-        name: user?.displayName,
         email: user?.email,
         avatarUrl: getAvatarUrl(user?.uid),
       }}

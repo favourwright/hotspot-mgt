@@ -161,40 +161,6 @@ out when a customer fails to buy. The two warnings before it
 (`owner.plan_fee_ending`, `owner.plan_fee_due`) are already on, but they both
 promise a deadline that then passes in silence.
 
-## Google will not let us brand the auth email landing page
-
-*Confirmed 2026-10-14. Blocked on Google, not on us. Mostly worked around
-2026-11-27: every link we send is rewritten onto `/auth/action` by
-`lib/action-link.ts`, so this now affects only mail Firebase sends itself (the
-`recoverEmail` undo link, and the password-reset fallback).*
-
-`/auth/action` is built, deployed and returning 200, but the project setting
-that would send links to it is refused:
-
-```
-EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED   (400 INVALID_ARGUMENT)
-```
-
-Every candidate cause was checked and cleared: `ogawifi.online` is an
-authorized domain, the page is live, and the credential can write the field -
-a no-op PATCH of the identical value succeeds, and only a real change is
-rejected. The Firebase console calls the same API and fails the same way,
-reporting "An error occurred updating action URL".
-
-**Nothing is broken and nothing is waiting on this.** Links land on Firebase's
-own handler, which verifies emails, completes changes and resets passwords
-exactly as before. The only loss is that one page is not ours.
-
-Retry any time with:
-
-```bash
-npm run auth:action-url -- --set custom
-```
-
-If it ever needs escalating, other projects report the same refusal on the
-same field with no public resolution, so it is a Firebase support case rather
-than something to debug here.
-
 ## The digest's "yesterday" is an hour out of phase with WAT
 
 *Confirmed 2026-10-13.*
