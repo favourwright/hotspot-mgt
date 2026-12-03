@@ -1143,6 +1143,26 @@ const DEFS: Def[] = [
     ],
   },
   {
+    key: "platform.billing_payment",
+    subject: "{{business_name}} paid {{amount}}: {{item}}",
+    preheader: "A tenant's payment to the platform was applied.",
+    heading: "A tenant paid the platform",
+    lead: `${EM("business_name")} paid {{amount}} for ${EM("item")}, and it has been applied.`,
+    blocks: [
+      {
+        kind: "rows",
+        title: "The payment",
+        rows: [
+          ["Reference", "{{reference}}"],
+          ["Amount", "{{amount}}"],
+          ["For", "{{item}}"],
+          ["Detail", "{{detail}}"],
+        ],
+      },
+    ],
+    button: { label: "Open the business", url: "{{tenant_admin_url}}" },
+  },
+  {
     key: "platform.payment_start_failing",
     subject: "Payments are failing to start",
     preheader: "The payment provider is not answering. Buyers are being turned away.",
