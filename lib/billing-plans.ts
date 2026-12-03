@@ -1,5 +1,5 @@
 import { asc, count, eq } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { db, type Tx } from "@/lib/db";
 import { billingPlans, tenants } from "@/lib/db-schema";
 import { newId, parseRow } from "@/lib/db-rows";
 import {
@@ -73,8 +73,8 @@ function parseBillingPlanRow(row: typeof billingPlans.$inferSelect): BillingPlan
 }
 
 /** The plan with this id, or null; uncached. */
-async function readBillingPlan(id: string): Promise<BillingPlan | null> {
-  const [row] = await db().select().from(billingPlans).where(eq(billingPlans.id, id));
+async function readBillingPlan(id: string, q: Tx | ReturnType<typeof db> = db()): Promise<BillingPlan | null> {
+  const [row] = await q.select().from(billingPlans).where(eq(billingPlans.id, id));
   return row ? parseBillingPlanRow(row) : null;
 }
 
@@ -118,10 +118,16 @@ export async function resolveFeeBearer(
   return plan?.feeBearer ?? platformConfig.feeBearer;
 }
 
+/**
+ * Inside a transaction, pass it as `tx`: a cache miss then reads on that
+ * connection instead of waiting for another from the pool, which a full pool
+ * of such transactions would never get.
+ */
 export async function getBillingPlanById(
-  id: string
+  id: string,
+  tx?: Tx
 ): Promise<BillingPlan | null> {
-  return planCache.get(id, () => readBillingPlan(id));
+  return planCache.get(id, () => readBillingPlan(id, tx));
 }
 
 /**

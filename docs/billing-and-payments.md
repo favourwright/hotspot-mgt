@@ -367,7 +367,7 @@ how this app uses it. Where they disagree about the gateway itself, the gateway'
   payment**: one that already happened is never undone over a downstream inconsistency.
 - **No payee, no sale.** A tenant's payee (a Monnify sub-account at Knomad Pay) is made
   from their bank details at signup, or by `payment-reconcile`, or by
-  `npm run knomad-pay:payees` (a dry run unless `--apply`). Until it exists, checkout
+  `npm run knomad-pay:payees -- --target production` (a dry run unless `--apply`). Until it exists, checkout
   refuses their sales: without a split the tenant's share would land in Knomad's account,
   and Knomad does not hold its tenants' money.
 - **Changing the payout account** (Settings, "Payout account"): the new account is named
@@ -843,7 +843,7 @@ and `overflow:reconcile` agree for a sale that straddles Lagos midnight; the sta
 names the rates the month recorded, not today's terms. The notice, the monthly statement
 (`owner.overflow_statement`, from the daily `plan-fee-due` cron for last month, claimed by
 `statementSentAt`), the settings card and `/superadmin/overflow` read the tally, never a
-month of payments. `npm run overflow:reconcile` checks payments, ledger and tally agree.
+month of payments. `npm run overflow:reconcile -- --target production` checks payments, ledger and tally agree.
 Transactions mark overflow sales "Beyond limit".
 
 **Rates.** A plan's `overflowFeePercent` (null: a hard cap) is refused below the highest
@@ -876,8 +876,8 @@ monthly statement must be a formal invoice. Ask an accountant.
 **Rolling it out** is a sequence of switches after one deploy: `docs/deploy-runbook.md`,
 "Overflow billing rollout".
 
-`npm run test:overflow-classify`; on the emulator `npm run test:seat-race`,
-`npm run test:overflow-live`, `npm run test:plan-change-apply`.
+`npm run test:overflow-classify`; on PGlite `npm run test:overflow-live` and
+`npm run test:plan-change-apply`; on staging `npm run test:seat-race -- --target staging`.
 
 ### No cancelling
 

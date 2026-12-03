@@ -4,7 +4,7 @@ import { count, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { locations, routers } from "@/lib/db-schema";
 import { readTenantRow } from "@/lib/tenant-row";
-import type { CapacityCheckSql } from "@/lib/tenant-capacity";
+import type { CapacityCheck } from "@/lib/tenant-capacity";
 import {
   isAtPlanLimit,
   planLimitMessage,
@@ -21,7 +21,7 @@ const COUNTED_TABLE: Record<PlanResourceLimit, typeof routers | typeof locations
  * (lib/plan-usage.ts) counts through this too, so the number an owner is
  * shown is the one a create is refused on.
  */
-export function planLimitCounted(tenantId: string, limit: PlanResourceLimit): CapacityCheckSql["counted"] {
+export function planLimitCounted(tenantId: string, limit: PlanResourceLimit): CapacityCheck["counted"] {
   const table = COUNTED_TABLE[limit];
   return { table, where: eq(table.tenantId, tenantId) };
 }
@@ -37,7 +37,7 @@ export async function countPlanResource(tenantId: string, limit: PlanResourceLim
 export async function planLimitCheck(
   tenantId: string,
   limit: PlanResourceLimit
-): Promise<CapacityCheckSql> {
+): Promise<CapacityCheck> {
   const planId = (await readTenantRow(tenantId))?.planId;
   // A missing plan does not block anything, the same as `maxCustomers`.
   const plan = planId ? await getBillingPlanById(planId) : null;

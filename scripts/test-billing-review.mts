@@ -2,34 +2,21 @@
  * A billing payment that cleared and cannot be applied is held for a person, as a voucher
  * sale's is: the record turns `held`, one `paymentReviews` document is written, and
  * nothing tries it again. A person can only refund it, and then nothing ever applies it.
- * Runs against the Firestore emulator, because the hold is a transaction.
+ * Runs on PGlite (scripts/test-db.mts).
  *
  *   npm run test:billing-review
  */
-import { generateKeyPairSync } from "node:crypto";
 import type { Charge, KnomadPayClient } from "@favourwright/knomad-pay-client";
+import { startTestDb } from "./test-db.mjs";
 
-if (!process.env.FIRESTORE_EMULATOR_HOST) {
-  console.error("Refusing to run: FIRESTORE_EMULATOR_HOST is not set. Use `npm run test:billing-review`.");
-  process.exit(1);
-}
-
-process.env.FIREBASE_ADMIN_PROJECT_ID = "demo-billing-review";
-process.env.FIREBASE_ADMIN_CLIENT_EMAIL = "test@demo-billing-review.iam.gserviceaccount.com";
-process.env.FIREBASE_ADMIN_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
 // No email leaves a test.
 delete process.env.MAILTRAP_API_TOKEN;
 delete process.env.MAILTRAP_SENDER_EMAIL;
+await startTestDb();
 
-await fetch(
-  `http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-billing-review/databases/(default)/documents`,
-  { method: "DELETE" }
-);
-
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS } = await import("../lib/firebase-collections");
+const { eq } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { billingCharges, paymentReviews } = await import("../lib/db-schema");
 const { setKnomadPayClient } = await import("../lib/knomad-pay");
 const { confirmBillingCharge, prepareSignupClaim } = await import("../lib/billing-charges");
 const { fulfilReviewedPayment, markReviewRefunded, listPaymentReviews, ReviewError } = await import("../lib/payment-reviews");
@@ -77,8 +64,9 @@ setKnomadPayClient({
 } as unknown as KnomadPayClient);
 
 async function seed(reference: string, fields: Record<string, unknown>) {
-  await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc(reference).set({
+  await db().insert(billingCharges).values({
     reference,
+    gateway: "knomadpay",
     kind: "plan",
     tenantId: "t1",
     uid: "u1",
@@ -96,12 +84,12 @@ async function seed(reference: string, fields: Record<string, unknown>) {
     createdAt: new Date(),
     appliedAt: null,
     ...fields,
-  });
+  } as typeof billingCharges.$inferInsert);
 }
 const status = async (reference: string) =>
-  (await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc(reference).get()).data()?.status;
+  (await db().select().from(billingCharges).where(eq(billingCharges.reference, reference)))[0]?.status;
 const review = async (reference: string) =>
-  (await adminDb.collection(COLLECTIONS.PAYMENT_REVIEWS).doc(reference).get()).data();
+  (await db().select().from(paymentReviews).where(eq(paymentReviews.reference, reference)))[0];
 
 // 1. Each way a cleared payment can fail to apply is held, with its own kind.
 const cases: { reference: string; fields: Record<string, unknown>; paid: Partial<Charge>; kind: string }[] = [
@@ -128,7 +116,7 @@ check("asked again: still held", again.state === "held");
 check("asked again: the gateway is not asked", asked === before);
 check(
   "asked again: the one review stands",
-  (await review("bill_amount"))?.createdAt?.isEqual?.(firstReview?.createdAt) === true
+  (await review("bill_amount"))?.createdAt.getTime() === firstReview?.createdAt.getTime()
 );
 
 // 3. The superadmin list shows them as billing.

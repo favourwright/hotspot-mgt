@@ -300,7 +300,7 @@ One record per honoured voucher sale, written as the last step of fulfilment, so
   updatedAt,
 }
 ```
-One document per Lagos month, one entry per finished Lagos day. Derived, never a source of truth: each day is an aggregation of `payments`, `vouchers` and `platformRevenue`, written by the `sales-digest` cron for the two days before today and by `npm run stats:backfill` for anything older, and recomputing a day overwrites it with the same answer. The snapshot fields are the exception - what was true when the job ran, about 07:00 Lagos the morning after - and exist only for days the job ran on. Server-only by rule. Shapes in `lib/stats-rollup.ts`.
+One document per Lagos month, one entry per finished Lagos day. Derived, never a source of truth: each day is an aggregation of `payments`, `vouchers` and `platformRevenue`, written by the `sales-digest` cron for the two days before today and by `npm run stats:backfill -- --target production` for anything older, and recomputing a day overwrites it with the same answer. The snapshot fields are the exception - what was true when the job ran, about 07:00 Lagos the morning after - and exist only for days the job ran on. Server-only by rule. Shapes in `lib/stats-rollup.ts`.
 
 ### Fulfilment ledgers, pending purchases and payment reviews
 Three top-level collections, all server-only by rule:

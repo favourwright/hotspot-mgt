@@ -8,7 +8,9 @@
  *   await startTestDb();   // before importing anything that queries
  *
  * One connection, so it cannot show two transactions racing. Tests that need
- * that (test:capacity-race) run against staging instead, under throwaway ids.
+ * that (test:capacity-race-sql, test:seat-race) run against staging instead,
+ * under throwaway ids. It does show the opposite mistake: a query on `db()`
+ * inside a transaction hangs here, where a real pool would hide it until full.
  */
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";

@@ -13,7 +13,7 @@ import {
 } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { assertWithinPlanLimit, planLimitCheck } from "@/lib/plan-resource-limit-check";
-import { createWithinCapacitySql } from "@/lib/tenant-capacity";
+import { createWithinCapacity } from "@/lib/tenant-capacity";
 import { assertTunnelAddressOwned, readPeerForClaim, ROUTER_TEST_LIMIT } from "@/lib/wg-peers";
 import { rateLimit } from "@/lib/rate-limit";
 import { routerPasswordFields } from "@/lib/router-credentials";
@@ -140,7 +140,7 @@ export async function POST(request: NextRequest) {
     // peer ledger rather than the request: a tenant may only put a router on
     // a tunnel provisioned for them (lib/wg-peers.ts).
     let peer: Awaited<ReturnType<typeof readPeerForClaim>> | null = null;
-    await createWithinCapacitySql({
+    await createWithinCapacity({
       tenantId,
       resource: "routers",
       checks: [await planLimitCheck(tenantId, "maxRouters")],

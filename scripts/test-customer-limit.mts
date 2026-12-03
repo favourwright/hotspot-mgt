@@ -1,35 +1,22 @@
 /**
- * The customer limit against a real Firestore: who is turned away once a
+ * The customer limit against a real database: who is turned away once a
  * tenant is full, and which limit emails go out as it fills. The rules alone
  * are in test-customer-limit-notice.mts and test-active-customers.mts; this
  * shows the count query, the purchase check and the notice transaction doing
- * what those rules say. Runs against the emulator and refuses to run anywhere
- * else.
+ * what those rules say. Runs on PGlite (scripts/test-db.mts).
  *
  *   npm run test:customer-limit
  */
-import { generateKeyPairSync } from "node:crypto";
+import { startTestDb } from "./test-db.mjs";
 
-if (!process.env.FIRESTORE_EMULATOR_HOST) {
-  console.error("Refusing to run: FIRESTORE_EMULATOR_HOST is not set. Use `npm run test:customer-limit`.");
-  process.exit(1);
-}
+delete process.env.MAILTRAP_API_TOKEN;
+delete process.env.MAILTRAP_SENDER_EMAIL;
+await startTestDb();
 
-// Same throwaway credential as test-capacity-race.mts: lib/firebase-admin
-// needs one to initialise, and with the emulator host set it is never used.
-process.env.FIREBASE_ADMIN_PROJECT_ID = "demo-customer-limit";
-process.env.FIREBASE_ADMIN_CLIENT_EMAIL = "test@demo-customer-limit.iam.gserviceaccount.com";
-process.env.FIREBASE_ADMIN_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
-
-await fetch(
-  `http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-customer-limit/databases/(default)/documents`,
-  { method: "DELETE" }
-);
-
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS, TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
+const { eq } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { billingPlans, customers: customersTable, locations, routers, tenants } = await import("../lib/db-schema");
+const { readTenantFields } = await import("../lib/tenant-row");
 const { checkPurchaseEligibility } = await import("../lib/purchase-eligibility");
 const { getPlanUsage, getCustomerUsage, countTenantUsage } = await import("../lib/plan-usage");
 const { assertWithinPlanLimit } = await import("../lib/plan-resource-limit-check");
@@ -56,7 +43,8 @@ async function makeTenant(
   maxCustomers: number,
   other: { maxRouters?: number | null; maxLocations?: number | null } = {}
 ) {
-  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(`plan-${id}`).set({
+  await db().insert(billingPlans).values({
+    id: `plan-${id}`,
     name: "Growth",
     description: "",
     billingModel: "flat",
@@ -81,12 +69,18 @@ async function makeTenant(
     createdAt: now,
     updatedAt: now,
     archivedAt: null,
-  });
-  await adminDb.collection(COLLECTIONS.TENANTS).doc(id).set({
+  } as typeof billingPlans.$inferInsert);
+  await db().insert(tenants).values({
+    id,
     slug: id,
+    businessName: id,
+    ownerUid: `${id}-owner`,
+    ownerEmail: "owner@example.com",
     planId: `plan-${id}`,
     planName: "Growth",
     status: "active",
+    platformFeePercent: 0,
+    monthlyFee: 0,
     createdAt: now,
     nextBillingDate: null,
   });
@@ -94,14 +88,17 @@ async function makeTenant(
 }
 
 async function addCustomer(tenantId: string, uid: string, lastPurchaseAt: Date | null) {
-  await adminDb.collection(TENANT_COLLECTIONS.customers(tenantId)).doc(uid).set({
-    uid,
+  const values = {
     email: `${uid}@example.com`,
     totalVouchers: 1,
     totalSpent: 50000,
     joinedAt: lastPurchaseAt ?? daysAgo(400),
-    ...(lastPurchaseAt ? { lastPurchaseAt } : {}),
-  });
+    lastPurchaseAt,
+  };
+  await db()
+    .insert(customersTable)
+    .values({ tenantId, uid, ...values })
+    .onConflictDoUpdate({ target: [customersTable.tenantId, customersTable.uid], set: values });
 }
 
 /* ---------------------------------------------------- the refusal */
@@ -162,16 +159,16 @@ async function addCustomer(tenantId: string, uid: string, lastPurchaseAt: Date |
     sent.join(",")
   );
 
-  const notice = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenant.id).get()).data()?.customerLimitNotice;
+  const notice = (await readTenantFields(tenant.id))?.customerLimitNotice;
   check("the stamp records the level and the limit", notice?.level === "reached" && notice?.limit === 10);
-  check("and when it was sent", typeof notice?.sentAt?.toDate === "function");
+  check("and when it was sent", notice?.sentAt instanceof Date);
 
   // Five purchases age past 30 days: 7 of 10, below 80%.
   for (let i = 1; i <= 5; i++) await addCustomer(tenant.id, `c-${i}`, daysAgo(31));
   sent.length = 0;
   await checkCustomerLimitNotice(tenant.id, 10, spy);
-  const cleared = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenant.id).get()).data()?.customerLimitNotice;
-  check("dropping below 80% sends nothing and clears the stamp", sent.length === 0 && cleared === null, `${sent} ${JSON.stringify(cleared)}`);
+  const cleared = (await readTenantFields(tenant.id))?.customerLimitNotice;
+  check("dropping below 80% sends nothing and clears the stamp", sent.length === 0 && cleared === undefined, `${sent} ${JSON.stringify(cleared)}`);
 
   await addCustomer(tenant.id, "c-13", daysAgo(0));
   await checkCustomerLimitNotice(tenant.id, 10, spy);
@@ -180,8 +177,8 @@ async function addCustomer(tenantId: string, uid: string, lastPurchaseAt: Date |
   // An upgrade to 20: 8 of 20 is 40%, so the stamp clears.
   sent.length = 0;
   await checkCustomerLimitNotice(tenant.id, 20, spy);
-  const upgraded = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenant.id).get()).data()?.customerLimitNotice;
-  check("an upgrade that frees room clears the stamp", sent.length === 0 && upgraded === null);
+  const upgraded = (await readTenantFields(tenant.id))?.customerLimitNotice;
+  check("an upgrade that frees room clears the stamp", sent.length === 0 && upgraded === undefined);
 }
 {
   // Five sales landing together right at the crossing: one email between them.
@@ -199,15 +196,14 @@ async function addCustomer(tenantId: string, uid: string, lastPurchaseAt: Date |
 }
 
 /* ---------------------------------------------------- the reminder */
-const tenantDoc = (id: string) => adminDb.collection(COLLECTIONS.TENANTS).doc(id);
-const noticeOf = async (id: string) => (await tenantDoc(id).get()).data()?.customerLimitNotice;
+const setNotice = (id: string, customerLimitNotice: Record<string, unknown>) =>
+  db().update(tenants).set({ customerLimitNotice }).where(eq(tenants.id, id));
+const noticeOf = async (id: string) => (await readTenantFields(id))?.customerLimitNotice;
 {
   // Full since four days ago, told once. A refused newcomer brings the reminder.
   const tenant = await makeTenant("still", 3);
   for (let i = 0; i < 3; i++) await addCustomer(tenant.id, `c-${i}`, daysAgo(0));
-  await tenantDoc(tenant.id).update({
-    customerLimitNotice: { level: "reached", limit: 3, sentAt: daysAgo(4), reminded: false },
-  });
+  await setNotice(tenant.id, { level: "reached", limit: 3, sentAt: daysAgo(4), reminded: false });
   const sent: string[] = [];
   const spy = async (email: string, _count: number, _limit: number, since: Date | null) => {
     sent.push(`${email}:${since ? Math.round((now.getTime() - since.getTime()) / DAY) : "none"}`);
@@ -227,15 +223,13 @@ const noticeOf = async (id: string) => (await tenantDoc(id).get()).data()?.custo
   // Told two days ago: too soon, and the throttle keeps a second look away.
   const tenant = await makeTenant("soon", 3);
   for (let i = 0; i < 3; i++) await addCustomer(tenant.id, `c-${i}`, daysAgo(0));
-  await tenantDoc(tenant.id).update({
-    customerLimitNotice: { level: "reached", limit: 3, sentAt: daysAgo(2), reminded: false },
-  });
+  await setNotice(tenant.id, { level: "reached", limit: 3, sentAt: daysAgo(2), reminded: false });
   const sent: string[] = [];
   resetRefusalThrottle();
   await noteCustomerLimitRefusal(tenant.id, 3, 3, async (e) => void sent.push(e));
   check("no reminder before three days", sent.length === 0, sent.join(","));
 
-  await tenantDoc(tenant.id).update({ "customerLimitNotice.sentAt": daysAgo(5) });
+  await setNotice(tenant.id, { level: "reached", limit: 3, sentAt: daysAgo(5), reminded: false });
   await noteCustomerLimitRefusal(tenant.id, 3, 3, async (e) => void sent.push(e));
   check("a second refusal within the hour does not look again", sent.length === 0, sent.join(","));
   resetRefusalThrottle();
@@ -253,13 +247,11 @@ const noticeOf = async (id: string) => (await tenantDoc(id).get()).data()?.custo
 }
 {
   // The real refusal starts this without waiting on it. With no email
-  // switched on in the emulator nothing is delivered, but the stamp shows
+  // switched on in a test nothing is delivered, but the stamp shows
   // the check ran.
   const tenant = await makeTenant("wired", 2);
   for (let i = 0; i < 2; i++) await addCustomer(tenant.id, `c-${i}`, daysAgo(0));
-  await tenantDoc(tenant.id).update({
-    customerLimitNotice: { level: "reached", limit: 2, sentAt: daysAgo(4), reminded: false },
-  });
+  await setNotice(tenant.id, { level: "reached", limit: 2, sentAt: daysAgo(4), reminded: false });
   resetRefusalThrottle();
   const r = await checkPurchaseEligibility({ tenant, uid: "stranger" });
   let reminded = false;
@@ -278,10 +270,11 @@ const noticeOf = async (id: string) => (await tenantDoc(id).get()).data()?.custo
   const tenant = await makeTenant("panel", 4, { maxRouters: 2, maxLocations: null });
   for (let i = 0; i < 4; i++) await addCustomer(tenant.id, `c-${i}`, daysAgo(10 - i));
   await addCustomer(tenant.id, "lapsed", daysAgo(45));
-  const routers = adminDb.collection(TENANT_COLLECTIONS.routers(tenant.id));
-  await routers.doc("on").set({ name: "on", active: true });
-  await routers.doc("off").set({ name: "off", active: false });
-  await adminDb.collection(TENANT_COLLECTIONS.locations(tenant.id)).doc("l").set({ name: "l", active: true });
+  const router = (id: string, active: boolean) => ({
+    id, tenantId: tenant.id, name: id, connectionMethod: "direct", routerIp: "10.0.0.1", status: "online", active,
+  });
+  await db().insert(routers).values([router("on", true), router("off", false)] as Array<typeof routers.$inferInsert>);
+  await db().insert(locations).values({ id: "l", tenantId: tenant.id, name: "l", routerId: "on", active: true } as typeof locations.$inferInsert);
 
   const usage = await getPlanUsage(tenant.id, tenant.planId);
   const line = (key: string) => usage.lines.find((l) => l.key === key);

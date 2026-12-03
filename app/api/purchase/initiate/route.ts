@@ -37,7 +37,7 @@ import { resumeRefusal, type CheckoutFacts } from "@/lib/checkout-resume";
 import { parsePurchaseIntent } from "@/lib/voucher-renewal";
 import { rateLimit } from "@/lib/rate-limit";
 import { runPrePurchaseHook } from "@/lib/decision-hooks";
-import { chargedCommission, decideOverflow, seatHoldRef } from "@/lib/customer-seats";
+import { chargedCommission, decideOverflow, releaseSeatHold } from "@/lib/customer-seats";
 
 const initiateSchema = z.object({
   tenantSlug: z.string().min(1),
@@ -305,7 +305,7 @@ export async function POST(request: NextRequest) {
       // ages out with the rest. A seat held for it is given back now rather than
       // in half an hour, so it cannot push the next buyer beyond the limit.
       if (overflowDecision?.seat === "take") {
-        await seatHoldRef(tenant.id, purchaser.uid).delete().catch(() => undefined);
+        await releaseSeatHold(tenant.id, purchaser.uid).catch(() => undefined);
       }
       console.error(
         `[initiate] Knomad Pay charge failed for ${reference}: ${

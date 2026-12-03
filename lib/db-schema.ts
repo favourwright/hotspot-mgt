@@ -392,6 +392,9 @@ export const pendingPurchases = app.table(
     hookDecision: jsonb(),
     deviceIp: text(),
     deviceMac: text(),
+    /** Knomad Pay's answer to starting the charge was unclear (lib/pending-purchases.ts). */
+    startUnclearAt: ts(),
+    startUnclearCode: text(),
     expiresAt: ts().notNull(),
     deleteAt: ts().notNull(),
     createdAt: createdAt(),
@@ -450,7 +453,16 @@ export const paymentReviews = app.table(
     planId: text(),
     locationId: text(),
     deviceMac: text(),
+    /** `voucher`, or `billing` for a platform charge (lib/billing-charges.ts). */
+    purpose: text().notNull().default("voucher"),
+    billingKind: text(),
+    addonKey: text(),
+    credits: integer(),
     resolution: text(),
+    resolutionNote: text(),
+    resolvedBy: text(),
+    /** The voucher a "fulfil anyway" issued (lib/payment-reviews.ts). */
+    voucherId: text(),
     resolvedAt: ts(),
     createdAt: createdAt(),
   },
@@ -461,6 +473,8 @@ export const paymentReviews = app.table(
 export const reconcileSkips = app.table("reconcile_skips", {
   reference: text().primaryKey(),
   reason: text().notNull(),
+  note: text(),
+  createdBy: text(),
   createdAt: createdAt(),
 });
 
@@ -503,13 +517,17 @@ export const billingCharges = app.table(
   "billing_charges",
   {
     reference: text().primaryKey(),
-    tenantId: text().notNull(),
+    /** Null for a signup charge until the tenant it pays for is created. */
+    tenantId: text(),
     uid: text().notNull(),
     email: text().notNull(),
     kind: text().notNull(),
     status: text().notNull(),
     gateway: text().notNull(),
     planId: text(),
+    /** A plan change: the plan it was priced from, and the paid-through time it was quoted against. */
+    fromPlanId: text(),
+    quotedPaidThrough: ts(),
     addonKey: text(),
     credits: integer(),
     couponCode: text(),
@@ -538,6 +556,8 @@ export const platformRevenue = app.table(
     feeKobo: kobo().notNull(),
     occurredAt: ts().notNull(),
     recordedAt: ts().notNull().defaultNow(),
+    /** Why, for an entry a person made: a refund's reason. */
+    note: text(),
   },
   (t) => [index().on(t.tenantId, t.occurredAt), index().on(t.source, t.occurredAt)],
 );
@@ -689,12 +709,17 @@ export const creditLedger = app.table(
   {
     id: text().primaryKey(),
     tenantId: tenantRef(),
+    /** What the credits are for: only voucher generation so far (lib/voucher-generation.ts). */
+    meter: text().notNull(),
     delta: integer().notNull(),
     kind: text().notNull(),
     batchId: text(),
     note: text(),
-    byEmail: text(),
+    /** `{ uid, email }` of whoever caused it; uid null for a purchase. */
+    by: jsonb(),
     amountReceivedKobo: kobo(),
+    /** `{ kind, reference }` for credits bought online. */
+    source: jsonb(),
     createdAt: createdAt(),
   },
   (t) => [index().on(t.tenantId, t.createdAt)],

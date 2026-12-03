@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { db, type Tx } from "@/lib/db";
 import { tenants } from "@/lib/db-schema";
 import { reviveDates } from "@/lib/db-rows";
 
@@ -12,7 +12,8 @@ export async function readTenantRow(tenantId: string): Promise<TenantRow | null>
 }
 
 /**
- * Changes some of a tenant's fields and stamps updatedAt. Returns the slug
+ * Changes some of a tenant's fields and stamps updatedAt (now, unless the
+ * values carry their own). Returns the slug
  * (for invalidateTenant), or null when there is no such tenant, which is
  * what Firestore's update() threw on.
  */
@@ -22,7 +23,7 @@ export async function updateTenantRow(
 ): Promise<string | null> {
   const [row] = await db()
     .update(tenants)
-    .set({ ...values, updatedAt: new Date() })
+    .set({ updatedAt: new Date(), ...values })
     .where(eq(tenants.id, tenantId))
     .returning({ slug: tenants.slug });
   return row?.slug ?? null;
@@ -36,8 +37,34 @@ export async function updateTenantRow(
  */
 export async function readTenantFields(
   tenantId: string
-): Promise<Record<string, any> | undefined> { // eslint-disable-line @typescript-eslint/no-explicit-any
+): Promise<TenantFields | undefined> {
   const row = await readTenantRow(tenantId);
-  if (!row) return undefined;
+  return row ? asTenantFields(row) : undefined;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type TenantFields = Record<string, any>;
+
+function asTenantFields(row: TenantRow): TenantFields {
   return Object.fromEntries(Object.entries(reviveDates("tenants", row)).filter(([, v]) => v !== null));
+}
+
+/**
+ * The same, read inside a transaction and locked until it ends: the
+ * Postgres form of reading the tenant document in a Firestore transaction,
+ * so two writers of one tenant go one after the other instead of the second
+ * retrying.
+ */
+export async function lockTenantFields(tx: Tx, tenantId: string): Promise<TenantFields | undefined> {
+  const [row] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for("update");
+  return row ? asTenantFields(row) : undefined;
+}
+
+/** Changes some of a tenant's fields inside a transaction. Stamps nothing. */
+export async function setTenantFields(
+  tx: Tx,
+  tenantId: string,
+  values: Partial<Omit<TenantRow, "id" | "createdAt">>
+): Promise<void> {
+  await tx.update(tenants).set(values).where(eq(tenants.id, tenantId));
 }

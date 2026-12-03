@@ -34,8 +34,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantFields } from "@/lib/tenant-row";
 import { verifyOwnerWithTenant, handleAuthError } from "@/lib/auth-helpers";
 import {
   getAllBillingPlans,
@@ -136,11 +135,7 @@ export async function GET(request: NextRequest) {
     const now = new Date();
     const state = await getPlanFeeState(tenantId, now);
 
-    const tenantDoc = await adminDb
-      .collection(COLLECTIONS.TENANTS)
-      .doc(tenantId)
-      .get();
-    const tenant = tenantDoc.data();
+    const tenant = await readTenantFields(tenantId);
     if (!tenant || !state) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
@@ -217,8 +212,7 @@ export async function PATCH(request: NextRequest) {
     const now = new Date();
     const state = await getPlanFeeState(tenantId, now);
 
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const tenant = (await tenantRef.get()).data();
+    const tenant = await readTenantFields(tenantId);
     if (!tenant || !state) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },

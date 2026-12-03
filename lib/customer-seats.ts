@@ -28,9 +28,9 @@
  * (lib/tenant-capacity.ts), so the last seat goes to exactly one buyer.
  */
 
-import { FieldValue } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, count, eq, gt, gte, sql } from "drizzle-orm";
+import { db, type Tx } from "@/lib/db";
+import { customers, overflowMonths, seatHolds } from "@/lib/db-schema";
 import { activeCustomerWindowStart } from "@/lib/active-customers";
 import { createWithinCapacity } from "@/lib/tenant-capacity";
 import { getPlatformConfig } from "@/lib/platform-config";
@@ -78,34 +78,64 @@ export interface OverflowDecision {
   failed: boolean;
 }
 
-function toDate(value: unknown): Date | null {
-  if (value instanceof Date) return value;
-  if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
-    return (value as { toDate(): Date }).toDate();
-  }
-  return null;
-}
 
 /** Live seats, and live holds. Both are what the limit is measured against. */
-function seatQueries(tenantId: string, now: Date) {
-  return {
-    seats: adminDb
-      .collection(TENANT_COLLECTIONS.customers(tenantId))
-      .where("seatHeld", "==", true)
-      .where("lastPurchaseAt", ">=", activeCustomerWindowStart(now)),
-    holds: adminDb.collection(TENANT_COLLECTIONS.seatHolds(tenantId)).where("expiresAt", ">", now),
-  };
+/** Seats held by customers in the active window, plus checkouts still holding one. */
+async function seatsTakenIn(q: Tx | ReturnType<typeof db>, tenantId: string, now: Date): Promise<number> {
+  const [[seats], [holds]] = await Promise.all([
+    q
+      .select({ n: count() })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.tenantId, tenantId),
+          eq(customers.seatHeld, true),
+          gte(customers.lastPurchaseAt, activeCustomerWindowStart(now))
+        )
+      ),
+    q
+      .select({ n: count() })
+      .from(seatHolds)
+      .where(and(eq(seatHolds.tenantId, tenantId), gt(seatHolds.expiresAt, now))),
+  ]);
+  return seats.n + holds.n;
 }
 
 /** How many seats are taken: live seats plus live holds. */
 export async function countSeatsTaken(tenantId: string, now: Date = new Date()): Promise<number> {
-  const { seats, holds } = seatQueries(tenantId, now);
-  const [s, h] = await Promise.all([seats.count().get(), holds.count().get()]);
-  return s.data().count + h.data().count;
+  return seatsTakenIn(db(), tenantId, now);
 }
 
-export function seatHoldRef(tenantId: string, uid: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.seatHolds(tenantId)).doc(uid);
+/** When a buyer's checkout hold runs out, or null when they have none. */
+export async function readSeatHold(tenantId: string, uid: string): Promise<Date | null> {
+  const [row] = await db()
+    .select({ expiresAt: seatHolds.expiresAt })
+    .from(seatHolds)
+    .where(and(eq(seatHolds.tenantId, tenantId), eq(seatHolds.uid, uid)));
+  return row?.expiresAt ?? null;
+}
+
+/** Holds a seat for a buyer's checkout, replacing any hold they had. */
+export async function writeSeatHold(
+  q: Tx | ReturnType<typeof db>,
+  hold: { tenantId: string; uid: string; expiresAt: Date; createdAt: Date }
+): Promise<void> {
+  await q
+    .insert(seatHolds)
+    .values(hold)
+    .onConflictDoUpdate({
+      target: [seatHolds.tenantId, seatHolds.uid],
+      set: { expiresAt: hold.expiresAt, createdAt: hold.createdAt },
+    });
+}
+
+/** Lets a buyer's hold go: paid (the customer row holds the seat now) or abandoned. */
+export async function releaseSeatHold(
+  tenantId: string,
+  uid: string,
+  q: Tx | ReturnType<typeof db> = db()
+): Promise<void> {
+  await q.delete(seatHolds).where(and(eq(seatHolds.tenantId, tenantId), eq(seatHolds.uid, uid)));
 }
 
 /**
@@ -211,19 +241,17 @@ export async function decideOverflow(input: {
     }
 
     // A second checkout by a buyer whose first is still open keeps that hold.
-    const holdRef = seatHoldRef(input.tenantId, input.uid);
-    const existing = await holdRef.get();
-    const heldUntil = toDate(existing.data()?.expiresAt);
+    const heldUntil = await readSeatHold(input.tenantId, input.uid);
     if (heldUntil && heldUntil.getTime() > now.getTime()) {
       return result(classifySale({ ...rules, buyerHasSeat: true, seatsTaken: 0 }), null);
     }
 
-    const hold = { uid: input.uid, expiresAt: new Date(now.getTime() + SEAT_HOLD_MS), createdAt: now };
+    const hold = { tenantId: input.tenantId, uid: input.uid, expiresAt: new Date(now.getTime() + SEAT_HOLD_MS), createdAt: now };
     const counted = await countSeatsTaken(input.tenantId, now);
 
     if (!needsSeatLock(counted, limit)) {
       const c = classifySale({ ...rules, buyerHasSeat: false, seatsTaken: counted });
-      if (c.seat === "take") await holdRef.set(hold);
+      if (c.seat === "take") await writeSeatHold(db(), hold);
       return result(c, counted);
     }
 
@@ -235,13 +263,11 @@ export async function decideOverflow(input: {
       resource: "customerSeats",
       checks: [],
       extra: async (tx) => {
-        const { seats, holds } = seatQueries(input.tenantId, now);
-        const [s, h] = await Promise.all([tx.get(seats.count()), tx.get(holds.count())]);
-        const taken = s.data().count + h.data().count;
+        const taken = await seatsTakenIn(tx, input.tenantId, now);
         inLock = { c: classifySale({ ...rules, buyerHasSeat: false, seatsTaken: taken }), taken };
       },
-      write: (tx) => {
-        if (inLock?.c.seat === "take") tx.set(holdRef, hold);
+      write: async (tx) => {
+        if ((inLock as { c: SaleClassification } | null)?.c.seat === "take") await writeSeatHold(tx, hold);
       },
     });
     if (!inLock) return failure;
@@ -282,37 +308,76 @@ export function shadowMonth(now: Date): string {
  * sale, so the counters are exact. The notice, the statement and the
  * superadmin view read these rather than every payment of the month.
  */
-export function overflowMonthRef(tenantId: string, month: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.overflowMonths(tenantId)).doc(month);
+export type OverflowMonth = typeof overflowMonths.$inferSelect;
+
+/** A tenant's tallies for one month, or undefined when nothing was counted. */
+export async function readOverflowMonth(
+  tenantId: string,
+  month: string,
+  q: Tx | ReturnType<typeof db> = db()
+): Promise<OverflowMonth | undefined> {
+  const [row] = await q
+    .select()
+    .from(overflowMonths)
+    .where(and(eq(overflowMonths.tenantId, tenantId), eq(overflowMonths.month, month)));
+  return row;
+}
+
+type Counter = "overflowSales" | "overflowCommissionKobo" | "shadowSales" | "shadowCommissionKobo" | "freshSales" | "refusals";
+
+/**
+ * Adds to a month's counters, creating the month at zero first: the
+ * Postgres form of a merge write of FieldValue.increment. `addRate` joins
+ * the month's rates charged unless it is already there (arrayUnion).
+ */
+async function addToMonth(
+  q: Tx | ReturnType<typeof db>,
+  tenantId: string,
+  month: string,
+  add: Partial<Record<Counter, number>>,
+  addRate: number | null,
+  now: Date
+): Promise<void> {
+  const set: Record<string, unknown> = { updatedAt: now };
+  for (const [field, n] of Object.entries(add) as Array<[Counter, number]>) {
+    set[field] = sql`${overflowMonths[field]} + ${n}`;
+  }
+  if (addRate !== null) {
+    set.ratesCharged = sql`case when ${addRate}::double precision = any(${overflowMonths.ratesCharged}) then ${overflowMonths.ratesCharged} else array_append(${overflowMonths.ratesCharged}, ${addRate}::double precision) end`;
+  }
+  await q
+    .insert(overflowMonths)
+    .values({ tenantId, month, ...add, ratesCharged: addRate === null ? [] : [addRate], updatedAt: now })
+    .onConflictDoUpdate({ target: [overflowMonths.tenantId, overflowMonths.month], set });
 }
 
 /** Adds one sale to its month's tally, inside fulfilment's bookkeeping transaction. */
-export function tallyOverflowSale(
-  tx: FirebaseFirestore.Transaction,
+export async function tallyOverflowSale(
+  tx: Tx,
   tenantId: string,
   decision: OverflowDecision,
   charged: boolean,
-  /** `YYYY-MM`, fixed when fulfilment began (`Ledger.overflowMonth`). */
   month: string
-): void {
+): Promise<void> {
   const now = new Date();
-  const counters: Record<string, unknown> = {};
+  const add: Partial<Record<Counter, number>> = {};
+  let rate: number | null = null;
   if (decision.basis === "overflow") {
     const kobo = decision.wouldBeCommissionKobo ?? 0;
     if (charged) {
-      counters.overflowSales = FieldValue.increment(1);
-      counters.overflowCommissionKobo = FieldValue.increment(kobo);
+      add.overflowSales = 1;
+      add.overflowCommissionKobo = kobo;
       // The rates actually charged this month, for the statement: the
       // tenant's terms today may not be the ones in force then.
-      if (decision.feePercent !== null) counters.ratesCharged = FieldValue.arrayUnion(decision.feePercent);
+      rate = decision.feePercent;
     } else {
-      counters.shadowSales = FieldValue.increment(1);
-      counters.shadowCommissionKobo = FieldValue.increment(kobo);
+      add.shadowSales = 1;
+      add.shadowCommissionKobo = kobo;
     }
   }
-  if (decision.intent === "fresh") counters.freshSales = FieldValue.increment(1);
-  if (Object.keys(counters).length === 0) return;
-  tx.set(overflowMonthRef(tenantId, month), { ...counters, updatedAt: now }, { merge: true });
+  if (decision.intent === "fresh") add.freshSales = 1;
+  if (Object.keys(add).length === 0) return;
+  await addToMonth(tx, tenantId, month, add, rate, now);
 }
 
 /**
@@ -324,10 +389,7 @@ export async function countShadowRefusal(tenantId: string, now: Date = new Date(
   try {
     const config = await getPlatformConfig();
     if (config.overflowBilling === "off") return;
-    await adminDb
-      .collection(TENANT_COLLECTIONS.overflowMonths(tenantId))
-      .doc(shadowMonth(now))
-      .set({ refusals: FieldValue.increment(1), updatedAt: now }, { merge: true });
+    await addToMonth(db(), tenantId, shadowMonth(now), { refusals: 1 }, null, now);
   } catch (error) {
     console.error(`[overflow] refusal not counted for ${tenantId}:`, error);
   }

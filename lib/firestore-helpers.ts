@@ -245,6 +245,15 @@ export async function getTenantRouters(
  * Fetch all plans for a tenant, optionally
  * filtered by locationId
  */
+/** One location, parsed; null when the tenant has no such location. */
+export async function getTenantLocation(tenantId: string, locationId: string): Promise<Location | null> {
+  const [row] = await db()
+    .select()
+    .from(locations)
+    .where(and(eq(locations.tenantId, tenantId), eq(locations.id, locationId)));
+  return row ? rowTo.location(row) : null;
+}
+
 /** One plan, parsed; null when the tenant has no such plan. */
 export async function getTenantPlan(tenantId: string, planId: string): Promise<Plan | null> {
   const [row] = await db().select().from(plans).where(and(eq(plans.tenantId, tenantId), eq(plans.id, planId)));

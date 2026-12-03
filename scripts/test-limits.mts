@@ -5,7 +5,7 @@
  * bounded document cache, and a failure limit that only counts failures.
  *
  * What these rules cannot show, that two simultaneous creates leave exactly
- * one behind, is `npm run test:capacity-race`, against the emulator.
+ * one behind, is `npm run test:capacity-race-sql -- --target staging`.
  *
  * Run: npm run test:limits
  */

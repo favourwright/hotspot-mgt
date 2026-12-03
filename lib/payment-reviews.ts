@@ -16,11 +16,12 @@
  * that it happened.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { billingCharges, paymentReviews, reconcileSkips, tenants } from "@/lib/db-schema";
+import { byteOrder } from "@/lib/db-rows";
 import { verifyKnomadPayCharge } from "@/lib/knomad-pay";
-import { fulfilVoucherPurchase, paymentDocId } from "@/lib/voucher-fulfilment";
-import { FieldValue } from "firebase-admin/firestore";
+import { fulfilVoucherPurchase } from "@/lib/voucher-fulfilment";
 import {
   UNFULFILLABLE_REVIEW_KINDS,
   type PaymentReviewKind,
@@ -32,41 +33,32 @@ import {
 const LIST_LIMIT = 100;
 
 export async function listPaymentReviews(): Promise<PaymentReviewView[]> {
-  const snap = await adminDb
-    .collection(COLLECTIONS.PAYMENT_REVIEWS)
-    .orderBy("createdAt", "desc")
-    .limit(LIST_LIMIT)
-    .get();
+  const rows = await db()
+    .select()
+    .from(paymentReviews)
+    .orderBy(desc(paymentReviews.createdAt), desc(byteOrder(paymentReviews.reference)))
+    .limit(LIST_LIMIT);
 
-  // One batched read for every business named, rather than one per row.
-  const tenantIds = [
-    ...new Set(
-      snap.docs
-        .map((d) => d.data().tenantId)
-        .filter((id): id is string => typeof id === "string" && id.length > 0)
-    ),
-  ];
+  // One read for every business named, rather than one per row.
+  const tenantIds = [...new Set(rows.map((d) => d.tenantId).filter((id) => id.length > 0))];
   const names = new Map<string, string>();
   if (tenantIds.length > 0) {
-    const tenants = await adminDb.getAll(
-      ...tenantIds.map((id) => adminDb.collection(COLLECTIONS.TENANTS).doc(id))
-    );
-    for (const t of tenants) {
-      const name = t.data()?.businessName;
-      if (typeof name === "string") names.set(t.id, name);
-    }
+    const found = await db()
+      .select({ id: tenants.id, businessName: tenants.businessName })
+      .from(tenants)
+      .where(inArray(tenants.id, tenantIds));
+    for (const t of found) names.set(t.id, t.businessName);
   }
 
-  return snap.docs.map((doc) => {
-    const d = doc.data();
+  return rows.map((d) => {
     return {
-      reference: d.reference ?? doc.id,
+      reference: d.reference,
       purpose: d.purpose === "billing" ? "billing" : "voucher",
       tenantId: d.tenantId ?? "",
       businessName: names.get(d.tenantId) ?? null,
       kind: d.kind as PaymentReviewKind,
       detail: d.detail ?? "",
-      amountKobo: typeof d.amountKobo === "number" ? d.amountKobo : 0,
+      amountKobo: d.amountKobo,
       currency: d.currency ?? "NGN",
       chargedEmail: d.chargedEmail ?? "",
       buyerUid: d.buyerUid ?? null,
@@ -74,7 +66,7 @@ export async function listPaymentReviews(): Promise<PaymentReviewView[]> {
       locationId: d.locationId ?? null,
       createdAt: iso(d.createdAt),
       resolvedAt: iso(d.resolvedAt),
-      resolution: d.resolution ?? null,
+      resolution: (d.resolution ?? null) as PaymentReviewView["resolution"],
       resolutionNote: d.resolutionNote ?? null,
       resolvedBy: d.resolvedBy ?? null,
       voucherId: d.voucherId ?? null,
@@ -98,8 +90,7 @@ export async function fulfilReviewedPayment(args: {
   note: string | null;
   resolvedBy: string;
 }): Promise<{ voucherId: string | undefined; pending: boolean }> {
-  const ref = reviewRef(args.reference);
-  const review = await openReview(ref);
+  const review = await openReview(args.reference);
 
   if (review.purpose === "billing" || UNFULFILLABLE_REVIEW_KINDS.includes(review.kind)) {
     throw new ReviewError(
@@ -152,13 +143,16 @@ export async function fulfilReviewedPayment(args: {
     );
   }
 
-  await ref.update({
-    resolvedAt: FieldValue.serverTimestamp(),
-    resolution: "fulfilled",
-    resolutionNote: args.note,
-    resolvedBy: args.resolvedBy,
-    voucherId: result.voucherId ?? null,
-  });
+  await db()
+    .update(paymentReviews)
+    .set({
+      resolvedAt: new Date(),
+      resolution: "fulfilled",
+      resolutionNote: args.note,
+      resolvedBy: args.resolvedBy,
+      voucherId: result.voucherId ?? null,
+    })
+    .where(eq(paymentReviews.reference, args.reference));
 
   return { voucherId: result.voucherId, pending: result.outcome === "pending" };
 }
@@ -173,46 +167,49 @@ export async function markReviewRefunded(args: {
   note: string | null;
   resolvedBy: string;
 }): Promise<void> {
-  const ref = reviewRef(args.reference);
-  const skipRef = adminDb
-    .collection(COLLECTIONS.RECONCILE_SKIPS)
-    .doc(args.reference);
-
-  await adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists) throw new ReviewError("Review not found", 404);
-    if (snap.data()?.resolvedAt) {
+  await db().transaction(async (tx) => {
+    const [review] = await tx
+      .select({ purpose: paymentReviews.purpose, resolvedAt: paymentReviews.resolvedAt })
+      .from(paymentReviews)
+      .where(eq(paymentReviews.reference, args.reference))
+      .for("update");
+    if (!review) throw new ReviewError("Review not found", 404);
+    if (review.resolvedAt) {
       throw new ReviewError("Already resolved", 409);
     }
-    if (snap.data()?.purpose === "billing") {
+    if (review.purpose === "billing") {
       // Takes it out of billing's reconcile for good, as the skip below does for a sale.
-      tx.update(adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc(args.reference), { status: "refunded" });
+      await tx
+        .update(billingCharges)
+        .set({ status: "refunded" })
+        .where(eq(billingCharges.reference, args.reference));
     }
-    tx.update(ref, {
-      resolvedAt: FieldValue.serverTimestamp(),
-      resolution: "refunded",
-      resolutionNote: args.note,
-      resolvedBy: args.resolvedBy,
-    });
-    tx.set(skipRef, {
+    await tx
+      .update(paymentReviews)
+      .set({
+        resolvedAt: new Date(),
+        resolution: "refunded",
+        resolutionNote: args.note,
+        resolvedBy: args.resolvedBy,
+      })
+      .where(and(eq(paymentReviews.reference, args.reference), isNull(paymentReviews.resolvedAt)));
+    const skip = {
       reason: "refunded from payment review",
       note: args.note,
       createdBy: args.resolvedBy,
-      createdAt: FieldValue.serverTimestamp(),
-    });
+      createdAt: new Date(),
+    };
+    // Replaces an earlier skip for the reference, as set() did.
+    await tx
+      .insert(reconcileSkips)
+      .values({ reference: args.reference, ...skip })
+      .onConflictDoUpdate({ target: reconcileSkips.reference, set: skip });
   });
 }
 
-function reviewRef(reference: string) {
-  return adminDb
-    .collection(COLLECTIONS.PAYMENT_REVIEWS)
-    .doc(paymentDocId(reference));
-}
-
-async function openReview(ref: FirebaseFirestore.DocumentReference) {
-  const snap = await ref.get();
-  if (!snap.exists) throw new ReviewError("Review not found", 404);
-  const d = snap.data()!;
+async function openReview(reference: string) {
+  const [d] = await db().select().from(paymentReviews).where(eq(paymentReviews.reference, reference));
+  if (!d) throw new ReviewError("Review not found", 404);
   if (d.resolvedAt) throw new ReviewError("Already resolved", 409);
   return {
     purpose: (d.purpose === "billing" ? "billing" : "voucher") as PaymentReviewPurpose,

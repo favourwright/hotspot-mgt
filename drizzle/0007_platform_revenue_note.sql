@@ -1,0 +1,1 @@
+ALTER TABLE "app"."platform_revenue" ADD COLUMN "note" text;

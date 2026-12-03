@@ -233,13 +233,15 @@ Progress (branch `supabase-migration`):
 | `coupons` | Ported (lib/coupons.ts and the admin route) |
 | Shared reads (lib/firestore-helpers.ts) | Ported: tenants, locations, routers, plans, vouchers, payments, customers, credentials, platform stats, revenue and earnings. 183 of 183 parity checks match |
 | `users`, tenant row cache | Ported: lib/user-row.ts, session, register, auth helpers, server auth, profile creation, email reconcile, getTenantDocById. Checked on staging without Firestore (quota out, see below) |
-| Tenant settings, locations, routers, plans, WireGuard peers | Ported: lib/tenant-row.ts, lib/fleet-rows.ts, the owner settings routes, superadmin tenant status, location/router/plan CRUD and portal install, plan order, plans cache, router lookup, fleet, plan limits, wg-peers. Capacity creates use `createWithinCapacitySql` (advisory lock); test:capacity-race-sql passes on staging |
+| Tenant settings, locations, routers, plans, WireGuard peers | Ported: lib/tenant-row.ts, lib/fleet-rows.ts, the owner settings routes, superadmin tenant status, location/router/plan CRUD and portal install, plan order, plans cache, router lookup, fleet, plan limits, wg-peers. Capacity creates use `createWithinCapacity` (advisory lock); test:capacity-race-sql passes on staging |
 | Developer platform | Ported: API keys, decision hooks and their call log, breaker alerts, customer links, walled-garden sync, webhook endpoints, events and deliveries, v1 customers/payments/vouchers by id. Migration 0005 adds the endpoint fields the code wrote and no document had (`disabledAt`, `createdBy`, `updatedAt`). Races in test:capacity-race-sql |
 | Superadmin billing, waivers, entitlement reads and grants | Ported: lib/fee-waivers.ts, `getEntitlement`, the superadmin billing, waivers and entitlements routes. `readTenantFields` (lib/tenant-row.ts) is the document-shaped tenant read for code that reads a few fields with `??` |
 | Paginated lists | Ported: lib/transactions.ts, lib/vouchers-list.ts, on `keysetBefore` (lib/db-rows.ts): `(created_at, id collate "C") <`, so a cursor issued by the Firestore version lands on the same row. Every page of every tenant joins up with no gap or repeat on staging |
 | Dashboards and the stats rollup | Ported: lib/stats-rollup.ts, lib/dashboard-stats.ts, scripts/backfill-stats.mts (now takes `--target`). Month rows are merged per day in a locked transaction, as the Firestore merge write did. All 457 stored days recompute to the same figures but one: a tenant created 2026-10-15 and deleted since |
 | Customer voucher reads, small owner routes | Ported: /api/voucher/[id], /mine, /usage, can-purchase, voucher credentials (an upsert that never rewrites the suffix, so racing first saves agree on one), hotspot-user delete stamp, voucher archive, the portal's device lookup, notifications' tenant read, the payee reference write, the next-seat time. `routerPasswordUpdateFields` clears with null, not `FieldValue.delete()`. lib/plan-map.ts waits for the router-health cron (phase 4), which shares its voucher read |
-| Onboarding (create-tenant) | Phase 4: its tenant write is batched with the signup charge (`prepareSignupClaim` in billing-charges) |
+| Money paths (phase 4) | Ported as one group: voucher fulfilment and its ledger, payment reviews, the voucher retry, customer seats, holds and the overflow month tallies, the overflow notice, statement and admin view, customer-limit notices, pending purchases, purchase eligibility, voucher generation (batches, the code index as `generated_codes` rows, usage, credits and their ledger), billing charges, plan change apply, the billing and addon checkout routes, and create-tenant (tenant, waiver, terms log, signup charge and owner upgrade in one transaction; UNIQUE on slug and owner replaces the marker documents). Migrations 0006 to 0011 add the fields the code wrote and no copied document had, reshape `credit_ledger` (`meter`, `by`, `source`), and let a pending signup charge have no tenant. On staging: test:capacity-race-sql 23/23 (now with batches across a router and one signup per slug), test:seat-race 28/28, revenue:reconcile 303 of 303, overflow:reconcile clean. On PGlite: test:overflow-live 39, test:plan-change-apply 47, test:billing-review 25, test:customer-limit 36. The Firestore `createWithinCapacity` is gone and the Sql one has its name |
+| Money scripts | revenue:refund, revenue:reconcile, overflow:reconcile, knomad-pay:payees and addons:seed take `--target`. test:capacity-race (emulator) is deleted |
+| Still on Firestore | lib/cron-jobs.ts with lib/plan-map.ts (next), the Firestore parsers left in lib/firestore-helpers.ts, test:signup (Auth emulator, goes with phase 7), and one-off backfill and audit scripts |
 
 Rules the port follows:
 - **Module by module** (decided 2026-12-03). Each module moves wholly to
@@ -269,10 +271,11 @@ Rules the port follows:
 - **A row has null where a document had nothing.** `?.`, `??` and truthiness
   treat the two alike; `=== undefined` and `!== undefined` do not. Check every
   such test on a field read from a raw row (the uninstall route had one).
-- **Capacity:** `createWithinCapacitySql` takes `pg_advisory_xact_lock` per
-  tenant and resource, then counts and writes in the same transaction. The
-  Firestore `createWithinCapacity` stays until its last callers (hooks,
-  webhooks, API keys, customer seats) move.
+- **Capacity:** `createWithinCapacity` takes `pg_advisory_xact_lock` per
+  tenant and resource, then counts and writes in the same transaction.
+- **Inside a transaction, only `tx`.** A helper that queries `db()` while a
+  transaction holds a connection waits for another; a full pool deadlocks.
+  PGlite hangs on it at once, which is how `writePlanChange` was caught.
 - **New ids** come from `newId()`, in Firestore's 20-character shape.
 - A field the code writes but no document has yet (so the inventory could
   not see it) shows up as a type error on the ported write; add the column
@@ -287,16 +290,13 @@ session, run parity against that copy, never reread whole collections from
 Firestore, and count a script's reads before running it. The cutover copy
 is one pass (about 2,400 reads), taken after a reset.
 
-Tests still on the Firestore emulator, to convert: test:capacity-race (its
-router, location, tunnel, hook and API key cases moved to
-test:capacity-race-sql), test:customer-limit, test:signup (and the
-others listed under phase 4). test:display-order is converted: it runs on
-PGlite and the `-sql` copy is gone.
+Tests still on the Firestore emulator: test:signup only (it drives the
+Auth emulator, and is rewritten with Better Auth in phase 7). Every other
+database test runs on PGlite, or on staging under throwaway ids when it
+needs real concurrent connections.
 
-Docs to update when this lands: `scripts/seed-addons.mts` now needs
-`--target` (docs/addons.md, runbook step 5b), and so does
-`npm run stats:backfill` (docs/cron-jobs.md, docs/decisions-and-gotchas.md,
-docs/data-model.md, which also call the month rows documents).
+Known failure, not from this work: test:overflow-classify fails one copy
+check ("card line: says the limit and the rate") on `main` as well.
 
 Read-mostly and config first, so the port's patterns settle before money:
 

@@ -11,7 +11,7 @@ import {
 } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { assertWithinPlanLimit, planLimitCheck } from "@/lib/plan-resource-limit-check";
-import { CapacityError, createWithinCapacitySql } from "@/lib/tenant-capacity";
+import { CapacityError, createWithinCapacity } from "@/lib/tenant-capacity";
 import { testRouterConnection } from "@/lib/mikrotik";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
 import { z } from "zod";
@@ -188,7 +188,7 @@ export async function POST(request: NextRequest) {
     // The checks above answer early; these hold. In one transaction with
     // the write: the plan's location limit, one location per router, and
     // the router still being there after the connection test above.
-    const locationData = await createWithinCapacitySql({
+    const locationData = await createWithinCapacity({
       tenantId,
       resource: "locations",
       checks: [await planLimitCheck(tenantId, "maxLocations")],

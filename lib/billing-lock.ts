@@ -60,8 +60,9 @@
 
 import { AuthError, verifyOwnerWithTenant, type VerifiedUser } from "@/lib/auth-helpers";
 import { createDocCache } from "@/lib/doc-cache";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { tenants } from "@/lib/db-schema";
 import { getPlanFeeState } from "@/lib/fee-waivers";
 
 /**
@@ -111,10 +112,10 @@ const lockCache = createDocCache<boolean>(LOCK_CACHE_MS);
 export function invalidateBillingLock(tenantId: string): void {
   lockCache.invalidate(tenantId);
 
-  void adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .update({ planFeeLockNotifiedAt: null })
+  void db()
+    .update(tenants)
+    .set({ planFeeLockNotifiedAt: null })
+    .where(eq(tenants.id, tenantId))
     .catch((error) => {
       console.error(
         `[billing-lock] could not clear lock notice for ${tenantId}:`,

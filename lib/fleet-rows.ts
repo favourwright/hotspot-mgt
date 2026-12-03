@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { reviveDates } from "@/lib/db-rows";
 import { locations, plans, routers, vouchers } from "@/lib/db-schema";
 
 /**
@@ -41,4 +42,15 @@ export function planResponse(row: typeof plans.$inferSelect) {
 export async function readVoucherRow(tenantId: string, id: string) {
   const [row] = await db().select().from(vouchers).where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id)));
   return row;
+}
+
+/**
+ * A voucher the way its document used to read: null columns left out, the
+ * time inside `renewal` a Date. For code that reads a few fields loosely.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function readVoucherFields(tenantId: string, id: string): Promise<Record<string, any> | undefined> {
+  const row = await readVoucherRow(tenantId, id);
+  if (!row) return undefined;
+  return Object.fromEntries(Object.entries(reviveDates("vouchers", row)).filter(([, v]) => v !== null));
 }

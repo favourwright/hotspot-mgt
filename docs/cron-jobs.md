@@ -369,7 +369,7 @@ the emails so it never delays them): yesterday and the day before, for every
 active or suspended tenant and for the platform, into one month document
 each (`docs/data-model.md`). Two days so a missed morning is filled the
 next. Nothing breaks if it stops: the dashboards count any day the store
-lacks live, at a read or two more, and `npm run stats:backfill` restores the
+lacks live, at a read or two more, and `npm run stats:backfill -- --target production` restores the
 stored days. What is lost for good is the snapshot (active vouchers, MRR,
 tenant counts) for each morning it did not run. If one tenant fails, the
 platform's days are skipped rather than stored short, and the error is in

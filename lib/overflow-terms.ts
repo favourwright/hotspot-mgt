@@ -13,8 +13,10 @@
  * a dispute is about the terms in force that month, not today's.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { db, type Tx } from "@/lib/db";
+import { billingTermsLog } from "@/lib/db-schema";
+import { newId } from "@/lib/db-rows";
+import { lockTenantFields, setTenantFields } from "@/lib/tenant-row";
 import {
   OVERFLOW_TERMS_VERSION,
   parseOverflowTerms,
@@ -35,23 +37,14 @@ export interface TermsLogEntry {
 }
 
 /** Writes the current terms and their log entry, inside the caller's transaction. */
-export function writeOverflowTerms(
-  tx: FirebaseFirestore.Transaction,
-  tenantId: string,
-  entry: TermsLogEntry
-): void {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  tx.update(tenantRef, { overflow: entry.terms, updatedAt: entry.at });
-  tx.create(adminDb.collection(TENANT_COLLECTIONS.billingTermsLog(tenantId)).doc(), entry);
+export async function writeOverflowTerms(tx: Tx, tenantId: string, entry: TermsLogEntry): Promise<void> {
+  await setTenantFields(tx, tenantId, { overflow: entry.terms, updatedAt: entry.at });
+  await writeTermsLogEntry(tx, tenantId, entry);
 }
 
 /** Only the log entry, for a write that sets `overflow` itself (a plan change's update). */
-export function writeTermsLogEntry(
-  tx: FirebaseFirestore.Transaction,
-  tenantId: string,
-  entry: TermsLogEntry
-): void {
-  tx.create(adminDb.collection(TENANT_COLLECTIONS.billingTermsLog(tenantId)).doc(), entry);
+export async function writeTermsLogEntry(tx: Tx, tenantId: string, entry: TermsLogEntry): Promise<void> {
+  await tx.insert(billingTermsLog).values({ id: newId(), tenantId, ...entry });
 }
 
 export class OverflowNotOfferedError extends Error {}
@@ -68,12 +61,11 @@ export async function setOverflowMode(
   by: string,
   now: Date = new Date()
 ): Promise<TenantOverflowTerms> {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  return adminDb.runTransaction(async (tx) => {
-    const current = parseOverflowTerms((await tx.get(tenantRef)).data()?.overflow);
+  return db().transaction(async (tx) => {
+    const current = parseOverflowTerms((await lockTenantFields(tx, tenantId))?.overflow);
     if (!current) throw new OverflowNotOfferedError("Overflow billing hasn't been offered to this business yet.");
     const terms: TenantOverflowTerms = { ...current, mode, termsVersion: OVERFLOW_TERMS_VERSION };
-    writeOverflowTerms(tx, tenantId, { terms, source: "owner", by, at: now });
+    await writeOverflowTerms(tx, tenantId, { terms, source: "owner", by, at: now });
     return terms;
   });
 }

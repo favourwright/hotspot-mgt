@@ -9,9 +9,10 @@
  * Covers: maxRouters, one location per router, a router delete racing a
  * location create, a WireGuard peer claimed by one router only, who may
  * test a tunnel address, the one decision hook, the active API key cap, the
- * webhook endpoint cap, an event recorded once, a delivery claimed once, and
- * a customer-link state used once. The Firestore cases still in test:capacity-race
- * move here as their modules are ported.
+ * webhook endpoint cap, an event recorded once, a delivery claimed once, a
+ * customer-link state used once, a router's unused-code room across
+ * simultaneous batches, and one signup per slug. It sets staging's platform
+ * config for the batch case and puts it back after.
  */
 import { loadScriptEnv } from "./load-env.mjs";
 import { pointAtTarget, targetFromArgs } from "./db-target.mjs";
@@ -26,10 +27,12 @@ pointAtTarget(target);
 
 const { and, count, eq, inArray, like } = await import("drizzle-orm");
 const { db } = await import("../lib/db");
-const { apiKeys, billingPlans, customerLinks, hookLinkStates, hooks, locations, routers, tenants, webhookDeliveries, webhookEndpoints, webhookEvents, wgPeers } =
+const { apiKeys, billingPlans, creditLedger, credits, customerLinks, generatedCodes, generationUsage, hookLinkStates, hooks, locations, plans, routers, tenants, voucherBatches, webhookDeliveries, webhookEndpoints, webhookEvents, wgPeers } =
   await import("../lib/db-schema");
-const { newId } = await import("../lib/db-rows");
-const { createWithinCapacitySql, CapacityError } = await import("../lib/tenant-capacity");
+const { isUniqueViolation, newId } = await import("../lib/db-rows");
+const { getPlatformConfig, setPlatformConfig } = await import("../lib/platform-config");
+const { createBatch } = await import("../lib/voucher-generation");
+const { createWithinCapacity, CapacityError } = await import("../lib/tenant-capacity");
 const { planLimitCheck } = await import("../lib/plan-resource-limit-check");
 const { readPeerForClaim, peerId, assertTunnelAddressOwned } = await import("../lib/wg-peers");
 const { createApiKey, MAX_ACTIVE_KEYS } = await import("../lib/api-keys");
@@ -55,7 +58,7 @@ async function settle<T>(tasks: Array<() => Promise<T>>) {
   const results = await Promise.allSettled(tasks.map((t) => t()));
   const ok = results.filter((r) => r.status === "fulfilled").length;
   const unexpected = results.filter(
-    (r) => r.status === "rejected" && !(r.reason instanceof CapacityError) && !/tunnel already belongs/.test(String(r.reason))
+    (r) => r.status === "rejected" && !(r.reason instanceof CapacityError) && !/tunnel already belongs|router already holds/.test(String(r.reason))
   ) as PromiseRejectedResult[];
   return { ok, unexpected: unexpected.map((r) => String(r.reason)) };
 }
@@ -83,6 +86,9 @@ const router = (t: string, extra: Partial<typeof routers.$inferInsert> = {}) => 
 const countOf = async (table: typeof routers | typeof locations, where: ReturnType<typeof eq>) =>
   (await db().select({ n: count() }).from(table).where(where))[0].n;
 
+const savedConfig = await getPlatformConfig();
+const genTenant = `${run}-g`;
+
 try {
   // A plan that allows one router.
   await db().insert(billingPlans).values({
@@ -98,7 +104,7 @@ try {
   {
     const r = await settle(
       Array.from({ length: N }, () => async () =>
-        createWithinCapacitySql({
+        createWithinCapacity({
           tenantId,
           resource: "routers",
           checks: [await planLimitCheck(tenantId, "maxRouters")],
@@ -117,7 +123,7 @@ try {
     const onRouter = and(eq(locations.tenantId, tenantId), eq(locations.routerId, routerId));
     const r = await settle(
       Array.from({ length: N }, () => async () =>
-        createWithinCapacitySql({
+        createWithinCapacity({
           tenantId,
           resource: "locations",
           checks: [await planLimitCheck(tenantId, "maxLocations")],
@@ -176,7 +182,7 @@ try {
     await settle(
       Array.from({ length: N }, () => () => {
         const row = router(peerTenant);
-        return createWithinCapacitySql({
+        return createWithinCapacity({
           tenantId: peerTenant,
           resource: "routers",
           checks: [],
@@ -215,7 +221,7 @@ try {
   {
     const r = await settle(
       Array.from({ length: N }, () => () =>
-        createWithinCapacitySql({
+        createWithinCapacity({
           tenantId,
           resource: "hooks",
           checks: [{ counted: { table: hooks, where: eq(hooks.tenantId, tenantId) }, allowed: 1, fullMessage: "full" }],
@@ -247,7 +253,7 @@ try {
   {
     const r = await settle(
       Array.from({ length: N }, () => () =>
-        createWithinCapacitySql({
+        createWithinCapacity({
           tenantId,
           resource: "webhookEndpoints",
           checks: [{ counted: { table: webhookEndpoints, where: eq(webhookEndpoints.tenantId, tenantId) }, allowed: MAX_ENDPOINTS, fullMessage: "full" }],
@@ -297,8 +303,63 @@ try {
       done.map((d) => (d.ok ? "ok" : d.problem)).join(","));
     await db().delete(hookLinkStates).where(eq(hookLinkStates.state, state));
   }
+
+  /* ------------------------------------- unused codes per router, across batches */
+  {
+    await setPlatformConfig({
+      ...savedConfig,
+      voucherGeneration: { ...savedConfig.voucherGeneration, maxBatchSize: 100, maxUnusedPerRouter: 150 },
+    });
+    await db().insert(tenants).values(tenantRow(genTenant));
+    const r1 = router(genTenant, { name: "r1" });
+    await db().insert(routers).values(r1);
+    await db().insert(locations).values({ id: `${run}-l1`, tenantId: genTenant, name: "l1", routerId: r1.id, active: true } as typeof locations.$inferInsert);
+    await db().insert(plans).values({
+      id: `${run}-p1`, tenantId: genTenant, locationId: `${run}-l1`, locationName: "l1", name: "Day", price: 50000,
+      duration: "1d", routerDurationValue: 1, routerDurationUnit: "d", mikrotikProfile: "day", active: true,
+    } as typeof plans.$inferInsert);
+    const r = await settle(
+      Array.from({ length: 3 }, (_, i) => () =>
+        createBatch({
+          tenantId: genTenant,
+          createdBy: { uid: "u", email: null },
+          locationId: `${run}-l1`,
+          planId: `${run}-p1`,
+          count: 100,
+          requestId: `${run}-batch-${i}`,
+        })
+      )
+    );
+    const made = (await db().select({ n: count() }).from(voucherBatches).where(eq(voucherBatches.tenantId, genTenant)))[0].n;
+    check("unused-code room holds across simultaneous batches", made === 1 && r.ok === 1, `batches ${made}, ok ${r.ok}`);
+    check("the others are refused as router-full", r.unexpected.length === 0, r.unexpected.join("; "));
+  }
+
+  /* --------------------------------------------------- one signup per slug */
+  {
+    const slug = `${run}-slug`;
+    const results = await Promise.allSettled(
+      ["s1", "s2"].map((x) =>
+        db().transaction(async (tx) => {
+          await tx.insert(tenants).values({ ...tenantRow(`${run}-${x}`), slug });
+        })
+      )
+    );
+    const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    check("a slug lets one signup through", rejected.length === 1, `rejected ${rejected.length}`);
+    check("and the other fails as a unique violation, which create-tenant maps to 409", isUniqueViolation(rejected[0]?.reason));
+    const withSlug = (await db().select({ n: count() }).from(tenants).where(eq(tenants.slug, slug)))[0].n;
+    check("and none of the failed transaction is written", withSlug === 1, `tenants ${withSlug}`);
+  }
 } finally {
-  const mine = [tenantId, peerTenant, legacyTenant];
+  await setPlatformConfig(savedConfig);
+  const mine = [tenantId, peerTenant, legacyTenant, genTenant];
+  await db().delete(voucherBatches).where(inArray(voucherBatches.tenantId, mine));
+  await db().delete(generationUsage).where(inArray(generationUsage.tenantId, mine));
+  await db().delete(generatedCodes).where(inArray(generatedCodes.tenantId, mine));
+  await db().delete(creditLedger).where(inArray(creditLedger.tenantId, mine));
+  await db().delete(credits).where(inArray(credits.tenantId, mine));
+  await db().delete(plans).where(inArray(plans.tenantId, mine));
   await db().delete(customerLinks).where(inArray(customerLinks.tenantId, mine));
   await db().delete(apiKeys).where(inArray(apiKeys.tenantId, mine));
   await db().delete(hooks).where(inArray(hooks.tenantId, mine));

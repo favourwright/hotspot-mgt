@@ -6,21 +6,25 @@
  * number of sales. Read-only. Exits 1 if anything disagrees, so it can run
  * daily and alert.
  *
- * Uses .env.production, so this reads the live project.
+ * Run: npm run overflow:reconcile -- --target production            (this month)
+ *      npm run overflow:reconcile -- --target production 2026-11    (a given month)
  *
- * Run: npm run overflow:reconcile            (this month)
- *      npm run overflow:reconcile -- 2026-11 (a given month)
+ * The target is required (scripts/db-target.mts says why).
  */
 import { loadScriptEnv } from "./load-env.mjs";
+import { describeUrl, pointAtTarget, targetFromArgs } from "./db-target.mjs";
 
 loadScriptEnv();
+const url = pointAtTarget(targetFromArgs());
 
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS, TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
-const { overflowMonthRef, shadowMonth } = await import("../lib/customer-seats");
+const { and, eq, gte, inArray } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { payments, platformRevenue, tenants } = await import("../lib/db-schema");
+const { readOverflowMonth, shadowMonth } = await import("../lib/customer-seats");
 const { parseOverflowTerms } = await import("../lib/overflow");
 const { revenueEntryId } = await import("../lib/platform-revenue");
 
+console.log(`Reading ${describeUrl(url)}`);
 const month = process.argv.find((a) => /^\d{4}-\d{2}$/.test(a)) ?? shadowMonth(new Date());
 const [y, m] = month.split("-").map(Number);
 // Lagos is UTC+1 all year.
@@ -31,37 +35,47 @@ let problems = 0;
 let tenantsChecked = 0;
 let salesChecked = 0;
 
-const tenants = await adminDb.collection(COLLECTIONS.TENANTS).get();
-for (const tenant of tenants.docs) {
-  if (!parseOverflowTerms(tenant.data().overflow)) continue;
+const rows = await db().select({ id: tenants.id, overflow: tenants.overflow }).from(tenants);
+for (const tenant of rows) {
+  if (!parseOverflowTerms(tenant.overflow)) continue;
   tenantsChecked += 1;
   // From a day before the month, because a sale counts in the month its
   // fulfilment began (`overflowMonth`, copied onto the payment), and its
   // payment can be written just after midnight.
-  const payments = await adminDb
-    .collection(TENANT_COLLECTIONS.payments(tenant.id))
-    .where("commissionBasis", "==", "overflow")
-    .where("createdAt", ">=", new Date(start.getTime() - 24 * 60 * 60 * 1000))
-    .get();
-  const inMonth = payments.docs.filter((d) => {
-    const data = d.data();
-    if (typeof data.overflowMonth === "string") return data.overflowMonth === month;
-    const at = data.createdAt?.toDate?.() as Date | undefined;
-    return at !== undefined && at.getTime() >= start.getTime() && at.getTime() < end.getTime();
-  });
+  const sales = await db()
+    .select()
+    .from(payments)
+    .where(
+      and(
+        eq(payments.tenantId, tenant.id),
+        eq(payments.commissionBasis, "overflow"),
+        gte(payments.createdAt, new Date(start.getTime() - 24 * 60 * 60 * 1000))
+      )
+    );
+  const inMonth = sales.filter((p) =>
+    p.overflowMonth !== null
+      ? p.overflowMonth === month
+      : p.createdAt.getTime() >= start.getTime() && p.createdAt.getTime() < end.getTime()
+  );
+  const entries = inMonth.length
+    ? await db()
+        .select()
+        .from(platformRevenue)
+        .where(inArray(platformRevenue.id, inMonth.map((p) => revenueEntryId("sale", p.reference))))
+    : [];
+  const entryById = new Map(entries.map((e) => [e.id, e]));
   for (const p of inMonth) {
     salesChecked += 1;
-    const data = p.data();
-    const entry = (await adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).doc(revenueEntryId("sale", data.reference)).get()).data();
+    const entry = entryById.get(revenueEntryId("sale", p.reference));
     if (!entry) {
       problems += 1;
-      console.log(`MISSING ENTRY  ${tenant.id} ${data.reference}`);
-    } else if (entry.kind !== "overflow" || entry.amountKobo !== data.platformShareKobo) {
+      console.log(`MISSING ENTRY  ${tenant.id} ${p.reference}`);
+    } else if (entry.kind !== "overflow" || entry.amountKobo !== p.platformShareKobo) {
       problems += 1;
-      console.log(`MISMATCH       ${tenant.id} ${data.reference}: entry ${entry.kind} ${entry.amountKobo}, payment ${data.platformShareKobo}`);
+      console.log(`MISMATCH       ${tenant.id} ${p.reference}: entry ${entry.kind} ${entry.amountKobo}, payment ${p.platformShareKobo}`);
     }
   }
-  const tally = Number((await overflowMonthRef(tenant.id, month).get()).get("overflowSales") ?? 0);
+  const tally = (await readOverflowMonth(tenant.id, month))?.overflowSales ?? 0;
   if (tally !== inMonth.length) {
     problems += 1;
     console.log(`TALLY          ${tenant.id}: month says ${tally}, payments say ${inMonth.length}`);

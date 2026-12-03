@@ -13,7 +13,7 @@ import { newId } from "@/lib/db-rows";
 import { verifyOwnerWithTenant } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
-import { createWithinCapacitySql, type CapacityCheckSql } from "@/lib/tenant-capacity";
+import { createWithinCapacity, type CapacityCheck } from "@/lib/tenant-capacity";
 import { assertHookUrl, checkHookHostResolves } from "@/lib/safe-fetch";
 import { encryptHookSecret, generateHookSecret } from "@/lib/hook-secrets";
 import { DEFAULT_HOOK_TIMEOUT_MS, HOOK_EVENT } from "@/lib/decision-hook-contract";
@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
     const linkUrl = input.linkUrl ? assertHookUrl(input.linkUrl).toString() : null;
 
     // One hook per tenant, counted in the same transaction as the create.
-    const capacity: CapacityCheckSql = {
+    const capacity: CapacityCheck = {
       counted: { table: hooks, where: eq(hooks.tenantId, owner.tenantId) },
       allowed: 1,
       fullMessage: "You already have a hook. Edit it, or delete it first.",
@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
     const secret = generateHookSecret();
     const encrypted = encryptHookSecret(secret);
     const hookId = newId();
-    await createWithinCapacitySql({
+    await createWithinCapacity({
       tenantId: owner.tenantId,
       resource: "hooks",
       checks: [capacity],

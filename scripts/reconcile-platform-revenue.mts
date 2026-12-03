@@ -18,97 +18,86 @@
  * (or the grant made), the nearest the records keep to when it was paid.
  * Safe to repeat. Prints references and amounts, never a customer detail.
  *
- * Uses .env.production, so it reads, and with --apply writes, the live
- * project. Reads every charge, grant and entry: fine at today's volume, and
- * the place to add a date window when it is not.
+ * The target is required (scripts/db-target.mts says why). Reads every
+ * charge, grant and entry: fine at today's volume, and the place to add a
+ * date window when it is not.
  *
- * Run: npm run revenue:reconcile
- * Then: npm run revenue:reconcile -- --apply
+ * Run: npm run revenue:reconcile -- --target production
+ * Then: npm run revenue:reconcile -- --target production --apply
  */
 import { loadScriptEnv } from "./load-env.mjs";
+import { describeUrl, pointAtTarget, targetFromArgs } from "./db-target.mjs";
 
 loadScriptEnv();
+const url = pointAtTarget(targetFromArgs());
 
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS } = await import("../lib/firebase-collections");
+const { eq, gt } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { billingCharges, creditLedger, payments, platformRevenue } = await import("../lib/db-schema");
 const { chargeRevenue, commissionRevenue, creditGrantRevenue, revenueEntryId } = await import(
   "../lib/platform-revenue"
 );
 type RevenueEntry = import("../lib/platform-revenue").RevenueEntry;
 
 const apply = process.argv.includes("--apply");
-
-function toDate(value: unknown): Date | null {
-  if (value instanceof Date) return value;
-  if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
-    return (value as { toDate: () => Date }).toDate();
-  }
-  return null;
-}
+console.log(`On ${describeUrl(url)}`);
 
 // What the records of the money say the ledger should hold.
 const expected = new Map<string, RevenueEntry>();
 
-const charges = await adminDb.collection(COLLECTIONS.BILLING_CHARGES).where("status", "==", "applied").get();
-for (const doc of charges.docs) {
-  const c = doc.data();
-  if (typeof c.tenantId !== "string") {
-    console.log(`  SKIPPED ${doc.ref.path}: applied with no tenant`);
+const charges = await db().select().from(billingCharges).where(eq(billingCharges.status, "applied"));
+for (const c of charges) {
+  if (c.tenantId === null) {
+    console.log(`  SKIPPED billing charge ${c.reference}: applied with no tenant`);
     continue;
   }
   expected.set(
     revenueEntryId("charge", c.reference),
     chargeRevenue({
       reference: c.reference,
-      kind: c.kind,
+      kind: c.kind as Parameters<typeof chargeRevenue>[0]["kind"],
       tenantId: c.tenantId,
-      addonKey: c.addonKey ?? null,
+      addonKey: c.addonKey,
       priceKobo: c.priceKobo,
-      feeKobo: c.feeKobo ?? 0,
-      paidAt: toDate(c.appliedAt) ?? toDate(c.createdAt) ?? new Date(0),
+      feeKobo: c.feeKobo,
+      paidAt: c.appliedAt ?? c.createdAt,
     })
   );
 }
 
-// The collection-group field index on amountReceivedKobo serves this.
-const grants = await adminDb.collectionGroup("creditLedger").where("amountReceivedKobo", ">", 0).get();
-for (const doc of grants.docs) {
-  const g = doc.data();
-  const tenantId = doc.ref.parent.parent!.id;
+const grants = await db().select().from(creditLedger).where(gt(creditLedger.amountReceivedKobo, 0));
+for (const g of grants) {
   expected.set(
-    revenueEntryId("credit-grant", doc.id),
+    revenueEntryId("credit-grant", g.id),
     creditGrantRevenue({
-      ledgerEntryId: doc.id,
-      tenantId,
-      amountReceivedKobo: g.amountReceivedKobo,
-      at: toDate(g.createdAt) ?? new Date(0),
+      ledgerEntryId: g.id,
+      tenantId: g.tenantId,
+      amountReceivedKobo: g.amountReceivedKobo!,
+      at: g.createdAt,
     })
   );
 }
 
 // Sales. The stored share is the truth: a number is what the platform took
 // (the whole sale when unsplit), null or absent is unknown and gets no
-// entry, exactly as fulfilment decides it (saleRevenue). The status field
-// index serves this collection-group query.
-const sales = await adminDb.collectionGroup("payments").where("status", "==", "success").get();
-for (const doc of sales.docs) {
-  const p = doc.data();
-  if (typeof p.platformShareKobo !== "number" || typeof p.reference !== "string") continue;
-  const tenantId = typeof p.tenantId === "string" ? p.tenantId : doc.ref.parent.parent!.id;
+// entry, exactly as fulfilment decides it (saleRevenue).
+const sales = await db().select().from(payments).where(eq(payments.status, "success"));
+for (const p of sales) {
+  if (p.platformShareKobo === null) continue;
   const entry = commissionRevenue({
     reference: p.reference,
-    tenantId,
+    tenantId: p.tenantId,
     amountKobo: p.amount,
     hasSplit: true,
     platformShareKobo: p.platformShareKobo,
-    paidAt: toDate(p.createdAt) ?? new Date(0),
+    paidAt: p.createdAt,
   })!;
   entry.kind = p.payeeReference ? "split" : "unsplit";
   expected.set(revenueEntryId("sale", p.reference), entry);
 }
 
-const ledger = await adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).get();
-const held = new Map(ledger.docs.map((d) => [d.id, d.data()]));
+const ledger = await db().select().from(platformRevenue);
+const held = new Map(ledger.map((d) => [d.id, d]));
 
 let missing = 0;
 let differs = 0;
@@ -129,9 +118,9 @@ for (const [id, entry] of expected) {
     console.log(`  MISSING ${entry.source} ${id} ${entry.amountKobo} kobo`);
     if (!apply) continue;
     try {
-      // `create`: if something wrote it since the read, that one stands.
-      await adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).doc(id).create(entry);
-      written += 1;
+      // If something wrote it since the read, that one stands.
+      const made = await db().insert(platformRevenue).values({ id, ...entry }).onConflictDoNothing().returning();
+      if (made.length > 0) written += 1;
     } catch (error) {
       failed += 1;
       console.log(`  NOT WRITTEN, rerun ${id}: ${(error as Error).name}`);

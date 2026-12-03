@@ -16,28 +16,21 @@
  * tenants a permanent, free entitlement first, so charging starts with new
  * customers rather than by taking something away from existing ones.
  *
- *   npx tsx scripts/seed-addons.mts               # safe default, idempotent
- *   npx tsx scripts/seed-addons.mts --grandfather # before going paid
+ *   npx tsx scripts/seed-addons.mts --target production               # safe default, idempotent
+ *   npx tsx scripts/seed-addons.mts --target production --grandfather # before going paid
  */
 import { loadScriptEnv } from "./load-env.mjs";
 import { targetFromArgs, pointAtTarget } from "./db-target.mjs";
 
-// Loaded, and imported, in this order on purpose. `lib/firebase-admin`
-// initialises the Admin SDK at module scope, so a static import of it would
-// be evaluated before this line and would come up with no credentials.
-// Which files `loadScriptEnv` reads, and why `.env.production` wins: see
-// scripts/load-env.mts.
+// Imported after these on purpose: lib/db reads DATABASE_URL when first
+// used. Say which database (`--target staging|production`).
 loadScriptEnv();
-// Addons are in Postgres: say which (`--target staging|production`).
 pointAtTarget(targetFromArgs());
 
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS, TENANT_COLLECTIONS } = await import(
-  "../lib/firebase-collections"
-);
+const { eq, isNotNull } = await import("drizzle-orm");
 const { ADDON_CATALOG, ADDON_KEYS } = await import("../lib/addon-catalog");
 const { db } = await import("../lib/db");
-const { addons } = await import("../lib/db-schema");
+const { addons, entitlements, locations, tenants } = await import("../lib/db-schema");
 
 const grandfather = process.argv.includes("--grandfather");
 
@@ -71,20 +64,12 @@ async function seed() {
 
 /** Tenants with a captive portal installed on at least one location. */
 async function tenantsUsingPortal(): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
-  const tenants = await adminDb.collection(COLLECTIONS.TENANTS).get();
-
-  for (const tenant of tenants.docs) {
-    const locations = await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenant.id))
-      .get();
-
-    const installed = locations.docs.some((d) => d.data().portalInstalledAt);
-    if (installed) {
-      found.set(tenant.id, tenant.data().slug ?? tenant.id);
-    }
-  }
-  return found;
+  const rows = await db()
+    .selectDistinct({ id: tenants.id, slug: tenants.slug })
+    .from(locations)
+    .innerJoin(tenants, eq(tenants.id, locations.tenantId))
+    .where(isNotNull(locations.portalInstalledAt));
+  return new Map(rows.map((r) => [r.id, r.slug]));
 }
 
 async function main() {
@@ -107,17 +92,11 @@ async function main() {
 
   console.log("\nGranting permanent entitlements...");
   for (const [tenantId, slug] of existing) {
-    const ref = adminDb
-      .collection(TENANT_COLLECTIONS.entitlements(tenantId))
-      .doc("captive-portal");
-
-    if ((await ref.get()).exists) {
-      console.log(`  ${slug}: already has one, left alone`);
-      continue;
-    }
-
     const now = new Date();
-    await ref.set({
+    const granted = await db()
+      .insert(entitlements)
+      .values({
+      tenantId,
       addonKey: "captive-portal",
       source: "purchase",
       status: "active",
@@ -131,8 +110,11 @@ async function main() {
       pastDueSince: null,
       cancelledAt: null,
       updatedAt: now,
-    });
-    console.log(`  ${slug}: granted permanently`);
+      })
+      // An entitlement already there, of any kind, is left alone.
+      .onConflictDoNothing()
+      .returning({ key: entitlements.addonKey });
+    console.log(`  ${slug}: ${granted.length > 0 ? "granted permanently" : "already has one, left alone"}`);
   }
 }
 

@@ -34,7 +34,7 @@ import { db } from "@/lib/db";
 import { apiKeys } from "@/lib/db-schema";
 import { createDocCache } from "@/lib/doc-cache";
 import { isRateLimited, rateLimit } from "@/lib/rate-limit";
-import { createWithinCapacitySql } from "@/lib/tenant-capacity";
+import { createWithinCapacity } from "@/lib/tenant-capacity";
 
 export const API_SCOPES = [
   "plans:read",
@@ -209,7 +209,7 @@ export async function createApiKey(args: {
     lastUsedAt: null,
     requestCount: 0,
   };
-  await createWithinCapacitySql({
+  await createWithinCapacity({
     tenantId: args.tenantId,
     resource: "apiKeys",
     checks: [

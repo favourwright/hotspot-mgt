@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyOwnerWithTenant } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
-import { createWithinCapacitySql } from "@/lib/tenant-capacity";
+import { createWithinCapacity } from "@/lib/tenant-capacity";
 import { assertHookUrl, checkHookHostResolves } from "@/lib/safe-fetch";
 import { encryptHookSecret, generateHookSecret } from "@/lib/hook-secrets";
 import { eq } from "drizzle-orm";
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
     const secret = generateHookSecret();
     const encrypted = encryptHookSecret(secret);
     const endpointId = newId();
-    await createWithinCapacitySql({
+    await createWithinCapacity({
       tenantId: owner.tenantId,
       resource: "webhookEndpoints",
       checks: [

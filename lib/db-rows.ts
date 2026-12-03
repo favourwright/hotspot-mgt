@@ -107,3 +107,14 @@ export function newId(): string {
 export function keysetBefore(timeColumn: AnyColumn, idColumn: AnyColumn, at: Date, id: string) {
   return sql`(${timeColumn}, ${idColumn} collate "C") < (${at.toISOString()}::timestamptz, ${id} collate "C")`;
 }
+
+/**
+ * Whether a query failed on a UNIQUE or primary key: Postgres code 23505.
+ * Drizzle wraps the driver's error, so the cause is looked at too.
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  for (let e = error as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
+    if (e.code === "23505") return true;
+  }
+  return false;
+}

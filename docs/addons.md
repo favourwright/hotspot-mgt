@@ -115,8 +115,8 @@ customers, who could no longer buy vouchers. The fix took one command, but
 nobody knew it was needed until someone looked.
 
 ```bash
-npm run addons:seed                  # safe default: creates missing addons as FREE
-npm run addons:seed -- --grandfather # BEFORE pricing: grants existing users a permanent entitlement
+npm run addons:seed -- --target production                  # safe default: creates missing addons as FREE
+npm run addons:seed -- --target production --grandfather    # BEFORE pricing: grants existing users a permanent entitlement
 ```
 
 The default mode creates any unconfigured addon as `free`, which is

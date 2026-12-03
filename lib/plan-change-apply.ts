@@ -20,8 +20,14 @@
  * racing apply it once and email once.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { db, type Tx } from "@/lib/db";
+import {
+  lockTenantFields,
+  readTenantFields,
+  setTenantFields,
+  updateTenantRow,
+  type TenantFields,
+} from "@/lib/tenant-row";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { invalidateTenant } from "@/lib/tenant-cache";
 import { notifyPlanChanged } from "@/lib/notifications";
@@ -49,7 +55,7 @@ function toDate(value: unknown): Date | null {
  * because this move replaces it.
  */
 export function planChangeWrite(
-  tenant: FirebaseFirestore.DocumentData,
+  tenant: TenantFields,
   plan: BillingPlan,
   now: Date,
   /**
@@ -88,10 +94,10 @@ export function planChangeWrite(
  * the tenant's choice at the limit and their start date are kept.
  */
 export async function writePlanChange(
-  tx: FirebaseFirestore.Transaction,
+  tx: Tx,
   input: {
     tenantId: string;
-    tenant: FirebaseFirestore.DocumentData;
+    tenant: TenantFields;
     plan: BillingPlan;
     now: Date;
     /** The uid that asked, or "system" for a booked move coming due. */
@@ -99,18 +105,15 @@ export async function writePlanChange(
   }
 ): Promise<{ paidThrough: Date | null }> {
   const { tenantId, tenant, plan, now } = input;
-  // A cached read outside the transaction: a plan's price is not what the
-  // transaction protects, the tenant document is.
-  const current = typeof tenant.planId === "string" ? await getBillingPlanById(tenant.planId) : null;
+  // A cached read, not locked: a plan's price is not what the transaction
+  // protects, the tenant row is. On a miss it reads through `tx`.
+  const current = typeof tenant.planId === "string" ? await getBillingPlanById(tenant.planId, tx) : null;
   const { paidThrough, update } = planChangeWrite(tenant, plan, now, current?.monthlyFee);
   const terms = parseOverflowTerms(tenant.overflow);
   const nextTerms = terms ? termsAfterPlanChange(terms, plan) : null;
-  tx.update(
-    adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId),
-    nextTerms ? { ...update, overflow: nextTerms } : update
-  );
+  await setTenantFields(tx, tenantId, nextTerms ? { ...update, overflow: nextTerms } : update);
   if (nextTerms) {
-    writeTermsLogEntry(tx, tenantId, { terms: nextTerms, source: "plan_change", by: input.by, at: now });
+    await writeTermsLogEntry(tx, tenantId, { terms: nextTerms, source: "plan_change", by: input.by, at: now });
   }
   return { paidThrough };
 }
@@ -154,9 +157,8 @@ export async function applyPlanChangeNow(
   now: Date = new Date(),
   by: string = "system"
 ): Promise<{ paidThrough: Date | null }> {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  const { paidThrough, slug } = await adminDb.runTransaction(async (tx) => {
-    const tenant = (await tx.get(tenantRef)).data();
+  const { paidThrough, slug } = await db().transaction(async (tx) => {
+    const tenant = await lockTenantFields(tx, tenantId);
     if (!tenant) throw new Error(`tenant ${tenantId} not found`);
     const { paidThrough } = await writePlanChange(tx, { tenantId, tenant, plan, now, by });
     return { paidThrough, slug: tenant.slug as string | undefined };
@@ -183,20 +185,18 @@ export async function schedulePlanChange(input: {
     requestedBy: input.requestedBy,
     acceptFrozenLimits: input.acceptFrozenLimits,
   };
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(input.tenantId);
-  await tenantRef.update({ scheduledPlanChange: change, updatedAt: now });
-  const slug = (await tenantRef.get()).data()?.slug;
-  refreshTenantCache(typeof slug === "string" ? slug : undefined);
+  const slug = await updateTenantRow(input.tenantId, { scheduledPlanChange: change, updatedAt: now });
+  if (slug === null) throw new Error(`tenant ${input.tenantId} not found`);
+  refreshTenantCache(slug);
   return change;
 }
 
 /** Drops a scheduled change: the tenant keeps the plan they are on. False when there was none. */
 export async function cancelScheduledPlanChange(tenantId: string): Promise<boolean> {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  const slug = await adminDb.runTransaction(async (tx) => {
-    const tenant = (await tx.get(tenantRef)).data();
+  const slug = await db().transaction(async (tx) => {
+    const tenant = await lockTenantFields(tx, tenantId);
     if (!tenant || !parseScheduledPlanChange(tenant.scheduledPlanChange)) return null;
-    tx.update(tenantRef, { scheduledPlanChange: null, updatedAt: new Date() });
+    await setTenantFields(tx, tenantId, { scheduledPlanChange: null, updatedAt: new Date() });
     return (tenant.slug as string | undefined) ?? "";
   });
   if (slug === null) return false;
@@ -216,13 +216,12 @@ export async function applyDueScheduledPlanChange(
   tenantId: string,
   now: Date = new Date()
 ): Promise<boolean> {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  const change = parseScheduledPlanChange((await tenantRef.get()).data()?.scheduledPlanChange);
+  const change = parseScheduledPlanChange((await readTenantFields(tenantId))?.scheduledPlanChange);
   if (!change || change.effectiveAt.getTime() > now.getTime()) return false;
   const plan = await getBillingPlanById(change.planId);
 
-  const result = await adminDb.runTransaction(async (tx) => {
-    const tenant = (await tx.get(tenantRef)).data();
+  const result = await db().transaction(async (tx) => {
+    const tenant = await lockTenantFields(tx, tenantId);
     if (!tenant) return null;
     const current = parseScheduledPlanChange(tenant.scheduledPlanChange);
     // Cancelled or replaced since it was read: whoever did that decided.
@@ -235,7 +234,7 @@ export async function applyDueScheduledPlanChange(
     }
     const slug = tenant.slug as string | undefined;
     if (!plan) {
-      tx.update(tenantRef, { scheduledPlanChange: null, updatedAt: now });
+      await setTenantFields(tx, tenantId, { scheduledPlanChange: null, updatedAt: now });
       return { applied: false, slug, previousPlanName: "" };
     }
     await writePlanChange(tx, { tenantId, tenant, plan, now, by: "system" });

@@ -300,12 +300,12 @@ unable to sign in or buy vouchers, with nothing in the UI saying why.
 Before changing an addon from free to paid, always:
 
 ```bash
-npm run addons:seed -- --grandfather
+npm run addons:seed -- --target production --grandfather
 ```
 
 That grants a permanent entitlement to tenants already using the feature, so
 charging starts with new customers instead of taking something away. The plain
-`npm run addons:seed` is the safe-by-default version and creates any
+`npm run addons:seed -- --target production` is the safe-by-default version and creates any
 unconfigured addon as **free**, which is what keeps the deploy that introduces a
 gate from being the thing that breaks production.
 
@@ -410,8 +410,8 @@ upgrades, book downgrades" at `/superadmin/config`: new requests move at once as
    by hand.
 8. **Your own business first, if you can.** Fill an internal tenant to its limit and buy
    past it with real money: check the split, the ledger, the "Beyond limit" badge and
-   `npm run overflow:reconcile`.
-9. **From then,** run `npm run overflow:reconcile` daily (it exits 1 on any disagreement),
+   `npm run overflow:reconcile -- --target production`.
+9. **From then,** run `npm run overflow:reconcile -- --target production` daily (it exits 1 on any disagreement),
    and check `/superadmin/overflow`, a read-only view of who is being charged.
 
 To stop charging at any point: **Suspended**, never Off. Suspended keeps everyone who was
