@@ -66,3 +66,4 @@ for (const row of rows) {
 }
 console.log(`\n${Object.entries(tally).map(([k, n]) => `${k}: ${n}`).join(", ")}`);
 if (!apply) console.log("Dry run: nothing was created. Run again with --apply.");
+process.exit(0);

@@ -318,7 +318,10 @@ export async function POST(request: NextRequest) {
         accountName,
         knomadPayeeReference: null,
       });
-      if (payee.kind !== "ready") console.warn(`[signup] no payee yet for ${slug}: ${payee.kind}`);
+      if (payee.kind !== "ready") {
+        const detail = "detail" in payee ? ` (${payee.detail})` : "";
+        console.warn(`[signup] no payee yet for ${slug}: ${payee.kind}${detail}`);
+      }
     } catch (error) {
       console.error(`[signup] payee for ${slug} failed:`, error);
     }
