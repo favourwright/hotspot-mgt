@@ -1,6 +1,9 @@
 # Supabase migration: plan
 
-Status: proposal, 2026-11-29. Nothing built. Not yet decided.
+Status: phase 1 built on branch `supabase-migration`, 2026-12-03: schema
+(`lib/db-schema.ts`, 43 tables), migrations (`drizzle/`), the lockdown, and
+`npm run db:check`, applied to the staging project. The local test database
+moves to phase 3, with the first emulator test it replaces.
 
 ## Objective
 
@@ -152,6 +155,19 @@ Phases 1 to 4 happen on a branch and change nothing in production.
   `scripts/push-env.sh`. Names only, never values.
 - Done when: migrations apply cleanly to an empty local database and to
   staging.
+
+Built notes:
+- `npm run db:generate` makes a migration from `lib/db-schema.ts`;
+  `npm run db:migrate` applies them and refuses the transaction pooler;
+  `npm run db:check` checks Zod fields against columns, and that every table
+  in `app` has RLS on and no grants to `anon` or `authenticated`.
+- A new table needs its own `ENABLE ROW LEVEL SECURITY` in a migration;
+  `db:check` fails without it.
+- Tables were designed from an inventory of every stored field (2026-12-03),
+  not only the Zod schemas, which cover about a third of the collections.
+- `DATABASE_URL` is in `.env.development.local` only, so `npm run env:check`
+  fails until production's is in `.env.production`. Pushing it to the VPS is
+  a new credential there and needs sign-off.
 
 ### Phase 2: the copy script, rehearsed
 
