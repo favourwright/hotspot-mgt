@@ -43,6 +43,7 @@ export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
   const defaults: EmailSettings = {
     alertRecipients: fallback ? [fallback] : [],
     supportEmail: fallback ?? "",
+    dailySendLimit: null,
     updatedAt: null,
   };
 
@@ -71,6 +72,10 @@ export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
         typeof data.supportEmail === "string" && data.supportEmail.trim()
           ? data.supportEmail.trim()
           : defaults.supportEmail,
+      dailySendLimit:
+        typeof data.dailySendLimit === "number" && Number.isInteger(data.dailySendLimit) && data.dailySendLimit > 0
+          ? data.dailySendLimit
+          : null,
       updatedAt: toDate(data.updatedAt),
     };
   } catch (error) {
@@ -80,7 +85,7 @@ export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
 });
 
 export async function setEmailSettings(
-  updates: Partial<Pick<EmailSettings, "alertRecipients" | "supportEmail">>
+  updates: Partial<Pick<EmailSettings, "alertRecipients" | "supportEmail" | "dailySendLimit">>
 ): Promise<void> {
   const payload: Record<string, unknown> = { updatedAt: new Date() };
 
@@ -91,6 +96,7 @@ export async function setEmailSettings(
       ...new Set(updates.alertRecipients.map((a) => a.trim().toLowerCase())),
     ].filter((a) => a.includes("@"));
   }
+  if (updates.dailySendLimit !== undefined) payload.dailySendLimit = updates.dailySendLimit;
   if (typeof updates.supportEmail === "string") {
     payload.supportEmail = updates.supportEmail.trim().toLowerCase();
   }

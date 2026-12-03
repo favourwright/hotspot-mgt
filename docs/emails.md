@@ -80,6 +80,18 @@ Four environment variables, all documented in `.env.example`:
 otherwise a correctly-configured template list would look fine while nothing
 was actually being delivered.
 
+## Daily sending count
+
+Mailtrap drops anything past its daily sending limit and nothing resends it
+(see `docs/open-items.md`), so `/superadmin/emails` shows today's count against
+that limit, the way a tenant sees their customers against their plan. Every
+send adds to `emailUsage/{YYYY-MM-DD}` (UTC day), one per recipient because that
+is how the provider counts: `sent`, `dropped` (refused for the daily limit) or
+`failed` (any other refusal). Emails skipped before sending (switched off, opted
+out) are not counted. The limit itself is typed in on the page from the Mailtrap
+plan (`dailySendLimit` in `emailConfig/settings`); nothing reads it but the meter.
+`lib/email-usage.ts`.
+
 ## Recipients
 
 Two values live at `/superadmin/emails` rather than in the environment, because
@@ -253,6 +265,9 @@ ends, `owner.plan_fee_due` once it has, `owner.plan_fee_locked` when sales pause
 cron; `owner.subscription_renewed` (a key from the subscription days, kept so its switch
 carries on) is the plan receipt, and `owner.purchase_received` the receipt for
 an addon, credits or an upgrade's top-up, each sent by whichever call applied the payment, once.
+The same call sends `platform.billing_payment` to the platform recipients, so every
+payment a tenant makes to us is seen, with what it bought and, for an upgrade's top-up,
+how the amount was worked out. A paid signup has no separate one: `platform.new_tenant` covers it.
 A move to a cheaper plan with paid time ahead is booked rather than made
 (`docs/billing-and-payments.md`): `owner.plan_change_scheduled` is the record of it,
 sent when it is booked, and `owner.plan_changed` says it has happened, sent once by

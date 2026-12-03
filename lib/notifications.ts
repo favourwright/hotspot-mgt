@@ -1225,6 +1225,33 @@ export async function notifyPlatformSplitMismatch(params: {
 }
 
 /**
+ * A tenant's payment to the platform was applied (lib/billing-charges.ts), sent
+ * once per charge by the call that applied it, beside the owner's receipt.
+ * `detail` says what the money bought and, for an upgrade, how it was priced.
+ */
+export async function notifyPlatformBillingPayment(params: {
+  tenantId: string;
+  reference: string;
+  item: string;
+  amountKobo: number;
+  detail: string;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+
+  await sendEmail("platform.billing_payment", {
+    to: await platformRecipients(),
+    variables: {
+      business_name: tenant?.businessName ?? params.tenantId,
+      item: params.item,
+      amount: formatNaira(params.amountKobo),
+      reference: params.reference,
+      detail: params.detail,
+      tenant_admin_url: absoluteUrl(tenant ? tenantUrl(tenant.slug, "/admin") : "/superadmin"),
+    },
+  });
+}
+
+/**
  * Charges keep failing to start because the payment provider is not answering
  * (lib/payment-start-alert.ts decides when, at most once every 30 minutes).
  */

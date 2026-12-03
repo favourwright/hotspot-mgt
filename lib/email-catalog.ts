@@ -740,6 +740,16 @@ export const EMAIL_CATALOG = [
     ],
   },
   {
+    key: "platform.billing_payment",
+    name: "Tenant paid the platform",
+    audience: "platform",
+    description:
+      "A tenant's payment to the platform was applied: a plan month, an upgrade's top-up, an addon or voucher generation credits. Says what it bought and, for an upgrade, how the amount was worked out. A paid signup is covered by the new business email.",
+    trigger: "Billing confirmation, once per charge, by the call that applied it (lib/billing-charges.ts)",
+    status: "wired",
+    variables: ["business_name", "item", "amount", "reference", "detail", "tenant_admin_url"],
+  },
+  {
     key: "platform.payment_start_failing",
     name: "Payments are failing to start",
     audience: "platform",

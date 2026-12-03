@@ -13,6 +13,7 @@ const UpdateEmailsSchema = z.object({
     .object({
       alertRecipients: z.array(z.string().trim().email()).max(25).optional(),
       supportEmail: z.string().trim().email().or(z.literal("")).optional(),
+      dailySendLimit: z.number().int().positive().max(10_000_000).nullable().optional(),
     })
     .optional(),
   switches: z
