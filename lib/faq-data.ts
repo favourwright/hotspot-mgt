@@ -234,7 +234,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "No. You sign in with a username and password, and that works either way. Phones use a private address by default, and it can change between visits. That can stop the hotspot recognising your device when you return, and can count one phone as a new device on plans that limit how many can connect.",
+            text: "No. You sign in with a username and password, and that works either way. Phones use a private address by default, and it can change between visits. That can stop the hotspot recognising your device when you return, and can count one phone as a new device on plans that limit how many can connect. If your phone uses one, you may be asked to confirm before connecting. If it is set to Fixed, you have nothing to change.",
           },
         ],
       },
@@ -723,7 +723,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "Yes. In Settings you can add a support phone number, with an option to mark it as WhatsApp. You can also turn off the note about private addresses shown under the Connect button.",
+            text: "Yes. In Settings you can add a support phone number, with an option to mark it as WhatsApp. You can also turn off the private address note above the sign-in form, and the confirmation customers with a private address see before they connect.",
           },
         ],
       },

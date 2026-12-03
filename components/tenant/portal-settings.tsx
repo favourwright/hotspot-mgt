@@ -124,9 +124,10 @@ export function PortalSettings({ initial, canEdit }: PortalSettingsProps) {
             </Label>
             <p className="max-w-xl text-xs text-muted-foreground">
               Tells customers that a private or random Wi-Fi address can make
-              this network treat their phone as a new device each time. Most
-              phones have this turned on, so the notice is on by default.
-              Switch it off if you would rather not display the notice.
+              this network treat their phone as a new device each time. When
+              we detect one, customers are also asked to confirm before they
+              connect or buy, with steps to change it. Nobody is blocked.
+              Switch it off if you would rather not show either.
             </p>
           </div>
           <Switch

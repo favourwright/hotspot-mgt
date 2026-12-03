@@ -95,6 +95,7 @@ export default async function PortalPlansPage({
           session={session}
           tenantSlug={tenantSlug}
           checkout={checkout}
+          showMacNotice={tenant.portalMacNotice}
         />
 
         <PortalSupport

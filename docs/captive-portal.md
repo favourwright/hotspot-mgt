@@ -78,8 +78,9 @@ Both are fields on the tenant document, edited at
 `PATCH /api/admin/portal-settings`). The portal already loads that document,
 so neither costs a read.
 
-**`portalMacNotice`** shows a note about private/random MAC addresses under
-the Connect button. **On by default**, because iOS and Android both ship
+**`portalMacNotice`** shows a note about private/random MAC addresses above
+the voucher fields, and a confirm on Connect and on Buy when the device's
+address is private (see "The private-address confirm" below). **On by default**, because iOS and Android both ship
 private addressing turned on, so the condition it warns about is the common
 case rather than the exception. It is a schema default rather than a
 backfill: every tenant document without the field reads as `true`, and an
@@ -91,6 +92,36 @@ not block it. What it really breaks is being recognised between visits
 (`lastVoucherForDevice` keys on the MAC) and a plan's `sharedUsers` device
 count. A notice that predicts a failure the customer then does not hit
 generates the support calls it was meant to prevent.
+
+### The private-address confirm
+
+A tenant kept explaining the same thing to customers whose phones rotated
+their address. The confirm (`components/portal/private-mac-confirm.tsx`)
+tells them before they connect, and **gates nothing**.
+
+- **Detection** is one bit: a private address has the IEEE
+  locally-administered bit set, so its second hex digit is `2`, `6`, `A` or
+  `E` (`lib/mac-address.ts`, `npm run test:mac-address`). A missing or
+  unparseable `mac` counts as not private.
+- **It cannot tell Fixed from Rotating.** Both look identical on a single
+  visit. That is why this is a warning and not a refusal: blocking on the
+  bit turned away iOS Fixed users who had nothing wrong. The copy asks the
+  customer, who can see their own setting.
+- **Dismissal is keyed on the MAC** in `localStorage`. A Fixed address is the
+  same key every visit, so it is asked once. A Rotating one is a new key, so
+  it is asked again exactly when it is still relevant. Captive browsers
+  often refuse storage; then it is asked every visit, which costs one tap.
+- **On the tap, not on page load.** Most phones ship private addressing on,
+  so a load-time dialog would sit between most customers and the form.
+- **Before checkout, too.** A portal purchase logs the device straight in,
+  so the plans page asks before the money moves.
+
+Rejected on the way, so nobody rebuilds them: blocking private addresses
+outright (catches Fixed); detecting rotation after the fact from
+`user-session-limit` errors (the stale session outlives the fix by the
+keepalive timeout); and a "sign out my other session" button (it is a
+logout page by another name, and would let anyone with a code take a
+voucher from the device using it).
 
 **`supportPhone`** and **`supportPhoneIsWhatsapp`** put a support line at the
 foot of both routes. Stored E.164 by `lib/phone.ts`, which normalises the

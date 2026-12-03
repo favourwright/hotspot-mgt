@@ -46,6 +46,7 @@ import { formatDeviceLimit, formatNaira } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 import { authUrlWithNext } from "@/lib/safe-redirect";
 import type { PortalSession } from "@/lib/captive-portal";
+import { usePrivateMacConfirm } from "@/components/portal/private-mac-confirm";
 import type { PortalCheckoutConfig } from "@/lib/portal-checkout";
 import type { Plan } from "@/types/schemas";
 
@@ -54,6 +55,8 @@ interface PortalPlansProps {
   session: PortalSession;
   tenantSlug: string;
   checkout: PortalCheckoutConfig;
+  /** The tenant's `portalMacNotice` switch - see usePrivateMacConfirm. */
+  showMacNotice: boolean;
 }
 
 /**
@@ -81,6 +84,7 @@ export function PortalPlans({
   session,
   tenantSlug,
   checkout,
+  showMacNotice,
 }: PortalPlansProps) {
   const { user, loading: authLoading } = useAuth();
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
@@ -90,6 +94,12 @@ export function PortalPlans({
   const [everOpened, setEverOpened] = useState(false);
   // Bumped on every open so the dialog starts each purchase fresh.
   const [checkoutSession, setCheckoutSession] = useState(0);
+  const { confirm: confirmPrivateMac, dialog: privateMacDialog } =
+    usePrivateMacConfirm({
+      mac: session.mac,
+      enabled: showMacNotice,
+      continueLabel: "Continue to buy",
+    });
 
   const openCheckout = (plan: Plan) => {
     if (!user) {
@@ -99,10 +109,16 @@ export function PortalPlans({
       window.location.assign(authUrlWithNext(window.location.href));
       return;
     }
-    setSelectedPlan(plan);
-    setEverOpened(true);
-    setCheckoutSession((n) => n + 1);
-    setCheckoutOpen(true);
+    // Before paying, not after: a portal purchase logs this device straight
+    // in, so the moment to change the address setting is before the money
+    // moves. Signed-out buyers are asked on their return, when they tap Buy
+    // again.
+    confirmPrivateMac(() => {
+      setSelectedPlan(plan);
+      setEverOpened(true);
+      setCheckoutSession((n) => n + 1);
+      setCheckoutOpen(true);
+    });
   };
 
   if (plans.length === 0) {
@@ -170,6 +186,8 @@ export function PortalPlans({
           </SurfaceCard>
         ))}
       </div>
+
+      {privateMacDialog}
 
       {everOpened && (
         <PortalCheckoutDialog

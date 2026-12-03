@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { portalHref, type PortalSession } from "@/lib/captive-portal";
 import { friendlyPortalError } from "@/lib/hotspot-errors";
+import { usePrivateMacConfirm } from "@/components/portal/private-mac-confirm";
 
 interface PortalLoginProps {
   session: PortalSession;
@@ -24,7 +25,8 @@ interface PortalLoginProps {
   tenantSlug: string;
   /**
    * The tenant's `portalMacNotice` switch, on unless an owner has turned
-   * it off - see components/tenant/portal-settings.tsx.
+   * it off - see components/tenant/portal-settings.tsx. Drives both the
+   * quiet line above the fields and the confirm on Connect.
    */
   showMacNotice: boolean;
 }
@@ -60,6 +62,12 @@ export function PortalLogin({
   showMacNotice,
 }: PortalLoginProps) {
   const [submitting, setSubmitting] = useState(false);
+  const { confirm: confirmPrivateMac, dialog: privateMacDialog } =
+    usePrivateMacConfirm({
+      mac: session.mac,
+      enabled: showMacNotice,
+      continueLabel: "Connect anyway",
+    });
 
   // Whatever RouterOS said, turned into something the customer can act on.
   // Null when the attempt did not fail, so nothing renders on a first visit.
@@ -73,8 +81,10 @@ export function PortalLogin({
    * to build a URL from.
    */
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    setSubmitting(true);
-    if (!session.linkLoginOnly) return;
+    if (!session.linkLoginOnly) {
+      setSubmitting(true);
+      return;
+    }
 
     event.preventDefault();
 
@@ -84,10 +94,15 @@ export function PortalLogin({
     url.searchParams.set("password", String(form.get("password") ?? ""));
     if (session.linkOrig) url.searchParams.set("dst", session.linkOrig);
 
-    // `assign`, not `replace`: a failed login bounces back to the router's
-    // own error page, and Back has to return here rather than to whatever
-    // the client was originally trying to reach.
-    window.location.assign(url.toString());
+    // Credentials are read before the warning opens, so what the customer
+    // typed is what gets sent even if the form re-renders behind it.
+    confirmPrivateMac(() => {
+      setSubmitting(true);
+      // `assign`, not `replace`: a failed login bounces back to the router's
+      // own error page, and Back has to return here rather than to whatever
+      // the client was originally trying to reach.
+      window.location.assign(url.toString());
+    });
   }
 
   if (!session.linkLoginOnly) {
@@ -233,6 +248,7 @@ export function PortalLogin({
             {submitting ? "Connecting..." : "Connect"}
           </Button>
         </form>
+        {privateMacDialog}
       </SurfaceCardContent>
     </SurfaceCard>
   );
