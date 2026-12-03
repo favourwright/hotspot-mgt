@@ -232,6 +232,8 @@ Progress (branch `supabase-migration`):
 | `billing_plans` | Ported, with `writeDisplayOrderSql` |
 | `coupons` | Ported (lib/coupons.ts and the admin route) |
 | Shared reads (lib/firestore-helpers.ts) | Ported: tenants, locations, routers, plans, vouchers, payments, customers, credentials, platform stats, revenue and earnings. 183 of 183 parity checks match |
+| `users`, tenant row cache | Ported: lib/user-row.ts, session, register, auth helpers, server auth, profile creation, email reconcile, getTenantDocById. Checked on staging without Firestore (quota out, see below) |
+| Onboarding (create-tenant) | Phase 4: its tenant write is batched with the signup charge (`prepareSignupClaim` in billing-charges) |
 
 Rules the port follows:
 - **Module by module** (decided 2026-12-03). Each module moves wholly to
@@ -262,6 +264,18 @@ Rules the port follows:
 - A field the code writes but no document has yet (so the inventory could
   not see it) shows up as a type error on the ported write; add the column
   then. Found so far: `entitlements.renewalNotifiedFor`.
+
+**Read quota, 2026-12-03.** Repeated `pg:copy --reset` runs and parity
+checks reading whole collections exhausted the shared project's Spark read
+quota at 12:45 Lagos, failing production reads until 09:00 the next day.
+Dev and production share one Firebase project, so every script read is one
+production cannot make. From then on: refresh staging at most once per
+session, run parity against that copy, never reread whole collections from
+Firestore, and count a script's reads before running it. The cutover copy
+is one pass (about 2,400 reads), taken after a reset.
+
+Tests still on the Firestore emulator, to convert: test:signup (and the
+others listed under phase 4).
 
 Docs to update when this lands: `scripts/seed-addons.mts` now needs
 `--target` (docs/addons.md, runbook step 5b).

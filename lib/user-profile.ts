@@ -1,7 +1,5 @@
-import { FieldValue } from "firebase-admin/firestore";
-
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { db } from "@/lib/db";
+import { users } from "@/lib/db-schema";
 import { syncUserClaims } from "@/lib/auth-claims-admin";
 import { notifyCustomerWelcome } from "@/lib/notifications";
 
@@ -16,9 +14,10 @@ import { notifyCustomerWelcome } from "@/lib/notifications";
  * buyers at gex were refused on 2026-11-29: Firebase had made their login and
  * the browser's second call, the one that made the profile, never arrived).
  *
- * `create()`, not `set()`: two of those callers can race for the same new
- * account, and only the one whose write lands sends the welcome email. The
- * other gets "exists" and does nothing, because the winner already did it.
+ * An insert that does nothing on conflict: two of those callers can race for
+ * the same new account, and only the one whose row lands sends the welcome
+ * email. The other gets "exists" and does nothing, because the winner
+ * already did it.
  *
  * Only ever a customer. Owner and superadmin are reached from a customer
  * document by onboarding and by `/api/auth/register`, both of which check
@@ -28,19 +27,12 @@ export async function createCustomerProfile(
   uid: string,
   email: string
 ): Promise<"created" | "exists"> {
-  try {
-    await adminDb.collection(COLLECTIONS.USERS).doc(uid).create({
-      uid,
-      email,
-      role: "customer",
-      tenantId: null,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-  } catch (error) {
-    // 6 is ALREADY_EXISTS: another caller made it first.
-    if ((error as { code?: number }).code === 6) return "exists";
-    throw error;
-  }
+  const made = await db()
+    .insert(users)
+    .values({ uid, email, role: "customer", tenantId: null })
+    .onConflictDoNothing()
+    .returning({ uid: users.uid });
+  if (made.length === 0) return "exists";
 
   await syncUserClaims(uid, "customer", null);
   // Never throws (docs/emails.md), so a mail outage cannot undo a signup.

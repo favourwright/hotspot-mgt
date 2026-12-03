@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { adminAuth } from "@/lib/firebase-admin";
+import { readUser } from "@/lib/user-row";
 import { claimsFrom, normalizeRole, UserRole } from "@/lib/auth-claims";
 import { backfillUserClaims } from "@/lib/auth-claims-admin";
 import { appRootDomain } from "@/lib/app-host";
@@ -100,13 +100,11 @@ export async function getServerUser(): Promise<ServerUser | null> {
   }
 
   // Cookie predates custom claims - read the document and backfill them.
-  // A failure here is deliberately NOT caught: Firestore being unreachable is
+  // A failure here is deliberately NOT caught: the database being unreachable is
   // not the same as being signed out, and treating it as such sends a
   // perfectly valid session back to /auth in a loop. Let it surface.
-  const userDoc = await adminDb.collection(COLLECTIONS.USERS).doc(decoded.uid).get();
-  if (!userDoc.exists) return null;
-
-  const data = userDoc.data()!;
+  const data = await readUser(decoded.uid);
+  if (!data) return null;
   const role = normalizeRole(data.role) ?? "customer";
   const tenantId = data.tenantId ?? null;
 

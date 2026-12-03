@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { adminAuth } from "@/lib/firebase-admin";
+import { readUser } from "@/lib/user-row";
 import { claimsFrom, normalizeRole } from "@/lib/auth-claims";
 import { syncUserClaims } from "@/lib/auth-claims-admin";
 import {
@@ -34,9 +34,8 @@ export async function POST(request: NextRequest) {
     let claimsStale = false;
     if (!claimsFrom(decoded)) {
       try {
-        const userDoc = await adminDb.collection(COLLECTIONS.USERS).doc(decoded.uid).get();
-        if (userDoc.exists) {
-          const data = userDoc.data()!;
+        const data = await readUser(decoded.uid);
+        if (data) {
           await syncUserClaims(
             decoded.uid,
             normalizeRole(data.role) ?? "customer",

@@ -1,5 +1,5 @@
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { adminAuth } from "@/lib/firebase-admin";
+import { readUser } from "@/lib/user-row";
 import { claimsFrom, normalizeRole, UserRole } from "@/lib/auth-claims";
 import { backfillUserClaims } from "@/lib/auth-claims-admin";
 
@@ -63,9 +63,9 @@ async function resolveUserFromDocument(
   uid: string,
   tokenEmail?: string
 ): Promise<VerifiedUser> {
-  const userDoc = await adminDb.collection(COLLECTIONS.USERS).doc(uid).get();
+  const userData = await readUser(uid);
 
-  if (!userDoc.exists) {
+  if (!userData) {
     // A valid Firebase login with no profile: the account was made and the
     // step that makes the profile never ran. Refusing it is what stopped
     // buyers at gex on 2026-11-29 with "Unable to check availability", and
@@ -78,7 +78,6 @@ async function resolveUserFromDocument(
     return { uid, email: tokenEmail, role: "customer", tenantId: null };
   }
 
-  const userData = userDoc.data()!;
   const role = normalizeRole(userData.role) ?? "customer";
   const tenantId = userData.tenantId || null;
 

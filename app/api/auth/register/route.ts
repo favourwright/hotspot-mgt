@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { adminAuth } from "@/lib/firebase-admin";
+import { db } from "@/lib/db";
+import { tenants, users } from "@/lib/db-schema";
+import { readUser } from "@/lib/user-row";
 import { normalizeRole } from "@/lib/auth-claims";
 import { syncUserClaims } from "@/lib/auth-claims-admin";
 import { z } from "zod";
-import { FieldValue } from "firebase-admin/firestore";
 import { createCustomerProfile } from "@/lib/user-profile";
 import { reconcileEmail } from "@/lib/email-identity";
 import { superadminIdentity } from "@/lib/superadmin-identity";
@@ -62,7 +64,7 @@ export type ClaimDecision =
  */
 export async function claimsFromDocument(
   uid: string,
-  stored: FirebaseFirestore.DocumentData | undefined,
+  stored: { role?: unknown; tenantId?: unknown } | null | undefined,
   isDesignatedSuperadmin: boolean,
   currentClaims: { role: unknown; tenantId: unknown },
   lookupTenantOwnerUid: (tenantId: string) => Promise<string | null> =
@@ -112,12 +114,11 @@ export async function claimsFromDocument(
 }
 
 async function defaultTenantOwnerUid(tenantId: string): Promise<string | null> {
-  const tenantDoc = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .get();
-  const ownerUid = tenantDoc.data()?.ownerUid;
-  return typeof ownerUid === "string" ? ownerUid : null;
+  const [row] = await db()
+    .select({ ownerUid: tenants.ownerUid })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId));
+  return row?.ownerUid ?? null;
 }
 
 export async function POST(request: NextRequest) {
@@ -178,13 +179,9 @@ export async function POST(request: NextRequest) {
     );
 
     // Check if user document already exists
-    const existingUser = await adminDb
-      .collection(COLLECTIONS.USERS)
-      .doc(uid)
-      .get();
+    const existingData = await readUser(uid);
 
-    if (existingUser.exists) {
-      const existingData = existingUser.data();
+    if (existingData) {
 
       // Our copies of the address, brought back in line with Firebase Auth.
       //
@@ -201,9 +198,10 @@ export async function POST(request: NextRequest) {
       }
 
       if (mayElevate && existingData?.role !== "superadmin") {
-        await adminDb.collection(COLLECTIONS.USERS).doc(uid).update({
-          role: "superadmin",
-        });
+        await db()
+          .update(users)
+          .set({ role: "superadmin", updatedAt: new Date() })
+          .where(eq(users.uid, uid));
         await syncUserClaims(uid, "superadmin", existingData?.tenantId || null);
         return NextResponse.json({
           success: true,
@@ -255,13 +253,11 @@ export async function POST(request: NextRequest) {
 
     if (mayElevate) {
       // The operator account: no welcome email, it is not a signup.
-      await adminDb.collection(COLLECTIONS.USERS).doc(uid).set({
-        uid,
-        email,
-        role: "superadmin",
-        tenantId: null,
-        createdAt: FieldValue.serverTimestamp(),
-      });
+      const profile = { uid, email, role: "superadmin", tenantId: null };
+      await db()
+        .insert(users)
+        .values(profile)
+        .onConflictDoUpdate({ target: users.uid, set: { ...profile, createdAt: new Date() } });
       await syncUserClaims(uid, "superadmin", null);
       return NextResponse.json({
         success: true,

@@ -86,7 +86,7 @@ export function invalidateTenant(slug: string): void {
 }
 
 /**
- * The raw tenant document, deduplicated within one request.
+ * The raw tenant row, deduplicated within one request.
  *
  * Separate from `getCachedTenantBySlug` on purpose, and only React-cached:
  * this is the document several unrelated helpers each reach for by id while
@@ -97,19 +97,23 @@ export function invalidateTenant(slug: string): void {
  * live billing state (`nextBillingDate`) written when a plan payment is
  * applied (lib/billing-charges.ts).
  *
- * Returns the raw data rather than a parsed `Tenant` because its callers
+ * Returns the raw row rather than a parsed `Tenant` because its callers
  * each want two or three fields and `TenantSchema.parse` would reject a
  * partially-written document they would otherwise cope with.
  */
 export const getTenantDocById = cache(async function getTenantDocById(
   tenantId: string
 ): Promise<FirebaseFirestore.DocumentData | undefined> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
+  const { eq } = await import("drizzle-orm");
+  const { db } = await import("@/lib/db");
+  const { tenants } = await import("@/lib/db-schema");
+  const { reviveDates } = await import("@/lib/db-rows");
 
-  const doc = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .get();
-  return doc.data();
+  const [row] = await db().select().from(tenants).where(eq(tenants.id, tenantId));
+  if (!row) return undefined;
+  // Null columns left out, as the fields a document never had were: its
+  // callers read with `??` and `?.`, and nested times come back as Dates.
+  return Object.fromEntries(
+    Object.entries(reviveDates("tenants", row)).filter(([, v]) => v !== null)
+  );
 });

@@ -29,8 +29,11 @@
  * dialog that only exists in the UI would be decoration.
  */
 
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq, ne } from "drizzle-orm";
+import { adminAuth } from "@/lib/firebase-admin";
+import { db } from "@/lib/db";
+import { customers, tenants, users } from "@/lib/db-schema";
+import { readUser } from "@/lib/user-row";
 import { AuthError } from "@/lib/auth-helpers";
 import { ownActionLink } from "@/lib/action-link";
 
@@ -237,44 +240,36 @@ export async function reconcileEmail(uid: string): Promise<{
 
   if (!email) return { email, updated };
 
-  const userRef = adminDb.collection(COLLECTIONS.USERS).doc(uid);
-  const userDoc = await userRef.get();
-  if (userDoc.exists && userDoc.data()?.email !== email) {
-    await userRef.update({ email });
-    updated.push("users");
-  }
+  // Each write is conditional on the copy differing, so a sign-in whose
+  // address has not changed writes nothing.
+  const fixedUser = await db()
+    .update(users)
+    .set({ email, updatedAt: new Date() })
+    .where(and(eq(users.uid, uid), ne(users.email, email)))
+    .returning({ tenantId: users.tenantId });
+  if (fixedUser.length > 0) updated.push("users");
 
-  const tenantId = userDoc.data()?.tenantId as string | undefined;
+  const tenantId = fixedUser[0]?.tenantId ?? (await readUser(uid))?.tenantId;
   if (tenantId) {
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const tenantDoc = await tenantRef.get();
-    if (tenantDoc.exists && tenantDoc.data()?.ownerEmail !== email) {
-      await tenantRef.update({ ownerEmail: email, updatedAt: new Date() });
-      updated.push("tenants");
-    }
+    const fixedTenant = await db()
+      .update(tenants)
+      .set({ ownerEmail: email, updatedAt: new Date() })
+      .where(and(eq(tenants.id, tenantId), ne(tenants.ownerEmail, email)))
+      .returning({ id: tenants.id });
+    if (fixedTenant.length > 0) updated.push("tenants");
   }
 
-  // A customer can have bought from several tenants, so this is a
-  // collection-group lookup rather than one known path. Bounded by how many
-  // venues one person has ever bought at, which is small. Needs the
-  // COLLECTION_GROUP override on `customers.uid` in firestore.indexes.json.
+  // A customer can have bought from several tenants: every one of their
+  // customer rows. This copy only affects a name in a tenant's customer
+  // list, so a failure here must not fail the reconcile.
   try {
-    const customerDocs = await adminDb
-      .collectionGroup("customers")
-      .where("uid", "==", uid)
-      .limit(50)
-      .get();
-
-    for (const doc of customerDocs.docs) {
-      if (doc.data().email !== email) {
-        await doc.ref.update({ email });
-        updated.push(`customers/${doc.ref.parent.parent?.id ?? "?"}`);
-      }
-    }
+    const fixedCustomers = await db()
+      .update(customers)
+      .set({ email })
+      .where(and(eq(customers.uid, uid), ne(customers.email, email)))
+      .returning({ tenantId: customers.tenantId });
+    for (const row of fixedCustomers) updated.push(`customers/${row.tenantId}`);
   } catch (error) {
-    // A missing collection-group index must not fail the whole reconcile:
-    // the two copies above are the ones that decide where mail goes, and
-    // this one only affects a name in a tenant's customer list.
     console.error("[email-identity] customer reconcile skipped:", error);
   }
 
@@ -283,7 +278,5 @@ export async function reconcileEmail(uid: string): Promise<{
 
 /** Everything a tenant-aware verification email needs, or null for a customer. */
 export async function tenantIdForUser(uid: string): Promise<string | null> {
-  const doc = await adminDb.collection(COLLECTIONS.USERS).doc(uid).get();
-  const tenantId = doc.data()?.tenantId;
-  return typeof tenantId === "string" && tenantId ? tenantId : null;
+  return (await readUser(uid))?.tenantId || null;
 }
