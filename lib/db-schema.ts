@@ -929,6 +929,8 @@ export const wgPeers = app.table(
     assignedIp: text().notNull(),
     backfilled: boolean().notNull().default(false),
     releasedAt: ts(),
+    /** When a router took this tunnel. Written by readPeerForClaim; no copied document had it. */
+    claimedAt: ts(),
     createdAt: createdAt(),
   },
   (t) => [index().on(t.tenantId), index().on(t.assignedIp)],

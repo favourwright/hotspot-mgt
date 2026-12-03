@@ -2,9 +2,7 @@ import { notFound } from "next/navigation";
 import { getTenant, requireTenant } from "@/lib/tenant-context";
 import { indexable } from "@/lib/seo";
 import { tenantUrl } from "@/lib/tenant-url";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { parseLocations } from "@/lib/firestore-helpers";
+import { getTenantLocations } from "@/lib/firestore-helpers";
 import { getCachedActivePlans } from "@/lib/plans-cache";
 import { TenantCustomerHome } from "@/components/tenant/customer-home";
 
@@ -39,16 +37,11 @@ export default async function TenantHomePage({ params }: TenantHomeProps) {
     notFound();
   }
 
-  const [plans, locationsSnapshot] = await Promise.all([
+  const [plans, locations] = await Promise.all([
     // Cached per tenant - this is a per-visitor read on a public page.
     getCachedActivePlans(tenant.id),
-    adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenant.id))
-      .where("active", "==", true)
-      .get(),
+    getTenantLocations(tenant.id, true),
   ]);
-
-  const locations = parseLocations(locationsSnapshot.docs);
 
   return (
     <TenantCustomerHome

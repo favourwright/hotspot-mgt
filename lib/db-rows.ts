@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { sql, type AnyColumn } from "drizzle-orm";
 import type { ZodType } from "zod";
 
 /**
@@ -78,6 +79,12 @@ export function parseRow<S extends ZodType & { shape: Record<string, ZodType> }>
 ): ReturnType<S["parse"]> {
   return schema.parse(dropRejectedNulls(schema.shape, reviveDates(table, row))) as ReturnType<S["parse"]>;
 }
+
+/**
+ * Ids in byte order, which is Firestore's document order; Postgres's default
+ * collation sorts mixed-case ids differently. For ordering only.
+ */
+export const byteOrder = (column: AnyColumn) => sql`${column} collate "C"`;
 
 const ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 

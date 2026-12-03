@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow } from "@/lib/tenant-row";
 import { verifyAuthenticated, handleAuthError, AuthError } from "@/lib/auth-helpers";
 import type { AccountSummary } from "@/lib/account-client";
 
@@ -25,14 +24,10 @@ export async function GET(request: NextRequest) {
 
     let tenant: AccountSummary["tenant"] = null;
     if (user.tenantId) {
-      const tenantDoc = await adminDb
-        .collection(COLLECTIONS.TENANTS)
-        .doc(user.tenantId)
-        .get();
-      const data = tenantDoc.data();
+      const data = await readTenantRow(user.tenantId);
       if (data) {
         tenant = {
-          id: tenantDoc.id,
+          id: data.id,
           slug: data.slug,
           businessName: data.businessName,
           monthlyFee: typeof data.monthlyFee === "number" ? data.monthlyFee : null,

@@ -2,15 +2,14 @@
  * Two (or ten) simultaneous creates against a limit leave exactly as many
  * behind as the limit allows. The rules are pure and tested in
  * test-limits.mts; this is the part only a real Firestore can show, so it
- * runs against the emulator and refuses to run anywhere else.
+ * runs against the emulator and refuses to run anywhere else. Routers,
+ * locations and tunnels moved to Postgres: test:capacity-race-sql.
  *
  *   npm run test:capacity-race
  *
  * which is `firebase emulators:exec --only firestore` around this file.
- * Covers: maxRouters, one location per router, the one decision hook,
- * active API keys, a WireGuard peer claimed by one router only, who may
- * test a tunnel address, a router's
- * unused-code room across batches, and the ALREADY_EXISTS code the signup
+ * Covers: the one decision hook, active API keys, a router's unused-code
+ * room across batches, and the ALREADY_EXISTS code the signup
  * reservations rely on.
  */
 import { generateKeyPairSync } from "node:crypto";
@@ -39,8 +38,6 @@ await fetch(
 const { adminDb } = await import("../lib/firebase-admin");
 const { COLLECTIONS, TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
 const { createWithinCapacity, CapacityError } = await import("../lib/tenant-capacity");
-const { planLimitCheck } = await import("../lib/plan-resource-limit-check");
-const { readPeerForClaim, peerId, assertTunnelAddressOwned } = await import("../lib/wg-peers");
 const { createApiKey } = await import("../lib/api-keys");
 const { setPlatformConfig, DEFAULT_PLATFORM_CONFIG } = await import("../lib/platform-config");
 const { createBatch } = await import("../lib/voucher-generation");
@@ -93,46 +90,6 @@ await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc("tiny").set(plan);
 const tenantId = `t-${Date.now()}`;
 await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).set({ slug: tenantId, planId: "tiny", createdAt: now, nextBillingDate: null });
 
-/* ---------------------------------------------------- maxRouters */
-{
-  const routers = adminDb.collection(TENANT_COLLECTIONS.routers(tenantId));
-  const r = await settle(
-    Array.from({ length: N }, () => async () =>
-      createWithinCapacity({
-        tenantId,
-        resource: "routers",
-        checks: [await planLimitCheck(tenantId, "maxRouters")],
-        write: (tx) => tx.create(routers.doc(), { name: "r", active: true, createdAt: now }),
-      })
-    )
-  );
-  const count = (await routers.count().get()).data().count;
-  check("maxRouters: ten at once leave one", count === 1 && r.ok === 1, `count ${count}, ok ${r.ok}`);
-  check("maxRouters: the rest are refused as full", r.unexpected.length === 0, r.unexpected.join("; "));
-}
-
-/* ---------------------------------------------------- one location per router */
-{
-  const routerId = (await adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).limit(1).get()).docs[0].id;
-  const locations = adminDb.collection(TENANT_COLLECTIONS.locations(tenantId));
-  const r = await settle(
-    Array.from({ length: N }, () => async () =>
-      createWithinCapacity({
-        tenantId,
-        resource: "locations",
-        checks: [await planLimitCheck(tenantId, "maxLocations")],
-        extra: async (tx) => {
-          const taken = await tx.get(locations.where("routerId", "==", routerId).limit(1));
-          if (!taken.empty) throw new CapacityError("taken");
-        },
-        write: (tx) => tx.create(locations.doc(), { name: "l", routerId, active: true }),
-      })
-    )
-  );
-  const count = (await locations.where("routerId", "==", routerId).count().get()).data().count;
-  check("one location per router under a race", count === 1 && r.ok === 1, `count ${count}`);
-}
-
 /* ---------------------------------------------------- one hook */
 {
   const hooks = adminDb.collection(TENANT_COLLECTIONS.hooks(tenantId));
@@ -165,63 +122,6 @@ await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).set({ slug: tenantId
     .filter((r) => r.status === "rejected" && !((r as PromiseRejectedResult).reason instanceof CapacityError))
     .map((r) => String((r as PromiseRejectedResult).reason));
   check("keys over the cap are refused cleanly (full, or busy: try again)", odd.length === 0, [...new Set(odd)].join("; "));
-}
-
-/* ---------------------------------------------------- a peer, one router */
-{
-  const peerTenant = `peer-${Date.now()}`;
-  const peerIp = "10.20.0.50";
-  const key = (Date.now().toString(36) + "x".repeat(43)).slice(0, 43) + "=";
-  await adminDb.collection(COLLECTIONS.WG_PEERS).doc(peerId(key)).set({
-    tenantId: peerTenant,
-    publicKey: key,
-    assignedIp: peerIp,
-    routerId: null,
-    releasedAt: null,
-    createdAt: now,
-  });
-  const routers = adminDb.collection(TENANT_COLLECTIONS.routers(peerTenant));
-  await settle(
-    Array.from({ length: N }, () => () => {
-      const ref = routers.doc();
-      return createWithinCapacity({
-        tenantId: peerTenant,
-        resource: "routers",
-        checks: [],
-        extra: async (tx) => {
-          const peer = await readPeerForClaim(tx, peerTenant, key);
-          (ref as unknown as { claim: (id: string) => void }).claim = peer.claim;
-        },
-        write: (tx) => {
-          tx.create(ref, { name: "r" });
-          (ref as unknown as { claim: (id: string) => void }).claim(ref.id);
-        },
-      });
-    })
-  );
-  const count = (await routers.count().get()).data().count;
-  check("a tunnel is claimed by one router only", count === 1, `count ${count}`);
-  let refused = false;
-  try {
-    await adminDb.runTransaction((tx) => readPeerForClaim(tx, "someone-else", key).then(() => undefined));
-  } catch {
-    refused = true;
-  }
-  check("another tenant cannot claim the tunnel", refused);
-
-  const owned = async (t: string, ip: string) =>
-    assertTunnelAddressOwned(t, ip).then(
-      () => true,
-      () => false
-    );
-  check("a tunnel address can be tested by its tenant", await owned(peerTenant, peerIp));
-  check("but not by another tenant", !(await owned("someone-else", peerIp)));
-  check("a public address is anybody's to test", await owned("someone-else", "102.89.1.1"));
-  const legacyTenant = `legacy-${Date.now()}`;
-  const legacyIp = "10.20.0.77";
-  await adminDb.collection(TENANT_COLLECTIONS.routers(legacyTenant)).doc("old").set({ routerIp: legacyIp });
-  check("a router from before the ledger is still its tenant's", await owned(legacyTenant, legacyIp));
-  check("and nobody else's", !(await owned("someone-else", legacyIp)));
 }
 
 /* ---------------------------------------------------- unused codes per router */

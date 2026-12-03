@@ -1,7 +1,9 @@
 import { unstable_cache, revalidateTag } from "next/cache";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations as locationsTable, routers as routersTable } from "@/lib/db-schema";
+import { byteOrder } from "@/lib/db-rows";
 
 /**
  * What the admin chrome needs to know about a tenant's routers and
@@ -44,24 +46,25 @@ export function tenantFleetTag(tenantId: string): string {
 
 async function loadTenantFleet(tenantId: string): Promise<TenantFleet> {
   const [routers, locations] = await Promise.all([
-    // Unfiltered and projected: no index to maintain, and the router
-    // documents carry credentials that have no business in a cache entry.
-    adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .select("name", "status", "active")
-      .get(),
-    adminDb.collection(TENANT_COLLECTIONS.locations(tenantId)).limit(1).select().get(),
+    // Projected: the router rows carry credentials that have no business
+    // in a cache entry.
+    db()
+      .select({ id: routersTable.id, name: routersTable.name, status: routersTable.status, active: routersTable.active })
+      .from(routersTable)
+      .where(eq(routersTable.tenantId, tenantId))
+      .orderBy(byteOrder(routersTable.id)),
+    db().select({ id: locationsTable.id }).from(locationsTable).where(eq(locationsTable.tenantId, tenantId)).limit(1),
   ]);
 
   return {
-    setupComplete: !locations.empty,
+    setupComplete: locations.length > 0,
     // Inactive routers are not health-checked, so their status is whatever
     // it was when they were switched off and says nothing about today.
     // "pending" is a router mid-registration, which the owner is already
     // looking at.
-    offlineRouters: routers.docs
-      .filter((d) => d.get("active") !== false && d.get("status") === "offline")
-      .map((d) => ({ id: d.id, name: (d.get("name") as string) || "Unnamed router" })),
+    offlineRouters: routers
+      .filter((r) => r.active !== false && r.status === "offline")
+      .map((r) => ({ id: r.id, name: r.name || "Unnamed router" })),
   };
 }
 

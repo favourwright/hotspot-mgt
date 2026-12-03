@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations } from "@/lib/db-schema";
 import { invalidateRouterCache } from "@/lib/router-config";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
 import { handleAuthError } from "@/lib/auth-helpers";
@@ -38,37 +39,31 @@ export async function PATCH(
 
     const updateData = validationResult.data;
 
-    // Check if location exists
-    const locationRef = adminDb.collection(TENANT_COLLECTIONS.locations(tenantId)).doc(id);
-    const locationDoc = await locationRef.get();
+    const [updatedData] = await db()
+      .update(locations)
+      .set({ ...updateData, updatedAt: new Date() })
+      .where(and(eq(locations.tenantId, tenantId), eq(locations.id, id)))
+      .returning();
 
-    if (!locationDoc.exists) {
+    if (!updatedData) {
       return NextResponse.json(
         { success: false, error: "Location not found" },
         { status: 404 }
       );
     }
 
-    // Update location
-    await locationRef.update({
-      ...updateData,
-      updatedAt: new Date(),
-    });
-
     // The location may now point at a different router.
     invalidateRouterCache(tenantId, id);
 
-    const updatedDoc = await locationRef.get();
-    const updatedData = updatedDoc.data();
 
     return NextResponse.json({
       success: true,
       data: {
-        id: updatedDoc.id,
+        id: updatedData.id,
         name: updatedData?.name || '',
         routerId: updatedData?.routerId || '',
         active: updatedData?.active ?? false,
-        updatedAt: updatedData?.updatedAt?.toDate?.()?.toISOString() || new Date().toISOString(),
+        updatedAt: updatedData.updatedAt?.toISOString() || new Date().toISOString(),
       },
     });
   } catch (error) {
@@ -92,18 +87,18 @@ export async function DELETE(
     const verifiedUser = await requireUnlockedOwner(authHeader);
     const { tenantId } = verifiedUser;
 
-    // Check if location exists
-    const locationRef = adminDb.collection(TENANT_COLLECTIONS.locations(tenantId)).doc(id);
-    const locationDoc = await locationRef.get();
+    const deleted = await db()
+      .delete(locations)
+      .where(and(eq(locations.tenantId, tenantId), eq(locations.id, id)))
+      .returning({ id: locations.id });
 
-    if (!locationDoc.exists) {
+    if (deleted.length === 0) {
       return NextResponse.json(
         { success: false, error: "Location not found" },
         { status: 404 }
       );
     }
 
-    await locationRef.delete();
     invalidateRouterCache(tenantId, id);
     // Deleting the last location puts the tenant back into setup.
     invalidateTenantFleet(tenantId);

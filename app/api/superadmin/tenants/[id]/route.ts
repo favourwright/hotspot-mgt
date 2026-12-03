@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { adminDb } from "@/lib/firebase-admin";
 import { verifySuperAdmin, handleAuthError } from "@/lib/auth-helpers";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow, updateTenantRow } from "@/lib/tenant-row";
 import { invalidateTenant } from "@/lib/tenant-cache";
-import { FieldValue } from "firebase-admin/firestore";
 import { notifyTenantStatusChanged } from "@/lib/notifications";
 
 const updateTenantSchema = z.object({
@@ -31,22 +29,18 @@ export async function PATCH(
       );
     }
 
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const tenantDoc = await tenantRef.get();
+    const current = await readTenantRow(tenantId);
 
-    if (!tenantDoc.exists) {
+    if (!current) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
       );
     }
 
-    const previousStatus = tenantDoc.data()?.status;
+    const previousStatus = current.status;
 
-    await tenantRef.update({
-      ...validation.data,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    await updateTenantRow(tenantId, validation.data);
 
     // Only on an actual transition - re-saving the same status should not
     // mail the owner again. "pending" is deliberately not announced: it is an
@@ -63,7 +57,7 @@ export async function PATCH(
     // Drop the cached copy so the change is visible on the next request
     // rather than up to a minute later. Use the stored slug, not the
     // incoming body - a slug change has to clear the entry under the old one.
-    const previousSlug = tenantDoc.data()?.slug;
+    const previousSlug = current.slug;
     if (previousSlug) invalidateTenant(previousSlug);
     const nextSlug = (validation.data as { slug?: string }).slug;
     if (nextSlug && nextSlug !== previousSlug) invalidateTenant(nextSlug);

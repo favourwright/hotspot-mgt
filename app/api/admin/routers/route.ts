@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { routerAddressProblem } from "@/lib/router-address";
-import { adminDb } from "@/lib/firebase-admin";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { routers as routersTable } from "@/lib/db-schema";
+import { byteOrder, newId } from "@/lib/db-rows";
 import {
   AuthError,
   handleAuthError,
@@ -10,11 +13,9 @@ import {
 } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { assertWithinPlanLimit, planLimitCheck } from "@/lib/plan-resource-limit-check";
-import { createWithinCapacity } from "@/lib/tenant-capacity";
+import { createWithinCapacitySql } from "@/lib/tenant-capacity";
 import { assertTunnelAddressOwned, readPeerForClaim, ROUTER_TEST_LIMIT } from "@/lib/wg-peers";
 import { rateLimit } from "@/lib/rate-limit";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
 import { routerPasswordFields } from "@/lib/router-credentials";
 import { testRouterConnection } from "@/lib/mikrotik";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
@@ -38,22 +39,22 @@ export async function GET(request: NextRequest) {
     const tenantSlug = request.headers.get(TENANT_SLUG_HEADER);
     const { tenantId } = await verifyTenantAccessBySlug(authHeader, tenantSlug);
 
-    const snapshot = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .orderBy("createdAt", "desc")
-      .get();
+    const rows = await db()
+      .select()
+      .from(routersTable)
+      .where(eq(routersTable.tenantId, tenantId))
+      .orderBy(desc(routersTable.createdAt), desc(byteOrder(routersTable.id)));
 
-    const routers = snapshot.docs.map((doc) => {
-      const data = doc.data();
+    const routers = rows.map((data) => {
       return {
-        id: doc.id,
+        id: data.id,
         name: data.name,
         connectionMethod: data.connectionMethod,
         routerIp: data.routerIp,
         wireguardTunnelIp: data.wireguardTunnelIp || null,
         status: data.status,
         active: data.active,
-        createdAt: data.createdAt?.toDate()?.toISOString(),
+        createdAt: data.createdAt?.toISOString(),
         // NEVER return routerUser or routerPass
       };
     });
@@ -133,15 +134,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const routerRef = adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc();
+    const routerId = newId();
 
     // A tunnel router sits on the address its peer was given, read from the
     // peer ledger rather than the request: a tenant may only put a router on
     // a tunnel provisioned for them (lib/wg-peers.ts).
     let peer: Awaited<ReturnType<typeof readPeerForClaim>> | null = null;
-    await createWithinCapacity({
+    await createWithinCapacitySql({
       tenantId,
       resource: "routers",
       checks: [await planLimitCheck(tenantId, "maxRouters")],
@@ -156,16 +155,17 @@ export async function POST(request: NextRequest) {
           );
         }
       },
-      write: (tx) => {
-        tx.create(routerRef, {
+      write: async (tx) => {
+        await tx.insert(routersTable).values({
           ...data,
           ...(peer ? { wireguardTunnelIp: peer.assignedIp } : {}),
           ...routerPasswordFields(routerPass),
+          id: routerId,
+          tenantId,
           active: true,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
         });
-        peer?.claim(routerRef.id);
+        // `peer` is assigned in `extra`, which TypeScript cannot see from here.
+        await (peer as Awaited<ReturnType<typeof readPeerForClaim>> | null)?.claim(routerId);
       },
     });
     invalidateTenantFleet(tenantId);
@@ -174,7 +174,7 @@ export async function POST(request: NextRequest) {
       success: true,
       // Named fields, never the spread: `data` carries routerUser.
       data: {
-        id: routerRef.id,
+        id: routerId,
         name: data.name,
         connectionMethod: data.connectionMethod,
         routerIp: data.routerIp,

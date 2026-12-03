@@ -1,8 +1,9 @@
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { plans } from "@/lib/db-schema";
 import {
-  nextDisplayPosition,
-  writeDisplayOrder,
+  nextDisplayPositionSql,
+  writeDisplayOrderSql,
+  type OrderScope,
 } from "@/lib/display-order-server";
 import { invalidateTenantPlans } from "@/lib/plans-cache";
 
@@ -11,24 +12,19 @@ import { invalidateTenantPlans } from "@/lib/plans-cache";
  * included: switching a plan off and on again should not lose its place.
  * Reading the order back: `sortPlans` in lib/display-order.ts.
  */
-function locationPlans(
-  tenantId: string,
-  locationId: string
-): FirebaseFirestore.Query {
-  return adminDb
-    .collection(TENANT_COLLECTIONS.plans(tenantId))
-    .where("locationId", "==", locationId);
+function locationPlans(tenantId: string, locationId: string): OrderScope {
+  return { table: plans, where: and(eq(plans.tenantId, tenantId), eq(plans.locationId, locationId)) };
 }
 
 /**
  * Where a new plan at this location goes: last, or unplaced (`null`) while
- * the location's plans have never been reordered. See `nextDisplayPosition`.
+ * the location's plans have never been reordered. See `nextDisplayPositionSql`.
  */
 export function nextPlanPosition(
   tenantId: string,
   locationId: string
 ): Promise<number | null> {
-  return nextDisplayPosition(locationPlans(tenantId, locationId));
+  return nextDisplayPositionSql(locationPlans(tenantId, locationId));
 }
 
 /**
@@ -40,7 +36,7 @@ export async function reorderLocationPlans(
   locationId: string,
   ids: readonly string[]
 ): Promise<void> {
-  await writeDisplayOrder(locationPlans(tenantId, locationId), ids);
+  await writeDisplayOrderSql(locationPlans(tenantId, locationId), ids);
   // The storefront and portal cache the plan list; customers should see the
   // new order on their next page view, not in a minute.
   invalidateTenantPlans(tenantId);

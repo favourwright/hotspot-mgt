@@ -1,20 +1,19 @@
 import { AuthError } from "@/lib/auth-helpers";
 import { getBillingPlanById } from "@/lib/billing-plans";
-import { adminDb } from "@/lib/firebase-admin";
-import type { CapacityCheck } from "@/lib/tenant-capacity";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { count, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations, routers } from "@/lib/db-schema";
+import { readTenantRow } from "@/lib/tenant-row";
+import type { CapacityCheckSql } from "@/lib/tenant-capacity";
 import {
   isAtPlanLimit,
   planLimitMessage,
   type PlanResourceLimit,
 } from "@/lib/plan-resource-limits";
 
-const COUNTED_COLLECTION: Record<
-  PlanResourceLimit,
-  (tenantId: string) => string
-> = {
-  maxRouters: TENANT_COLLECTIONS.routers,
-  maxLocations: TENANT_COLLECTIONS.locations,
+const COUNTED_TABLE: Record<PlanResourceLimit, typeof routers | typeof locations> = {
+  maxRouters: routers,
+  maxLocations: locations,
 };
 
 /**
@@ -22,20 +21,24 @@ const COUNTED_COLLECTION: Record<
  * (lib/plan-usage.ts) counts through this too, so the number an owner is
  * shown is the one a create is refused on.
  */
-export function planLimitCounted(tenantId: string, limit: PlanResourceLimit) {
-  return adminDb.collection(COUNTED_COLLECTION[limit](tenantId));
+export function planLimitCounted(tenantId: string, limit: PlanResourceLimit): CapacityCheckSql["counted"] {
+  const table = COUNTED_TABLE[limit];
+  return { table, where: eq(table.tenantId, tenantId) };
+}
+
+/** How many of the limited thing the tenant holds now. */
+export async function countPlanResource(tenantId: string, limit: PlanResourceLimit): Promise<number> {
+  const { table, where } = planLimitCounted(tenantId, limit);
+  const [row] = await db().select({ n: count() }).from(table).where(where);
+  return row.n;
 }
 
 /** What one plan limit allows this tenant, and the query it is counted with. */
 export async function planLimitCheck(
   tenantId: string,
   limit: PlanResourceLimit
-): Promise<CapacityCheck> {
-  const tenantDoc = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .get();
-  const planId = tenantDoc.data()?.planId;
+): Promise<CapacityCheckSql> {
+  const planId = (await readTenantRow(tenantId))?.planId;
   // A missing plan does not block anything, the same as `maxCustomers`.
   const plan = planId ? await getBillingPlanById(planId) : null;
   const allowed = plan?.limits[limit] ?? null;
@@ -72,8 +75,7 @@ export async function assertWithinPlanLimit(
   const check = await planLimitCheck(tenantId, limit);
   if (check.allowed === null) return;
 
-  const snapshot = await check.counted.count().get();
-  if (isAtPlanLimit(snapshot.data().count, check.allowed)) {
+  if (isAtPlanLimit(await countPlanResource(tenantId, limit), check.allowed)) {
     throw new AuthError(check.fullMessage, 403);
   }
 }

@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { adminDb } from "@/lib/firebase-admin";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations, routers } from "@/lib/db-schema";
 import {
   handleAuthError,
 } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { invalidateRouterCache } from "@/lib/router-config";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
-import { FieldValue } from "firebase-admin/firestore";
 import { routerPasswordUpdateFields } from "@/lib/router-credentials";
 import { releaseRouterPeer } from "@/lib/wg-peers";
 
@@ -42,24 +42,22 @@ export async function PATCH(
       );
     }
 
-    const routerRef = adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(id);
-
-    const routerDoc = await routerRef.get();
-    if (!routerDoc.exists) {
+    const { routerPass, ...fields } = validation.data;
+    const updated = await db()
+      .update(routers)
+      .set({
+        ...fields,
+        ...(routerPass ? routerPasswordUpdateFields(routerPass) : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(routers.tenantId, tenantId), eq(routers.id, id)))
+      .returning({ id: routers.id });
+    if (updated.length === 0) {
       return NextResponse.json(
         { success: false, error: "Router not found" },
         { status: 404 }
       );
     }
-
-    const { routerPass, ...fields } = validation.data;
-    await routerRef.update({
-      ...fields,
-      ...(routerPass ? routerPasswordUpdateFields(routerPass) : {}),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
 
     // Credentials or IP may have changed; every location pointing at this
     // router must re-resolve rather than keep talking to the old address.
@@ -85,29 +83,25 @@ export async function DELETE(
 
     const { id } = await params;
 
-    const routerRef = adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(id);
+    const routerFor = and(eq(routers.tenantId, tenantId), eq(routers.id, id));
 
-    // The location check and the delete in one transaction, against a
-    // location create that reads this router in its own: otherwise a
-    // location made between the two would be left pointing at nothing.
-    const outcome = await adminDb.runTransaction(async (tx) => {
-      const [locations, router] = await Promise.all([
-        tx.get(
-          adminDb
-            .collection(TENANT_COLLECTIONS.locations(tenantId))
-            .where("routerId", "==", id)
-            .limit(1)
-        ),
-        tx.get(routerRef),
-      ]);
-      if (!locations.empty) return { inUse: true as const };
-      tx.delete(routerRef);
-      return {
-        inUse: false as const,
-        publicKey: router.get("wireguardPublicKey") as string | null | undefined,
-      };
+    // The router row locked first, then the location check, then the delete:
+    // a location create locks the same row, so a location made between the
+    // check and the delete cannot be left pointing at nothing.
+    const outcome = await db().transaction(async (tx) => {
+      const [router] = await tx
+        .select({ publicKey: routers.wireguardPublicKey })
+        .from(routers)
+        .where(routerFor)
+        .for("update");
+      const [inUse] = await tx
+        .select({ id: locations.id })
+        .from(locations)
+        .where(and(eq(locations.tenantId, tenantId), eq(locations.routerId, id)))
+        .limit(1);
+      if (inUse) return { inUse: true as const };
+      await tx.delete(routers).where(routerFor);
+      return { inUse: false as const, publicKey: router?.publicKey };
     });
 
     if (outcome.inUse) {

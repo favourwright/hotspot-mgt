@@ -3,8 +3,11 @@ import { NextRequest, NextResponse, after } from "next/server";
 
 import { ERRORS_FILE, buildErrorsFile } from "@/lib/hotspot-errors";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS, COLLECTIONS } from "@/lib/firebase-collections";
+import { readLocationRow, readRouterRow } from "@/lib/fleet-rows";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations } from "@/lib/db-schema";
+import { readTenantRow } from "@/lib/tenant-row";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import {
@@ -62,13 +65,10 @@ export async function POST(
     // against a direct call to this endpoint.
     await requireAddon(tenantId, "captive-portal");
 
-    const locationDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .doc(locationId)
-      .get();
+    const locationRow = await readLocationRow(tenantId, locationId);
 
-    const locationData = locationDoc.data();
-    if (!locationDoc.exists || !locationData) {
+    const locationData = locationRow;
+    if (!locationRow || !locationData) {
       return NextResponse.json(
         { success: false, error: "Location not found" },
         { status: 404 }
@@ -91,24 +91,18 @@ export async function POST(
       );
     }
 
-    const routerDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(locationData.routerId)
-      .get();
+    const routerRow = await readRouterRow(tenantId, locationData.routerId);
 
-    const routerData = routerDoc.data();
-    if (!routerDoc.exists || !routerData) {
+    const routerData = routerRow;
+    if (!routerRow || !routerData) {
       return NextResponse.json(
         { success: false, error: "Router not found" },
         { status: 404 }
       );
     }
 
-    const tenantDoc = await adminDb
-      .collection(COLLECTIONS.TENANTS)
-      .doc(tenantId)
-      .get();
-    const slug = tenantDoc.data()?.slug as string | undefined;
+    const tenantRow = await readTenantRow(tenantId);
+    const slug = tenantRow?.slug as string | undefined;
 
     if (!slug) {
       return NextResponse.json(
@@ -267,11 +261,11 @@ export async function POST(
     //    The pages and brand.json go together through writePortalBrand,
     //    the same writer router-health uses, so the key recorded below is
     //    exactly what a later pass compares against.
-    const brandName = portalBrandName({ businessName: tenantDoc.data()?.businessName, slug });
-    const savedBranding = TenantBrandingSchema.safeParse(tenantDoc.data()?.branding ?? {});
+    const brandName = portalBrandName({ businessName: tenantRow?.businessName, slug });
+    const savedBranding = TenantBrandingSchema.safeParse(tenantRow?.branding ?? {});
     const brandingData = savedBranding.success ? savedBranding.data : null;
     const branding = await getPortalBranding(
-      tenantDoc.data()?.planId as string | undefined,
+      tenantRow?.planId as string | undefined,
       brandingData
     );
     const pageErrors: string[] = [];
@@ -354,9 +348,8 @@ export async function POST(
     //    hardware. Informational -- never fails the install.
     const macLogin = await probeMacLoginSupport(routerConfig);
 
-    await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .doc(locationId)
+    await db()
+      .update(locations)
       .set(
         {
           portalInstalledAt: new Date(),
@@ -375,9 +368,9 @@ export async function POST(
           portalBrandSynced: brandWrite.success
             ? brandSyncKey(branding, brandingData?.version ?? 0)
             : null,
-        },
-        { merge: true }
-      );
+        }
+      )
+      .where(and(eq(locations.tenantId, tenantId), eq(locations.id, locationId)));
 
     // This location now counts towards the hooks page's walled-garden line.
     if (hookHost) syncTenantHookGardenLater(tenantId, after);

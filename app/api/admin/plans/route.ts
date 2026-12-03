@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { invalidateTenantPlans } from "@/lib/plans-cache";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { db } from "@/lib/db";
+import { plans } from "@/lib/db-schema";
+import { newId } from "@/lib/db-rows";
+import { planResponse } from "@/lib/fleet-rows";
 import {
   handleAuthError,
   verifyTenantAccessBySlug,
@@ -84,34 +86,26 @@ export async function POST(request: NextRequest) {
     // reordered that location (lib/plan-order.ts).
     const sortOrder = await nextPlanPosition(tenantId, planData.locationId);
 
-    // Create plan document
-    const planRef = await adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).add({
-      ...planData,
-      ...(sortOrder === null ? {} : { sortOrder }),
-      // Explicit null rather than the undefined Zod leaves behind: the Admin
-      // SDK rejects an undefined field value outright.
-      sharedUsers: planData.sharedUsers ?? null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+    const now = new Date();
+    const [row] = await db()
+      .insert(plans)
+      .values({
+        ...planData,
+        id: newId(),
+        tenantId,
+        sortOrder,
+        sharedUsers: planData.sharedUsers ?? null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
 
     // The storefront and the portal serve this tenant's plan list from a
     // short-lived cache; the owner who just added a plan must see it there
     // on their next look, not in a minute. See lib/plans-cache.ts.
     invalidateTenantPlans(tenantId);
 
-    const planDoc = await planRef.get();
-    const data = planDoc.data();
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        id: planRef.id,
-        ...data,
-        createdAt: data?.createdAt?.toDate?.()?.toISOString(),
-        updatedAt: data?.updatedAt?.toDate?.()?.toISOString(),
-      },
-    });
+    return NextResponse.json({ success: true, data: planResponse(row) });
   } catch (error) {
     console.error("POST plan error:", error);
     const { message, status } = handleAuthError(error);

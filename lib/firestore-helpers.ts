@@ -3,7 +3,7 @@ import { sortPlans } from "@/lib/display-order";
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, sql, type AnyColumn } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { customers, locations, payments, platformRevenue, plans, routers, tenants, voucherCredentials, vouchers } from "@/lib/db-schema";
-import { dropRejectedNulls, parseRow } from "@/lib/db-rows";
+import { byteOrder, dropRejectedNulls, parseRow } from "@/lib/db-rows";
 import {
   DocumentSnapshot,
   QueryDocumentSnapshot,
@@ -176,12 +176,6 @@ const rowTo = {
   payment: (r: Record<string, unknown>) => parseRow(PaymentSchema, "payments", r) as Payment,
   customer: (r: Record<string, unknown>) => parseRow(TenantCustomerSchema, "customers", r) as TenantCustomer,
 };
-
-/**
- * Ids in byte order, which is Firestore's document order; Postgres's default
- * collation sorts mixed-case ids differently.
- */
-const byteOrder = (column: AnyColumn) => sql`${column} collate "C"`;
 
 /** A kobo sum as a number, 0 over no rows (Firestore's sum gave 0 too). */
 const sumKobo = (column: AnyColumn) => sql<number>`coalesce(sum(${column}), 0)`.mapWith(Number);

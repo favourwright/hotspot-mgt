@@ -233,6 +233,8 @@ Progress (branch `supabase-migration`):
 | `coupons` | Ported (lib/coupons.ts and the admin route) |
 | Shared reads (lib/firestore-helpers.ts) | Ported: tenants, locations, routers, plans, vouchers, payments, customers, credentials, platform stats, revenue and earnings. 183 of 183 parity checks match |
 | `users`, tenant row cache | Ported: lib/user-row.ts, session, register, auth helpers, server auth, profile creation, email reconcile, getTenantDocById. Checked on staging without Firestore (quota out, see below) |
+| Tenant settings, locations, routers, plans, WireGuard peers | Ported: lib/tenant-row.ts, lib/fleet-rows.ts, the owner settings routes, superadmin tenant status, location/router/plan CRUD and portal install, plan order, plans cache, router lookup, fleet, plan limits, wg-peers. Capacity creates use `createWithinCapacitySql` (advisory lock); test:capacity-race-sql passes on staging |
+| lib/hook-walled-garden.ts | Moves with hooks (it writes hook rows) |
 | Onboarding (create-tenant) | Phase 4: its tenant write is batched with the signup charge (`prepareSignupClaim` in billing-charges) |
 
 Rules the port follows:
@@ -260,6 +262,13 @@ Rules the port follows:
   reads as null where the schema allows it; no reader tells the two apart.
 - **Dates inside `sql\`\``** go through a column helper (`gte(col, d)`),
   never as a bare `${date}`: postgres.js cannot encode a raw Date there.
+- **A row has null where a document had nothing.** `?.`, `??` and truthiness
+  treat the two alike; `=== undefined` and `!== undefined` do not. Check every
+  such test on a field read from a raw row (the uninstall route had one).
+- **Capacity:** `createWithinCapacitySql` takes `pg_advisory_xact_lock` per
+  tenant and resource, then counts and writes in the same transaction. The
+  Firestore `createWithinCapacity` stays until its last callers (hooks,
+  webhooks, API keys, customer seats) move.
 - **New ids** come from `newId()`, in Firestore's 20-character shape.
 - A field the code writes but no document has yet (so the inventory could
   not see it) shows up as a type error on the ported write; add the column
@@ -274,7 +283,9 @@ session, run parity against that copy, never reread whole collections from
 Firestore, and count a script's reads before running it. The cutover copy
 is one pass (about 2,400 reads), taken after a reset.
 
-Tests still on the Firestore emulator, to convert: test:signup (and the
+Tests still on the Firestore emulator, to convert: test:capacity-race (its
+router, location and tunnel cases moved to test:capacity-race-sql),
+test:customer-limit, test:signup (and the
 others listed under phase 4).
 
 Docs to update when this lands: `scripts/seed-addons.mts` now needs

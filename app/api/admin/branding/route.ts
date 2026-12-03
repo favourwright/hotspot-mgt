@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
 
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow, updateTenantRow } from "@/lib/tenant-row";
 import { invalidateTenant } from "@/lib/tenant-cache";
 import { planIncludesBranding } from "@/lib/portal-branding";
 import { checkLogoDataUri, normalizeAccentColor } from "@/lib/branding";
@@ -73,9 +71,8 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const snapshot = await tenantRef.get();
-    if (!snapshot.exists) {
+    const current = await readTenantRow(tenantId);
+    if (!current) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
@@ -86,7 +83,7 @@ export async function PATCH(request: NextRequest) {
     // down is always allowed.
     if (
       (logo !== null || accentColor !== null) &&
-      !(await planIncludesBranding(snapshot.data()?.planId))
+      !(await planIncludesBranding(current.planId))
     ) {
       return NextResponse.json(
         {
@@ -102,15 +99,13 @@ export async function PATCH(request: NextRequest) {
     // of the old value, and two saves in the same millisecond from one
     // owner are not a case worth a transaction.
     const version = Date.now();
-    await tenantRef.update({
+    const slug = await updateTenantRow(tenantId, {
       branding: { logo, accentColor, version },
-      updatedAt: FieldValue.serverTimestamp(),
     });
 
     // The portal reads the tenant through getCachedTenantBySlug; without
     // this the owner reloads their portal and sees the old logo for up to
     // the cache TTL, which reads as the save not working.
-    const slug = snapshot.data()?.slug;
     if (slug) invalidateTenant(slug);
 
     return NextResponse.json({

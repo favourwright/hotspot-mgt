@@ -29,10 +29,10 @@
 
 import { createHash } from "node:crypto";
 import ipaddr from "ipaddr.js";
-import { FieldValue } from "firebase-admin/firestore";
+import { and, eq, isNull } from "drizzle-orm";
 import { AuthError } from "@/lib/auth-helpers";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { db, type Tx } from "@/lib/db";
+import { routers, wgPeers } from "@/lib/db-schema";
 import { ROUTER_TUNNEL_SUBNETS } from "@/lib/router-address";
 import { addWgPeer, removeWgPeer } from "@/lib/wg-manager";
 
@@ -58,28 +58,23 @@ export function peerId(publicKey: string): string {
   return createHash("sha256").update(publicKey.trim()).digest("hex").slice(0, 40);
 }
 
-function peerRef(publicKey: string) {
-  return adminDb.collection(COLLECTIONS.WG_PEERS).doc(peerId(publicKey));
-}
-
-function toDate(value: unknown): Date | null {
-  if (value instanceof Date) return value;
-  const maybe = value as { toDate?: () => Date } | null;
-  return maybe?.toDate ? maybe.toDate() : null;
-}
-
-function parsePeer(doc: FirebaseFirestore.DocumentSnapshot): WgPeerRecord | null {
-  if (!doc.exists) return null;
-  const d = doc.data()!;
+function parsePeer(row: typeof wgPeers.$inferSelect | undefined): WgPeerRecord | null {
+  if (!row) return null;
   return {
-    id: doc.id,
-    tenantId: d.tenantId,
-    publicKey: d.publicKey,
-    assignedIp: d.assignedIp,
-    routerId: d.routerId ?? null,
-    createdAt: toDate(d.createdAt),
-    releasedAt: toDate(d.releasedAt),
+    id: row.id,
+    tenantId: row.tenantId,
+    publicKey: row.publicKey,
+    assignedIp: row.assignedIp,
+    routerId: row.routerId,
+    createdAt: row.createdAt,
+    releasedAt: row.releasedAt,
   };
+}
+
+async function readPeer(id: string, tx: Tx | null = null): Promise<WgPeerRecord | null> {
+  const query = (tx ?? db()).select().from(wgPeers).where(eq(wgPeers.id, id));
+  const [row] = tx ? await query.for("update") : await query;
+  return parsePeer(row);
 }
 
 export function isOurTunnelAddress(ip: string): boolean {
@@ -115,7 +110,7 @@ async function givePeerBack(peer: WgPeerRecord): Promise<boolean> {
     console.error(`[wg-peers] could not remove ${peer.assignedIp}: ${removed.error}`);
     return false;
   }
-  await adminDb.collection(COLLECTIONS.WG_PEERS).doc(peer.id).delete();
+  await db().delete(wgPeers).where(eq(wgPeers.id, peer.id));
   return true;
 }
 
@@ -129,8 +124,8 @@ export async function provisionPeer(
   rawPublicKey: string
 ): Promise<{ assignedIp: string; alreadyExists: boolean }> {
   const publicKey = rawPublicKey.trim();
-  const ref = peerRef(publicKey);
-  const existing = parsePeer(await ref.get());
+  const id = peerId(publicKey);
+  const existing = await readPeer(id);
 
   if (existing) {
     if (existing.tenantId !== tenantId) {
@@ -142,12 +137,8 @@ export async function provisionPeer(
     return { assignedIp: existing.assignedIp, alreadyExists: true };
   }
 
-  const mine = await adminDb
-    .collection(COLLECTIONS.WG_PEERS)
-    .where("tenantId", "==", tenantId)
-    .limit(100)
-    .get();
-  const pending = mine.docs
+  const mine = await db().select().from(wgPeers).where(eq(wgPeers.tenantId, tenantId)).limit(100);
+  const pending = mine
     .map(parsePeer)
     .filter((p): p is WgPeerRecord => p !== null && p.routerId === null);
   for (const old of pendingToRecycle(pending)) await givePeerBack(old);
@@ -168,19 +159,20 @@ export async function provisionPeer(
     );
   }
 
-  try {
-    await ref.create({
-      tenantId,
-      publicKey,
-      assignedIp,
-      routerId: null,
-      releasedAt: null,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-  } catch (error) {
+  const made = await db()
+    .insert(wgPeers)
+    .values({ id, tenantId, publicKey, assignedIp, routerId: null, releasedAt: null })
+    .onConflictDoNothing()
+    .returning({ id: wgPeers.id });
+  if (made.length === 0) {
     // Two requests for the same key: the other one wrote it. Fine if it was ours.
-    const other = parsePeer(await ref.get());
-    if (!other || other.tenantId !== tenantId) throw error;
+    const other = await readPeer(id);
+    if (!other || other.tenantId !== tenantId) {
+      throw new AuthError(
+        "This public key is already in use. Generate a new key pair on the router and try again.",
+        409
+      );
+    }
   }
   return { assignedIp, alreadyExists };
 }
@@ -191,12 +183,13 @@ export async function provisionPeer(
  * transaction's write phase, and the address the router must use.
  */
 export async function readPeerForClaim(
-  tx: FirebaseFirestore.Transaction,
+  tx: Tx,
   tenantId: string,
   publicKey: string
-): Promise<{ assignedIp: string; claim: (routerId: string) => void }> {
-  const ref = peerRef(publicKey);
-  const peer = parsePeer(await tx.get(ref));
+): Promise<{ assignedIp: string; claim: (routerId: string) => Promise<void> }> {
+  const id = peerId(publicKey);
+  // Locked, so two routers created at once cannot both claim it.
+  const peer = await readPeer(id, tx);
   if (!peer || peer.tenantId !== tenantId) {
     throw new AuthError(
       "We have no tunnel for this router's key. Go back a step and connect the tunnel again.",
@@ -208,33 +201,30 @@ export async function readPeerForClaim(
   }
   return {
     assignedIp: peer.assignedIp,
-    claim: (routerId) => tx.update(ref, { routerId, releasedAt: null, claimedAt: FieldValue.serverTimestamp() }),
+    claim: async (routerId) => {
+      await tx.update(wgPeers).set({ routerId, releasedAt: null, claimedAt: new Date() }).where(eq(wgPeers.id, id));
+    },
   };
 }
 
 /** After a router is deleted: gives its peer back, or leaves it for the reaper. */
 export async function releaseRouterPeer(tenantId: string, publicKey: string | null | undefined): Promise<void> {
   if (!publicKey) return;
-  const ref = peerRef(publicKey);
-  const peer = parsePeer(await ref.get());
+  const id = peerId(publicKey);
+  const peer = await readPeer(id);
   if (!peer || peer.tenantId !== tenantId) return;
-  await ref.update({ routerId: null, releasedAt: FieldValue.serverTimestamp() });
+  await db().update(wgPeers).set({ routerId: null, releasedAt: new Date() }).where(eq(wgPeers.id, id));
   await givePeerBack({ ...peer, routerId: null, releasedAt: new Date() });
 }
 
 /** For router-health: gives back every abandoned peer. */
 export async function reapAbandonedPeers(now = new Date()): Promise<{ reaped: number; failed: number }> {
-  // routerId alone, filtered in memory: a range on createdAt beside it would
-  // need a composite index, and pending peers are a handful at most.
-  const snap = await adminDb
-    .collection(COLLECTIONS.WG_PEERS)
-    .where("routerId", "==", null)
-    .limit(200)
-    .get();
+  // Unclaimed peers, filtered in memory by age: a handful at most.
+  const rows = await db().select().from(wgPeers).where(isNull(wgPeers.routerId)).limit(200);
   let reaped = 0;
   let failed = 0;
-  for (const doc of snap.docs) {
-    const peer = parsePeer(doc);
+  for (const row of rows) {
+    const peer = parsePeer(row);
     if (!peer || !isAbandoned(peer, now)) continue;
     if (await givePeerBack(peer)) reaped += 1;
     else failed += 1;
@@ -262,20 +252,20 @@ export async function assertTunnelAddressOwned(tenantId: string, routerIp: strin
   const host = routerIp.split(":")[0];
   if (!isOurTunnelAddress(host)) return;
 
-  const byPeer = await adminDb
-    .collection(COLLECTIONS.WG_PEERS)
-    .where("assignedIp", "==", host)
-    .limit(1)
-    .get();
-  if (!byPeer.empty) {
-    if (byPeer.docs[0].get("tenantId") === tenantId) return;
+  const [byPeer] = await db()
+    .select({ tenantId: wgPeers.tenantId })
+    .from(wgPeers)
+    .where(eq(wgPeers.assignedIp, host))
+    .limit(1);
+  if (byPeer) {
+    if (byPeer.tenantId === tenantId) return;
   } else {
-    const byRouter = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .where("routerIp", "==", routerIp)
-      .limit(1)
-      .get();
-    if (!byRouter.empty) return;
+    const [byRouter] = await db()
+      .select({ id: routers.id })
+      .from(routers)
+      .where(and(eq(routers.tenantId, tenantId), eq(routers.routerIp, routerIp)))
+      .limit(1);
+    if (byRouter) return;
   }
   throw new AuthError("That tunnel address is not one of yours. Connect the tunnel again from the wizard.", 403);
 }

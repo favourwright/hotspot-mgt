@@ -5,7 +5,7 @@
  *
  * **Counted the way enforcement counts.** Active customers through
  * `getActiveCustomerCount`, the query `lib/purchase-eligibility.ts` refuses
- * on; routers and locations through `planLimitCounted`, the collection a
+ * on; routers and locations through `planLimitCounted`, the table a
  * create is refused on; generated codes through `getGenerationQuota`, which
  * the generate page uses. A panel saying "48 of 50" while the portal turns
  * people away would be worse than no panel, and `npm run test:customer-limit`
@@ -23,7 +23,7 @@ import {
   activeCustomerWindowStart,
 } from "@/lib/active-customers";
 import { createDocCache } from "@/lib/doc-cache";
-import { planLimitCounted } from "@/lib/plan-resource-limit-check";
+import { countPlanResource } from "@/lib/plan-resource-limit-check";
 import { getGenerationQuota } from "@/lib/voucher-generation";
 import { hasAddon } from "@/lib/entitlements";
 import { VOUCHER_GENERATION_ADDON } from "@/lib/addon-catalog";
@@ -43,7 +43,7 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function countResource(tenantId: string, key: "maxRouters" | "maxLocations"): Promise<number> {
-  return (await planLimitCounted(tenantId, key).count().get()).data().count;
+  return countPlanResource(tenantId, key);
 }
 
 /**

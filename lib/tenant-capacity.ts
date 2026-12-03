@@ -21,9 +21,12 @@
  */
 
 import { FieldValue } from "firebase-admin/firestore";
+import { count, sql, type SQL } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { AuthError } from "@/lib/auth-helpers";
 import { adminDb } from "@/lib/firebase-admin";
 import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { db, type Tx } from "@/lib/db";
 
 export type CapacityResource =
   | "routers"
@@ -113,4 +116,47 @@ async function runCapacityTransaction<T>(
     tx.set(lockRef, { updatedAt: FieldValue.serverTimestamp() });
     return result;
   }, { maxAttempts: 10 });
+}
+
+/**
+ * The Postgres half (docs/plans/supabase-migration.md): the same guarantee,
+ * with a transaction-scoped advisory lock per tenant and resource in place
+ * of the lock document. A second create waits at the lock until the first
+ * commits; under READ COMMITTED its count, taken after the wait, includes
+ * the first one's row. No retries, so no ABORTED to translate.
+ *
+ * Callers move here module by module; the Firestore version above goes when
+ * the last one has.
+ */
+export interface CapacityCheckSql {
+  /** The rows the limit is measured against. */
+  counted: { table: PgTable; where: SQL | undefined };
+  /** `null` is unlimited. */
+  allowed: number | null;
+  fullMessage: string;
+  fullStatus?: number;
+}
+
+export async function createWithinCapacitySql<T>(params: {
+  tenantId: string;
+  resource: CapacityResource;
+  checks: CapacityCheckSql[];
+  extra?: (tx: Tx) => Promise<void>;
+  write: (tx: Tx) => Promise<T>;
+}): Promise<T> {
+  return db().transaction(async (tx) => {
+    // First, and always: this is what puts two creates in a queue.
+    const key = `capacity:${params.tenantId}:${params.resource}`;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+
+    for (const check of params.checks) {
+      if (check.allowed === null) continue;
+      const [row] = await tx.select({ n: count() }).from(check.counted.table).where(check.counted.where);
+      if (!hasRoom(row.n, check.allowed)) {
+        throw new CapacityError(check.fullMessage, check.fullStatus ?? 409);
+      }
+    }
+    if (params.extra) await params.extra(tx);
+    return params.write(tx);
+  });
 }

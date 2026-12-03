@@ -103,7 +103,8 @@
     "pg:copy": "tsx scripts/pg-copy/to-postgres.mts",
     "pg:copy-back": "tsx scripts/pg-copy/to-firestore.mts",
     "pg:copy-back:test": "firebase emulators:exec --only firestore --project demo-pg-copy \"tsx scripts/pg-copy/to-firestore.mts --target staging --into emulator\"",
-    "test:display-order-sql": "tsx scripts/test-display-order-sql.mts"
+    "test:display-order-sql": "tsx scripts/test-display-order-sql.mts",
+    "test:capacity-race-sql": "tsx scripts/test-capacity-race-sql.mts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

@@ -18,8 +18,7 @@
  * which is owner-only.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { updateTenantRow } from "@/lib/tenant-row";
 import { isOptionalEmail, OPTIONAL_OWNER_EMAILS } from "@/lib/email-catalog";
 import { getTenantDocById } from "@/lib/tenant-cache";
 
@@ -82,10 +81,9 @@ export async function setOptOuts(
   keys: string[]
 ): Promise<string[]> {
   const clean = Array.from(new Set(sanitise(keys)));
-  await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .update({ [OPT_OUT_FIELD]: clean, updatedAt: new Date() });
+  if ((await updateTenantRow(tenantId, { emailOptOuts: clean })) === null) {
+    throw new Error(`Tenant ${tenantId} not found`);
+  }
   return clean;
 }
 

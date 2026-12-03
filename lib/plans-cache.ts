@@ -1,6 +1,8 @@
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { parsePlans } from "@/lib/firestore-helpers";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { plans } from "@/lib/db-schema";
+import { byteOrder, parseRow } from "@/lib/db-rows";
+import { PlanSchema } from "@/types/schemas";
 import { createDocCache } from "@/lib/doc-cache";
 import { Plan } from "@/types/schemas";
 import { sortPlans } from "@/lib/display-order";
@@ -33,13 +35,14 @@ const plansCache = createDocCache<Plan[]>(PLANS_CACHE_MS);
 
 export async function getCachedActivePlans(tenantId: string): Promise<Plan[]> {
   return plansCache.get(tenantId, async () => {
-    const snapshot = await adminDb
-      .collection(TENANT_COLLECTIONS.plans(tenantId))
-      .where("active", "==", true)
-      .get();
+    const rows = await db()
+      .select()
+      .from(plans)
+      .where(and(eq(plans.tenantId, tenantId), eq(plans.active, true)))
+      .orderBy(byteOrder(plans.id));
     // In the owner's order: the storefront and the portal both list them
     // as they come, per location.
-    return sortPlans(parsePlans(snapshot.docs));
+    return sortPlans(rows.map((r) => parseRow(PlanSchema, "plans", r) as Plan));
   });
 }
 

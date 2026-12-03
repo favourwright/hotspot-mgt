@@ -1,7 +1,6 @@
 import { routerLogin } from "@/lib/router-credentials";
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { readLocationRow, readPlanRow, readRouterRow } from "@/lib/fleet-rows";
 import { pushProfileLoginScript } from "@/lib/mikrotik";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
@@ -18,19 +17,16 @@ export async function POST(
     const { id: planId } = await params;
 
     // Fetch plan document
-    const planDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.plans(tenantId))
-      .doc(planId)
-      .get();
+    const planRow = await readPlanRow(tenantId, planId);
 
-    if (!planDoc.exists) {
+    if (!planRow) {
       return NextResponse.json(
         { success: false, error: "Plan not found" },
         { status: 404 }
       );
     }
 
-    const planData = planDoc.data();
+    const planData = planRow;
     if (!planData) {
       return NextResponse.json(
         { success: false, error: "Plan data not found" },
@@ -39,19 +35,16 @@ export async function POST(
     }
 
     // Fetch location
-    const locationDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .doc(planData.locationId)
-      .get();
+    const locationRow = await readLocationRow(tenantId, planData.locationId);
 
-    if (!locationDoc.exists) {
+    if (!locationRow) {
       return NextResponse.json(
         { success: false, error: "Location not found" },
         { status: 404 }
       );
     }
 
-    const locationData = locationDoc.data();
+    const locationData = locationRow;
     if (!locationData) {
       return NextResponse.json(
         { success: false, error: "Location data not found" },
@@ -60,19 +53,16 @@ export async function POST(
     }
 
     // Fetch router credentials via location's routerId
-    const routerDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(locationData.routerId)
-      .get();
+    const routerRow = await readRouterRow(tenantId, locationData.routerId);
 
-    if (!routerDoc.exists) {
+    if (!routerRow) {
       return NextResponse.json(
         { success: false, error: "Router not found" },
         { status: 404 }
       );
     }
 
-    const routerData = routerDoc.data();
+    const routerData = routerRow;
     if (!routerData) {
       return NextResponse.json(
         { success: false, error: "Router data not found" },
@@ -90,7 +80,7 @@ export async function POST(
       routerConfig,
       planData.mikrotikProfile,
       planData.routerDurationValue,
-      planData.routerDurationUnit
+      planData.routerDurationUnit as "h" | "d"
     );
 
     if (!result.success) {

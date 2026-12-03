@@ -29,6 +29,13 @@
       "when": 1796291472178,
       "tag": "0003_entitlement_renewal_notified",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796299409430,
+      "tag": "0004_wg_peer_claimed_at",
+      "breakpoints": true
     }
   ]
 }
