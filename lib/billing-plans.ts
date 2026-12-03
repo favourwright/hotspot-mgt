@@ -1,8 +1,6 @@
-import { asc, eq } from "drizzle-orm";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { billingPlans } from "@/lib/db-schema";
+import { billingPlans, tenants } from "@/lib/db-schema";
 import { newId, parseRow } from "@/lib/db-rows";
 import {
   BillingPlan,
@@ -243,13 +241,8 @@ export async function archiveBillingPlan(id: string): Promise<void> {
 /** How many tenants currently reference this plan - the only thing that
  * decides whether a delete can be permanent or must fall back to archive. */
 export async function getTenantCountForPlan(planId: string): Promise<number> {
-  // pg-port: moves with tenants.
-  const snapshot = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("planId", "==", planId)
-    .count()
-    .get();
-  return snapshot.data().count;
+  const [row] = await db().select({ n: count() }).from(tenants).where(eq(tenants.planId, planId));
+  return row.n;
 }
 
 /**

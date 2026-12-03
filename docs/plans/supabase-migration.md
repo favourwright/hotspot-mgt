@@ -15,7 +15,8 @@ production document for document.
 
 Move the application database from Firestore to Supabase Postgres, on
 Supabase's free plan, under hotspot-mgt's own Supabase account, in London.
-Firebase Auth stays where it is.
+Then move auth off Firebase too (phase 7) and close the Firebase project, so
+the product runs on one provider instead of two.
 
 1. Remove the class of outage the Spark read quota causes, without paying for
    Blaze.
@@ -87,7 +88,7 @@ stack on the same plan.
 | Queries | Drizzle ORM over `postgres` (postgres.js), SQL migrations in the repo | Same as Uhere. Typed queries, plain SQL where a transaction needs it. Pure JS, so it bundles into `.next/` and needs nothing installed on the VPS (confirm with `npm run deps:check`) |
 | Connection | Supabase's pooler, **session mode**, over IPv4 | The direct connection may be IPv6-only on the free plan. Session mode keeps transactions and prepared statements normal |
 | Data API | **Not used.** Tables in a schema the Data API does not expose, RLS enabled on every table with no policies, the public key never used | The equivalent of today's deny-all `firestore.rules`. Supabase publishes the `public` schema over HTTP by default, which would be a world-readable database |
-| Auth | Stays on Firebase Auth | Custom claims, session cookies, the action-link rewrite and the reset fallback are a lot of earned behaviour. All database access is server-side, so the database never needs to know about the auth provider |
+| Auth | Firebase Auth through phase 6, then Better Auth in phase 7 | One cutover at a time. Auth depends on the `users` table being the real one, which happens at the database cutover. The `users` table stays independent of the auth provider: role and tenant are plain columns, and claims are derived from them |
 | IDs | Keep every Firestore document id as the row's `text` primary key | Payment ids (`hs_<millis>_<random>`), coupon codes, deterministic webhook event ids and slugs are referenced across documents, emails and Knomad Pay metadata. Changing them rewrites history |
 | Tenancy | Subcollections become tables with a `tenant_id` column and foreign key, and every tenant query filters on it | Firestore's path did the isolation. In SQL a forgotten filter leaks across tenants, so the data layer takes `tenantId` as a required argument rather than leaving it to call sites |
 | Types | Timestamps to `timestamptz`, kobo to `bigint`, queried fields to columns, never-queried nested objects to `jsonb` | Queried fields need to be real columns to be indexed and constrained |
@@ -230,12 +231,18 @@ Progress (branch `supabase-migration`):
 | `addons` | Ported (lib/addons.ts, lib/addon-row.ts, and the reads in entitlements, billing charges and the renewal cron) |
 | `billing_plans` | Ported, with `writeDisplayOrderSql` |
 | `coupons` | Ported (lib/coupons.ts and the admin route) |
+| Shared reads (lib/firestore-helpers.ts) | Ported: tenants, locations, routers, plans, vouchers, payments, customers, credentials, platform stats, revenue and earnings. 183 of 183 parity checks match |
 
 Rules the port follows:
-- **A table moves when every reader and writer of it moves**, never one
-  module at a time, or the app reads one database and writes the other.
-  A read of a table that has not moved yet stays on Firestore, marked
-  `pg-port: moves with <table>`; `grep -rn "pg-port:"` lists what is left.
+- **Module by module** (decided 2026-12-03). Each module moves wholly to
+  Postgres, its transactions included. Tables can't move one at a time:
+  `tenants` alone is written inside the same transactions as payments,
+  entitlements and the terms log, across 52 files. So until the last module
+  is ported the branch runs part on Firestore and part on Postgres, and its
+  data is only consistent at the end of phase 4, which the end-to-end run on
+  staging proves. Nothing deploys in between, and the cutover copies fresh
+  data. `grep -rln "firebase-admin/firestore\|adminDb" lib app` lists what
+  is left.
 - **Parity before moving on:** each ported read is compared with the
   Firestore version from `main` on a fresh copy of production, and each
   write is exercised on staging.
@@ -245,6 +252,12 @@ Rules the port follows:
   the rows a check reads, as in `redeemCoupon`. Races are proved on staging
   with real concurrent connections; PGlite (scripts/test-db.mts) is for
   everything else.
+- **Firestore's order, kept:** a `createdAt desc` query breaks ties by id
+  descending, and ids sort by bytes, so ported queries add
+  `desc(byteOrder(t.id))` (`collate "C"`). A field a document never had
+  reads as null where the schema allows it; no reader tells the two apart.
+- **Dates inside `sql\`\``** go through a column helper (`gte(col, d)`),
+  never as a bare `${date}`: postgres.js cannot encode a raw Date there.
 - **New ids** come from `newId()`, in Firestore's 20-character shape.
 - A field the code writes but no document has yet (so the inventory could
   not see it) shows up as a type error on the ported write; add the column
@@ -326,6 +339,59 @@ After 30 days without a rollback:
 - Revisit the caching layers. Several exist to save reads against a quota
   that no longer exists, or to hide 180ms that is now a few. Simplify them
   separately, not during the migration.
+
+### Phase 7: move auth off Firebase, then close the project
+
+Decided 2026-12-03. Its own cutover, after phase 5 has run cleanly; never in
+the same window as the database.
+
+**What there is:** email and password only (no Google, phone or link
+sign-in), 157 users, about 20 files: 8 in the browser on `@firebase/auth`,
+12 on the server on `firebase-admin/auth` (session cookies, custom claims,
+action links). Every auth email is already sent by the app; Firebase only
+makes the links.
+
+**Why Better Auth, not Supabase Auth:**
+- Login stays on `ogawifi.online`. Buyers sign in behind a tenant's
+  paywall, and Supabase's browser client talks to `*.supabase.co`, which
+  every router's walled garden would have to allow. Uhere rejected it for
+  the same reason.
+- Users and sessions are ordinary tables in `app`, so auth moves with a
+  database restore if the project ever leaves Supabase.
+- The app keeps making its own tokens and sending its own emails.
+- Uhere already runs it.
+
+**Steps:**
+1. Better Auth on Drizzle, tables in `app`, email and password. Role and
+   `tenantId` come from `users` on the session, replacing custom claims.
+2. **Passwords without resets.** Export users with their hashes
+   (`firebase auth:export`) and the project's hash parameters (console:
+   Authentication > Users > Password hash parameters). A Firebase hash is
+   verified once, at the user's next sign-in, with Firebase's modified
+   scrypt, then replaced with Better Auth's own. The hash key is a secret:
+   never printed, never committed.
+3. **Nobody signed out.** For a transition window (30 days), a request
+   carrying a valid Firebase session cookie is verified with
+   `firebase-admin` once and exchanged for a new session.
+4. Verification, password reset and email change: our own single-use
+   tokens, sent by the emails that exist today. `/auth/action` keeps
+   answering old Firebase links until they have expired.
+5. Remove `@firebase/app` and `@firebase/auth` from the browser, and the
+   session bootstrap (`/api/auth/bootstrap`): a cookie on the parent domain
+   is enough once nothing lives in the browser's IndexedDB.
+6. Update `docs/auth-and-security.md`, and mark obsolete the gotchas that
+   only existed because of Firebase Auth: stale claims and
+   `refreshSession()`, the subdomain bootstrap, the authorized-domain list,
+   the action URL setting, enumeration protection's `auth/internal-error`.
+7. After 30 days with no Firebase session exchanged and no rollback:
+   remove `firebase-admin`, the Firebase env vars (and from the VPS), and
+   **delete the Firebase project**.
+
+**Risks:** a hash parameter wrong means nobody can sign in, so it is
+rehearsed against exported staging users before cutover, and the Firebase
+check stays as a fallback until every active user has signed in once.
+Auth bugs are security bugs: the phase gets a /security-review before it
+ships.
 
 ## Risks
 
