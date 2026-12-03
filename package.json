@@ -99,7 +99,10 @@
     "test:router-simulator": "tsx scripts/test-router-simulator.mts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/db-migrate.mts",
-    "db:check": "tsx scripts/check-db.mts"
+    "db:check": "tsx scripts/check-db.mts",
+    "pg:copy": "tsx scripts/pg-copy/to-postgres.mts",
+    "pg:copy-back": "tsx scripts/pg-copy/to-firestore.mts",
+    "pg:copy-back:test": "firebase emulators:exec --only firestore --project demo-pg-copy \"tsx scripts/pg-copy/to-firestore.mts --target staging --into emulator\""
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

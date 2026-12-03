@@ -343,6 +343,8 @@ export const overflowMonths = app.table(
     shadowCommissionKobo: kobo().notNull().default(0),
     freshSales: integer().notNull().default(0),
     refusals: integer().notNull().default(0),
+    /** Claimed before the month's statement email is sent, so it goes once (lib/overflow-statement.ts). */
+    statementSentAt: ts(),
     updatedAt: ts().notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.month] })],

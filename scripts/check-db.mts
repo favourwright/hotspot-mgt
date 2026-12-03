@@ -5,16 +5,17 @@
  *
  * 1. Every Zod schema in types/schemas.ts that describes a stored row has a
  *    column for each of its fields in lib/db-schema.ts. Offline, no database.
- * 2. Against DATABASE_URL, when it is set: every table in `app` has
+ * 2. With `--target staging|production`: every table in `app` has
  *    row-level security on, and the Data API's roles (`anon`,
  *    `authenticated`) hold no privilege on anything in it
  *    (drizzle/0001_lock_down.sql says why).
  */
 import { getTableColumns, type Table } from "drizzle-orm";
 import type { ZodObject, ZodRawShape } from "zod";
-import { loadScriptEnv } from "./load-env.mjs";
+import { targetFromArgs, useTarget } from "./db-target.mjs";
 
-loadScriptEnv();
+const withDb = process.argv.includes("--target");
+if (withDb) useTarget(targetFromArgs());
 const s = await import("../types/schemas");
 const t = await import("../lib/db-schema");
 
@@ -48,7 +49,7 @@ for (const [name, zod, table, skip] of pairs) {
 }
 console.log(`Zod to columns: ${pairs.length} schemas checked.`);
 
-if (process.env.DATABASE_URL) {
+if (withDb) {
   const { db } = await import("../lib/db");
   const { sql } = await import("drizzle-orm");
   const noRls = await db().execute<{ tablename: string }>(
@@ -65,9 +66,9 @@ if (process.env.DATABASE_URL) {
         where r.rolname in ('anon', 'authenticated') and has_schema_privilege(r.rolname, 'app', 'USAGE')`,
   );
   for (const g of schemaGrants) problems.push(`${g.role} can use schema app`);
-  console.log(`Database: ${new URL(process.env.DATABASE_URL).hostname.split(".")[0]}... checked.`);
+  console.log(`Database: ${new URL(process.env.DATABASE_URL!).hostname.split(".")[0]}... checked.`);
 } else {
-  console.log("Database: skipped, DATABASE_URL is not set.");
+  console.log("Database: skipped; pass --target staging or --target production to check it.");
 }
 
 if (problems.length) {

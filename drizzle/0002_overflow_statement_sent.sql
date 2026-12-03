@@ -1,0 +1,1 @@
+ALTER TABLE "app"."overflow_months" ADD COLUMN "statement_sent_at" timestamp with time zone;

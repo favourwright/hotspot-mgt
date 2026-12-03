@@ -5,6 +5,12 @@ Status: phase 1 built on branch `supabase-migration`, 2026-12-03: schema
 `npm run db:check`, applied to the staging project. The local test database
 moves to phase 3, with the first emulator test it replaces.
 
+Phase 2 built 2026-12-03: `npm run pg:copy` (forward, verified) and
+`npm run pg:copy-back` (the rollback), both driven by `scripts/pg-copy/spec.mts`.
+Production Firestore copied into staging twice in a row with every check
+clean (2,390 rows), and the round trip back into an emulator matches
+production document for document.
+
 ## Objective
 
 Move the application database from Firestore to Supabase Postgres, on
@@ -182,6 +188,37 @@ data early.
   and credit balances equal Firestore's `sum()`. Any difference fails the run.
 - Run against staging until it passes twice in a row with no changes.
 - Done when: a full copy of production into staging passes verification.
+
+Built notes:
+- `npm run pg:copy -- --target staging --dry-run` maps and checks without
+  writing; `--reset` empties staging first; production must be empty. The
+  copy refuses a field with no column, a nested Timestamp at a path the spec
+  does not list, a collection with no spec, a value of the wrong type, a row
+  for a tenant that does not exist, and an id or tenantId field the spec
+  does not expect.
+- Verification is three independent checks: counts, every row read back
+  column by column (jsonb compared with sorted keys, since Postgres reorders
+  them), and Firestore's own `count()`/`sum()` against SQL per tenant.
+- **Firestore trap found here:** `count()` in the same aggregation as
+  `sum(field)` counts only documents that have that field (151 vouchers, not
+  451). Count and sum are separate queries in the check.
+- `npm run pg:copy-back:test` copies staging into a Firestore emulator and
+  compares every document with production. Tolerated, and listed with
+  counts: a field that was absent comes back null or as its column default.
+  Null is written only where the document's Zod schema accepts it. Readers of
+  the tolerated non-Zod fields were checked: none tells null from absent.
+- `db:` and `pg:` scripts take `--target staging|production` and read
+  DATABASE_URL from that file only (`scripts/db-target.mts`); there is no
+  default, so production is never reached by accident.
+- The emulator needs Java 21; the machine default is 20. Run with
+  `JAVA_HOME=/opt/homebrew/opt/openjdk@21`. The existing emulator tests need
+  the same.
+- **Staging now holds a full copy of production**: customer emails, voucher
+  passwords, router logins, bank details. Treat its credentials like
+  production's.
+- Jsonb holds nested times as ISO strings (paths listed in the spec). The
+  port in phases 3 and 4 must parse them where the Firestore code read a
+  Timestamp.
 
 ### Phase 3: port the low-risk areas
 
