@@ -80,6 +80,18 @@ Four environment variables, all documented in `.env.example`:
 otherwise a correctly-configured template list would look fine while nothing
 was actually being delivered.
 
+## Daily sending count
+
+Mailtrap drops anything past its daily sending limit and nothing resends it
+(see `docs/open-items.md`), so `/superadmin/emails` shows today's count against
+that limit, the way a tenant sees their customers against their plan. Every
+send adds to `emailUsage/{YYYY-MM-DD}` (UTC day), one per recipient because that
+is how the provider counts: `sent`, `dropped` (refused for the daily limit) or
+`failed` (any other refusal). Emails skipped before sending (switched off, opted
+out) are not counted. The limit itself is typed in on the page from the Mailtrap
+plan (`dailySendLimit` in `emailConfig/settings`); nothing reads it but the meter.
+`lib/email-usage.ts`.
+
 ## Recipients
 
 Two values live at `/superadmin/emails` rather than in the environment, because
