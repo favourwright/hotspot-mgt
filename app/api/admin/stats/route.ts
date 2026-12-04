@@ -4,17 +4,15 @@ import {
   verifyTenantAccessBySlug,
   TENANT_SLUG_HEADER,
 } from "@/lib/auth-helpers";
-import { getCachedTenantStats } from "@/lib/stats-cache";
+import { getTenantStats } from "@/lib/dashboard-stats";
 
 export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");
     const tenantSlug = request.headers.get(TENANT_SLUG_HEADER);
     const verifiedUser = await verifyTenantAccessBySlug(authHeader, tenantSlug);
-    // Cached, like the page: the client refetches this on window focus, and
-    // uncached that was a full recompute every time an owner tabbed back.
-    // Whatever changes the figures clears the cache first (lib/stats-cache.ts).
-    const stats = await getCachedTenantStats(verifiedUser.tenantId);
+    // Live, like the page: the client refetches this on window focus.
+    const stats = await getTenantStats(verifiedUser.tenantId);
 
     return NextResponse.json({
       success: true,

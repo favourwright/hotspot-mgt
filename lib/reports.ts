@@ -6,8 +6,7 @@
  * are read. It is built from the same stored days (lib/stats-rollup.ts),
  * one document per month, so a report costs 12 reads for the year plus, for
  * the current month, the same live tail the dashboard counts
- * (lib/dashboard-stats.ts). Cached per month and cleared with the
- * dashboard's figures on every sale (lib/stats-cache.ts).
+ * (lib/dashboard-stats.ts). Read live on every view.
  */
 import { displayZoneDateKey, startOfDisplayZoneDate } from "@/lib/utils";
 import {

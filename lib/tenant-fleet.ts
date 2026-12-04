@@ -15,10 +15,9 @@ import { byteOrder } from "@/lib/db-rows";
  * The nav changes shape once setup is done (`components/tenant/admin-nav.tsx`)
  * and the notice region names an offline router, and both are rendered by
  * the admin layout, so this runs for every admin route. The dashboard's
- * stats already count routers and locations, but they are cached on a tag
- * that sales clear and router edits do not, so a tenant who had just added
- * their first location would keep the setup nav for up to five minutes.
- * This has its own tag, cleared by exactly the writers that change it.
+ * stats already count routers and locations, but they are a heavier read
+ * than the layout needs on every page. This is cached on its own tag,
+ * cleared by exactly the writers that change it.
  *
  * ## "Set up" is one question
  *
@@ -68,9 +67,8 @@ async function loadTenantFleet(tenantId: string): Promise<TenantFleet> {
   };
 }
 
-// Bump the version with any change to TenantFleet's shape, as in
-// lib/stats-cache.ts: a previous deploy's entry is otherwise served to the
-// new code until it expires.
+// Bump the version with any change to TenantFleet's shape: a previous
+// deploy's entry is otherwise served to the new code until it expires.
 export async function getTenantFleet(tenantId: string): Promise<TenantFleet> {
   return unstable_cache(() => loadTenantFleet(tenantId), ["tenant-fleet-v1", tenantId], {
     tags: [tenantFleetTag(tenantId)],
@@ -82,7 +80,7 @@ export async function getTenantFleet(tenantId: string): Promise<TenantFleet> {
  * Call after any write to a tenant's routers or locations: created,
  * deleted, switched on or off, or a status change.
  *
- * Never throws, for the same reason as `invalidateTenantStats`: it runs at
+ * Never throws: it runs at
  * the end of writes that have already committed, and from the cron runner,
  * where a cache that could not be cleared must not fail the pass.
  */

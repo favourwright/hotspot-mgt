@@ -11,10 +11,10 @@
  * aggregation from the first day the store does not have, so the figure is
  * exact whether or not the nightly job has run (lib/stats-period.ts).
  *
- * Reads, per uncached call: tenant 2 month documents + 3 live aggregations
+ * Queries, per call: tenant 2 month documents + 3 live aggregations
  * (6 before the nightly job has caught up) + 5 counts; platform 2 month
- * documents + 4 live sums (8 before the job) + 7 counts and sums. Cached per tenant
- * and invalidated on each sale (lib/stats-cache.ts).
+ * documents + 4 live sums (8 before the job) + 7 counts and sums. Not cached:
+ * every view reads the database.
  */
 import { count, eq } from "drizzle-orm";
 import { db } from "@/lib/db";

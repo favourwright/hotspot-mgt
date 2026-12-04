@@ -61,7 +61,7 @@ export async function planLimitCheck(
  * `createWithinCapacity` (lib/tenant-capacity.ts), which is what stops two
  * simultaneous requests both taking the last seat.
  *
- * The count is live rather than `getCachedTenantStats`, because an owner who
+ * The count is its own live query rather than `getTenantStats`, because an owner who
  * has just deleted a router must be able to register its replacement straight
  * away.
  *

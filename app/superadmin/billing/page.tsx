@@ -1,9 +1,9 @@
-import { getAllTenants } from "@/lib/firestore-helpers";
 import {
-  getCachedPlatformRevenue,
-  getCachedPlatformStats,
-  getCachedTenantEarnings,
-} from "@/lib/stats-cache";
+  getAllTenants,
+  getPlatformRevenue,
+  getPlatformStats,
+  getTenantEarnings,
+} from "@/lib/firestore-helpers";
 import { requireSuperAdmin } from "@/lib/server-auth";
 import { BillingClient } from "@/components/superadmin/billing-client";
 import { getActiveWaiversByTenant } from "@/lib/fee-waivers";
@@ -22,13 +22,13 @@ export default async function SuperAdminBillingPage() {
     getAllTenants(),
     // Shares a cache entry with the superadmin overview, so opening both
     // pages within the TTL costs one set of reads.
-    getCachedPlatformStats(),
+    getPlatformStats(),
     // Money collected, from the revenue ledger; `stats.mrr` is what plans
     // say should be collected.
-    getCachedPlatformRevenue(),
+    getPlatformRevenue(),
   ]);
 
-  const earnings = await getCachedTenantEarnings(tenants.map((t) => t.id));
+  const earnings = await getTenantEarnings(tenants.map((t) => t.id));
 
   // The MRR figure above is a Firestore sum over `monthlyFee`, which a
   // waiver does not touch. Without this the page would report comped and

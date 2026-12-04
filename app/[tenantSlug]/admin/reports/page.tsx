@@ -1,6 +1,5 @@
 import { requireTenantOwner } from "@/lib/tenant-context";
-import { getCachedTenantReport } from "@/lib/stats-cache";
-import { resolveReportMonth } from "@/lib/reports";
+import { getTenantReport, resolveReportMonth } from "@/lib/reports";
 import { displayZoneDateKey } from "@/lib/utils";
 import { monthKeyOf } from "@/lib/stats-period";
 import { TenantReportView } from "@/components/admin/report-view";
@@ -21,7 +20,7 @@ export default async function TenantReportsPage({
   const tenant = await requireTenantOwner(tenantSlug);
 
   const month = resolveReportMonth(requested);
-  const report = await getCachedTenantReport(tenant.id, month);
+  const report = await getTenantReport(tenant.id, month);
 
   return (
     <TenantReportView
