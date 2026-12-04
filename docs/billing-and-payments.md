@@ -358,6 +358,14 @@ how this app uses it. Where they disagree about the gateway itself, the gateway'
 - **Who bears the provider's fee**: `PlatformConfig.feeBearer` (`"platform"` by default),
   which a plan can override (`BillingPlan.feeBearer`, the "Tenant bears the payment fee"
   switch). When the tenant bears it, Monnify takes it from their share.
+- **The provider's real fee on each sale** is recorded after the fact, never worked out:
+  Monnify reports it some minutes after the payment, Knomad Pay puts it on the charge
+  (`feeKobo`, and the payee's part of it), and `payment-reconcile` reads it back onto the
+  `Payment` (`providerFeeKobo`, `tenantFeeKobo`; `lib/sale-fees.ts`,
+  `npm run sale-fees:backfill` for history). Transactions, the earnings card, the sales
+  emails and the public API's `paymentFeeKobo` show the tenant's share after their part
+  of it, which is 0 when the platform bears the fee. The split itself still uses the
+  estimate below, because the real fee is not known at checkout. `npm run test:sale-fees`.
 - **The processing fee passed on to the buyer**: `PlatformConfig.processingFeePassthrough`
   (`/superadmin/config`), off by default. On, the buyer pays an estimate on top of the
   price (`estimateProcessingFee`); any gap to Monnify's real fee falls on whoever bears it.

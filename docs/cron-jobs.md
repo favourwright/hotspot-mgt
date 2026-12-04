@@ -9,7 +9,7 @@ Seven jobs, all in `lib/cron-jobs.ts`, all reached through one route:
 | --- | --- | --- |
 | `router-health` | every 15 min | Router online/offline transitions, `Voucher.expiresAt` backfill, rewrites `plan.json` on every installed portal, rewrites `brand.json` and the router pages where a portal's branding key is behind (`lib/portal-brand-sync.ts`), turns first-used generated codes into vouchers and resumes stalled generation batches (`docs/voucher-generation.md`), emails the owner when a running plan's login has gone from the router (`lib/missing-logins.ts`), gives back WireGuard peers pending a day or released by a delete (`lib/wg-peers.ts`) |
 | `voucher-expiry` | every 10 min | Emails customers an hour before access ends, and closes out vouchers whose date has passed |
-| `payment-reconcile` | every 15 min | Asks Knomad Pay what was paid and fulfils anything we never recorded; applies billing payments never reported back; makes missing payees |
+| `payment-reconcile` | every 15 min | Asks Knomad Pay what was paid and fulfils anything we never recorded; applies billing payments never reported back; makes missing payees; records the provider's fee on the last week's sales (`lib/sale-fees.ts`) |
 | `sales-digest` | daily, 06:00 UTC (07:00 WAT) | Yesterday's sales to each tenant owner, plus the platform digest to superadmins; stores the dashboards' daily figures for the last two days (`lib/stats-rollup.ts`) |
 | `plan-fee-due` | daily, 07:00 UTC | Last: sends any overflow statements not yet sent for last month (`lib/overflow-statement.ts`). First applies booked plan changes that have come due (also applied whenever billing state is read, `lib/plan-change-apply.ts`). Then the plan-fee emails: before a free period or paid month ends, when it has, and when the grace window runs out and sales stop; and before an addon's paid period ends |
 | `voucher-reap` | daily, 03:30 UTC | Deletes the hotspot users of vouchers that expired more than 14 days ago, and retries the ones a router refused earlier |
@@ -329,6 +329,12 @@ dashboard would; a paid signup still unclaimed after a day is reported, for some
 finish or refund. And tenants on Knomad Pay with no payee get one made from their bank
 details, so a signup whose payee could not be made at the time starts selling once it
 can; what needs a person (an unmatched bank, a name that does not agree) is reported.
+
+Last, the provider's fee on sales of the last week that are still missing it
+(`lib/sale-fees.ts`): Monnify reports it some minutes after a payment, Knomad Pay puts it
+on the charge without an event, and this reads it back. `saleFeesWaiting` in the summary
+is sales Monnify has not reported yet; one stuck there for days is Knomad Pay's
+`fee_missing` alert, not this job's.
 
 `FULFILMENT_GRACE_MS` (10 min) keeps it from racing the webhook. The
 `reconcileSkips` collection is how a charge that was deliberately never

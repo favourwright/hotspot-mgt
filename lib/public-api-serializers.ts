@@ -73,6 +73,9 @@ export function publicPayment(p: Payment) {
     // The tenant's own share, which is theirs to know. Null means the split
     // is not known (an old sale with none reported): unknown, not zero.
     tenantShareKobo: p.tenantShareKobo ?? null,
+    // Additive and nullable: the provider's fee out of that share (0 when the
+    // platform bears it), null until Monnify reports it (lib/sale-fees.ts).
+    paymentFeeKobo: p.tenantFeeKobo ?? null,
     // Additive and nullable: "plan" for every sale until overflow billing
     // charges, and null for sales from before it was recorded.
     commissionBasis: p.commissionBasis ?? null,

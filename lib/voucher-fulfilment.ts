@@ -525,6 +525,8 @@ export async function fulfilVoucherPurchase(
       payeeReference: paymentData.split?.payeeReference ?? null,
       platformShareKobo: paymentData.split?.platformShareKobo ?? null,
       tenantShareKobo: paymentData.split?.tenantShareKobo ?? null,
+      providerFeeKobo: paymentData.split?.providerFeeKobo ?? null,
+      tenantFeeKobo: paymentData.split?.tenantFeeKobo ?? null,
       hasSplit: Boolean(paymentData.split),
       platformFeePercent: commission.platformFeePercent,
       commissionBasis: commission.commissionBasis,
@@ -958,7 +960,12 @@ function productionDeps(ledger: Ledger): RunnerDeps {
   const theLedger = eq(fulfilments.reference, ledger.reference);
   const { tenantId, plan, buyer, payment, intent } = ledger;
   const amountKobo = payment.amountKobo;
-  const tenantShareKobo = payment.hasSplit ? payment.tenantShareKobo : null;
+  // After the provider's fee when it is known by now (always, when the platform
+  // bears it); otherwise the share as it was split, since the email cannot wait.
+  const tenantShareKobo =
+    payment.hasSplit && payment.tenantShareKobo !== null
+      ? payment.tenantShareKobo - (payment.tenantFeeKobo ?? 0)
+      : null;
 
   return {
     now: () => new Date(),

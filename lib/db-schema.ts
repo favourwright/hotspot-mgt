@@ -343,6 +343,10 @@ export const payments = app.table(
     /** Null means the split is unknown, which is not zero. */
     platformShareKobo: kobo(),
     tenantShareKobo: kobo(),
+    /** The provider's fee on the sale, as Monnify reported it through Knomad Pay. Null until reported (lib/sale-fees.ts). */
+    providerFeeKobo: kobo(),
+    /** The tenant's part of that fee, taken from their share: 0 when the platform bears it. Null until known. */
+    tenantFeeKobo: kobo(),
     platformFeePercent: doublePrecision(),
     commissionBasis: text(),
     overflowDecision: jsonb(),

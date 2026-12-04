@@ -278,12 +278,13 @@ neither of those to explain it, and cleared when the login is back
   id, userId, userEmail, planId, planName, locationId, tenantId,
   amount, reference, status: "pending"|"success"|"failed", voucherId,
   payeeReference, platformShareKobo, tenantShareKobo,
+  providerFeeKobo, tenantFeeKobo,  // the provider's fee and the tenant's part; null until reported (lib/sale-fees.ts)
   platformFeePercent, commissionBasis,  // null on sales from before they were recorded
   overflowDecision,           // overflow billing's checkout decision, recorded only (lib/customer-seats.ts); null when off
   createdAt,
 }
 ```
-One record per honoured voucher sale, written as the last step of fulfilment, so it always has a `voucherId`. `payeeReference`/`platformShareKobo`/`tenantShareKobo` record how this sale was split at Knomad Pay - see `docs/billing-and-payments.md`. `platformFeePercent` and `commissionBasis` are the commission rate the sale was split at and why (only `plan` today), copied from its checkout record: read them, never the tenant's current rate, to know what a past sale was charged.
+One record per honoured voucher sale, written as the last step of fulfilment, so it always has a `voucherId`. `payeeReference`/`platformShareKobo`/`tenantShareKobo` record how this sale was split at Knomad Pay - see `docs/billing-and-payments.md`. `providerFeeKobo` is Monnify's fee on the sale as Knomad Pay reports it, and `tenantFeeKobo` the part taken from the tenant's share (0 when the platform bears it, which is known at the sale); both arrive after fulfilment, so null means not reported yet, not zero. What reached the tenant is `tenantShareKobo - tenantFeeKobo` (`saleNet`, `lib/sale-net.ts`). `platformFeePercent` and `commissionBasis` are the commission rate the sale was split at and why (only `plan` today), copied from its checkout record: read them, never the tenant's current rate, to know what a past sale was charged.
 
 ### `statsMonthly` and `platformStatsMonthly`
 ```ts

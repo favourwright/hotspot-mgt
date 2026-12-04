@@ -95,6 +95,11 @@ export const PublicPaymentSchema = z
       45000,
       "The business's share, in kobo; null when the payment provider reported no split"
     ),
+    paymentFeeKobo: f(
+      z.number().int().nullable(),
+      0,
+      "The payment provider's fee taken from the business's share, in kobo: 0 when the platform bears it. Null until the provider reports it, usually some minutes after the sale, and on sales from before it was recorded. What reached the business is tenantShareKobo less this"
+    ),
     commissionBasis: f(
       z.enum(["plan", "overflow"]).nullable(),
       "plan",

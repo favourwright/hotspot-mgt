@@ -12,7 +12,8 @@
  */
 import type { Charge } from "@favourwright/knomad-pay-client";
 import type { KnomadPayClient } from "@favourwright/knomad-pay-client";
-import { knomadPaySplit, setKnomadPayClient, startKnomadPayCharge, toVerifiedCharge } from "../lib/knomad-pay";
+import { chargeFees, knomadPaySplit, setKnomadPayClient, startKnomadPayCharge, toVerifiedCharge } from "../lib/knomad-pay";
+import { saleNet } from "../lib/sale-net";
 import { estimateProcessingFee, saleShares } from "../lib/processing-fees";
 import { worthAskingAgain } from "../lib/payment-standing";
 
@@ -91,6 +92,32 @@ for (const status of ["pending", "initiating", "failed", "expired", "partially_p
   check(`${status} is not a success`, toVerifiedCharge(charge({ status })).success === false);
 }
 check("no split, no split figures", toVerifiedCharge(charge({ split: null })).data?.split === undefined);
+
+// 3a. The provider's fee, as Knomad Pay reports it (lib/sale-fees.ts). Never worked out here.
+type WithFees = Partial<Charge> & { feeKobo?: number | null };
+const feesOf = (o: WithFees) => chargeFees(charge(o as Partial<Charge>));
+const tenantBears = (feeKobo: number | null) => ({ payees: [{ payee: PAYEE, amountKobo: 90_000, bearsFee: true, feeKobo }], platformKobo: 10_000 });
+check("a client from before the fee: both unknown, the tenant's part 0 when the platform bears it",
+  JSON.stringify(feesOf({})) === JSON.stringify({ providerFeeKobo: null, tenantFeeKobo: 0 }));
+check("platform bears it: the tenant's part is 0 even before the fee is known",
+  JSON.stringify(feesOf({ feeKobo: null })) === JSON.stringify({ providerFeeKobo: null, tenantFeeKobo: 0 }));
+check("platform bears it: the fee is carried, none of it the tenant's",
+  JSON.stringify(feesOf({ feeKobo: 1_500 })) === JSON.stringify({ providerFeeKobo: 1_500, tenantFeeKobo: 0 }));
+check("tenant bears it, not reported yet: both unknown",
+  JSON.stringify(feesOf({ feeKobo: null, split: tenantBears(null) } as WithFees)) === JSON.stringify({ providerFeeKobo: null, tenantFeeKobo: null }));
+check("tenant bears it: their part as Knomad Pay divided it",
+  JSON.stringify(feesOf({ feeKobo: 1_500, split: tenantBears(1_500) } as WithFees)) === JSON.stringify({ providerFeeKobo: 1_500, tenantFeeKobo: 1_500 }));
+check("no split: no tenant part", feesOf({ feeKobo: 1_500, split: null }).tenantFeeKobo === null);
+check("the read-back carries the fees for fulfilment to record",
+  toVerifiedCharge(charge({ feeKobo: 1_500, split: tenantBears(1_500) } as Partial<Charge>)).data?.split?.tenantFeeKobo === 1_500);
+
+// 3a'. What a sale left the tenant.
+const net = (p: Parameters<typeof saleNet>[0]) => JSON.stringify(saleNet(p));
+check("unsplit: the whole amount, as the table has always shown it", net({ amount: 500, payeeReference: null }) === JSON.stringify({ netKobo: 500, feeKobo: null, feePending: false }));
+check("split, share unknown: unknown, not zero", net({ amount: 500, payeeReference: PAYEE, tenantShareKobo: null }) === JSON.stringify({ netKobo: null, feeKobo: null, feePending: false }));
+check("split, fee still to come: the share, pending", net({ amount: 500, payeeReference: PAYEE, tenantShareKobo: 450, tenantFeeKobo: null }) === JSON.stringify({ netKobo: 450, feeKobo: null, feePending: true }));
+check("split, tenant bore the fee: share less it", net({ amount: 500, payeeReference: PAYEE, tenantShareKobo: 450, tenantFeeKobo: 8 }) === JSON.stringify({ netKobo: 442, feeKobo: 8, feePending: false }));
+check("split, platform bore the fee: the share untouched", net({ amount: 500, payeeReference: PAYEE, tenantShareKobo: 450, tenantFeeKobo: 0 }) === JSON.stringify({ netKobo: 450, feeKobo: 0, feePending: false }));
 
 // 3b. A charge that is not a success says how it stands, for the payment-return page.
 const standingOf = (overrides: Partial<Charge>) => {

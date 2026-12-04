@@ -428,6 +428,26 @@ only `[alert]` lines in the journal. Send yourself the test send from the same p
 first: the sending account has been hitting its daily limit (2026-11-28 onwards), and an
 alert that cannot be delivered is no alert.
 
+## 5h. Schema migrations - before the deploy that needs them
+
+A new file in `drizzle/` must be applied **before** the build that uses it goes live:
+drizzle's `select()` names every column in the schema, so a build that knows a column
+the database does not have fails every read of that table. Adding nullable columns is
+safe for the build still running, so migrate first, then deploy:
+
+```bash
+npm run db:migrate -- --target production
+```
+
+**The provider's fee on sales (`0015_sale_provider_fee`), once**, in this order:
+
+1. Knomad Pay deployed with `feeKobo` on charges (its repo; client 0.4.0 published).
+   Before it, nothing breaks: the fee simply stays null.
+2. `npm run db:migrate -- --target production`, then deploy this app as usual.
+3. `npm run sale-fees:backfill -- --target production` (a dry run), read the counts, then
+   again with `--apply`. Sales from before Knomad Pay are skipped. After that,
+   `payment-reconcile` keeps the last week filled in by itself.
+
 ## 5g. Cutover: Firestore to Postgres and Better Auth - once
 
 The one-time move of `docs/plans/supabase-migration.md` (phases 5 and 7).

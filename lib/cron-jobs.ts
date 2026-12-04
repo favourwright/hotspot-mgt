@@ -84,6 +84,8 @@ import { TenantBrandingSchema, type TenantBranding } from "@/types/schemas";
 import { writePortalFile } from "@/lib/mikrotik";
 import { fulfilVoucherPurchase } from "@/lib/voucher-fulfilment";
 import { knomadPayConfigured, verifyKnomadPayCharge } from "@/lib/knomad-pay";
+import { recordSaleFees, SALE_FEE_WINDOW_MS } from "@/lib/sale-fees";
+import { saleNet } from "@/lib/sale-net";
 import { listRecentPendingPurchases } from "@/lib/pending-purchases";
 import { confirmBillingCharge, listPendingBillingCharges } from "@/lib/billing-charges";
 import { ensureTenantPayee } from "@/lib/knomad-pay-payees";
@@ -829,6 +831,20 @@ async function runPaymentReconcile(): Promise<Omit<CronResult, "job" | "ms">> {
   const billing = knomadPayConfigured() ? await reconcileBillingCharges(errors) : { applied: 0 };
   const payees = knomadPayConfigured() ? await makeMissingPayees(errors) : { made: 0 };
 
+  // The provider's fee on recent sales, once Monnify has reported it (lib/sale-fees.ts).
+  let feesRecorded = 0;
+  let feesWaiting = 0;
+  if (knomadPayConfigured()) {
+    try {
+      const fees = await recordSaleFees({ since: new Date(Date.now() - SALE_FEE_WINDOW_MS), apply: true });
+      feesRecorded = fees.recorded;
+      feesWaiting = fees.waiting;
+      errors.push(...fees.errors);
+    } catch (error) {
+      errors.push(`sale fees failed: ${String(error)}`);
+    }
+  }
+
   const ledgersPurged = await purgeExpiredLedgers(errors);
 
   return {
@@ -841,6 +857,8 @@ async function runPaymentReconcile(): Promise<Omit<CronResult, "job" | "ms">> {
       ledgersPurged,
       billingApplied: billing.applied,
       payeesMade: payees.made,
+      saleFeesRecorded: feesRecorded,
+      saleFeesWaiting: feesWaiting,
     },
     errors,
   };
@@ -1116,6 +1134,8 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
           amount: payments.amount,
           tenantShareKobo: payments.tenantShareKobo,
           platformShareKobo: payments.platformShareKobo,
+          payeeReference: payments.payeeReference,
+          tenantFeeKobo: payments.tenantFeeKobo,
           locationName: payments.locationName,
         })
         .from(payments)
@@ -1142,7 +1162,9 @@ async function runSalesDigest(): Promise<Omit<CronResult, "job" | "ms">> {
         gross += amount;
 
         if (share !== null) {
-          const s = sale.tenantShareKobo;
+          // After the provider's fee where the tenant bears it; a fee still
+          // unreported leaves their share as it was split (lib/sale-fees.ts).
+          const s = sale.payeeReference ? saleNet({ ...sale, amount }).netKobo : sale.tenantShareKobo;
           if (typeof s === "number") share += s;
           else share = null;
         }

@@ -368,6 +368,11 @@ export const PaymentSchema = z.object({
   // a real zero.
   platformShareKobo: z.number().int().nullable().optional(),
   tenantShareKobo: z.number().int().nullable().optional(),
+  // The provider's fee on the sale, and the tenant's part of it (0 when the
+  // platform bears it). Null until Knomad Pay has it from Monnify, some
+  // minutes after the sale (lib/sale-fees.ts): unknown, not zero.
+  providerFeeKobo: z.number().int().nullable().optional(),
+  tenantFeeKobo: z.number().int().nullable().optional(),
   // The commission rate the sale was split at, and why, as its checkout
   // agreed. Null on sales from before it was recorded: unknown, not zero.
   platformFeePercent: z.number().min(0).max(100).nullable().optional(),

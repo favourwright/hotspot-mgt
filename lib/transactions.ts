@@ -127,6 +127,13 @@ export interface TransactionTotals {
   /** Today, in the display zone, ignoring any date filter. */
   todayCount: number;
   todayCollectedKobo: number;
+  /**
+   * What those successful charges left the tenant: their share after the
+   * provider's fee where they bear it (lib/sale-fees.ts). A fee still
+   * unreported counts their share as split; `feesPending` says how many.
+   */
+  earnedKobo: number;
+  feesPending: number;
 }
 
 /**
@@ -154,11 +161,17 @@ export async function getTransactionTotals(params: {
     params.filters.status === null || params.filters.status === "success";
 
   const total = sql<number>`coalesce(sum(${payments.amount}), 0)`.mapWith(Number);
+  // The same rule as `saleNet`: an unsplit sale is all the tenant's, as the
+  // table shows it; a split one is their share less their part of the fee.
+  const earned = sql<number>`coalesce(sum(case when ${payments.payeeReference} is null then ${payments.amount}
+    else coalesce(${payments.tenantShareKobo}, 0) - coalesce(${payments.tenantFeeKobo}, 0) end), 0)`.mapWith(Number);
+  const feesPending = sql<number>`count(*) filter (where ${payments.payeeReference} is not null
+    and ${payments.tenantShareKobo} is not null and ${payments.tenantFeeKobo} is null)`.mapWith(Number);
   const [[filtered], collected, [today]] = await Promise.all([
     db().select({ n: count() }).from(payments).where(applyFilters(params.tenantId, params.filters)),
     collectedApplies
       ? db()
-          .select({ total })
+          .select({ total, earned, feesPending })
           .from(payments)
           .where(applyFilters(params.tenantId, { ...params.filters, status: "success" }))
       : null,
@@ -179,6 +192,8 @@ export async function getTransactionTotals(params: {
     collectedKobo: collected ? collected[0].total : 0,
     todayCount: today.n,
     todayCollectedKobo: today.total,
+    earnedKobo: collected ? collected[0].earned : 0,
+    feesPending: collected ? collected[0].feesPending : 0,
   };
 }
 

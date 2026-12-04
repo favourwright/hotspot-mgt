@@ -24,6 +24,7 @@ import {
   EmptyTitle,
 } from "@/components/system/empty-state";
 import { Receipt } from "lucide-react";
+import { SaleShare } from "@/components/admin/sale-share";
 
 interface RecentPaymentsTableProps {
   payments: Payment[];
@@ -94,9 +95,7 @@ export function RecentPaymentsTable({
               <TableCell>{payment.planName}</TableCell>
               <TableCell>{formatNaira(payment.amount)}</TableCell>
               <TableCell>
-                {payment.payeeReference
-                  ? formatNaira(payment.tenantShareKobo || 0)
-                  : "N/A"}
+                {payment.payeeReference ? <SaleShare payment={payment} /> : "N/A"}
               </TableCell>
               <TableCell>
                 {payment.payeeReference

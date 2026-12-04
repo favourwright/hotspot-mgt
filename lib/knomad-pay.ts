@@ -43,6 +43,10 @@ export type VerifiedCharge =
           payeeReference: string;
           tenantShareKobo: number;
           platformShareKobo: number;
+          /** The provider's fee on the charge; null until Knomad Pay has it from Monnify. */
+          providerFeeKobo: number | null;
+          /** The tenant's part of it, out of their share: 0 when they do not bear it; null until known. */
+          tenantFeeKobo: number | null;
         };
       };
     }
@@ -159,6 +163,26 @@ export function knomadPaySplit(input: {
   };
 }
 
+/**
+ * The provider's fee on a voucher sale's charge and the tenant's part of it, as Knomad Pay
+ * reports them (`feeKobo` on the charge and on its payee, client 0.4.0). Both are null
+ * until Monnify has reported the fee, some minutes after payment; the tenant's part is 0
+ * at once when they do not bear the fee. Never worked out here: the fee is whatever
+ * Monnify charged, and a payee's part is Knomad Pay's to divide.
+ */
+export function chargeFees(charge: Charge): { providerFeeKobo: number | null; tenantFeeKobo: number | null } {
+  // Read through a widened type, so this works on a client from before the fields.
+  const c = charge as Charge & {
+    feeKobo?: number | null;
+    split: { payees: { bearsFee: boolean; feeKobo?: number | null }[] } | null;
+  };
+  const providerFeeKobo = typeof c.feeKobo === "number" ? c.feeKobo : null;
+  const payee = c.split?.payees[0];
+  if (!payee) return { providerFeeKobo, tenantFeeKobo: null };
+  if (!payee.bearsFee) return { providerFeeKobo, tenantFeeKobo: 0 };
+  return { providerFeeKobo, tenantFeeKobo: typeof payee.feeKobo === "number" ? payee.feeKobo : null };
+}
+
 /** A Knomad Pay charge as a `VerifiedCharge`: successful only when Knomad Pay says so. */
 export function toVerifiedCharge(charge: Charge): VerifiedCharge {
   if (charge.status !== "succeeded") {
@@ -185,6 +209,7 @@ export function toVerifiedCharge(charge: Charge): VerifiedCharge {
               payeeReference: payee.payee,
               tenantShareKobo: payee.amountKobo,
               platformShareKobo: charge.split!.platformKobo,
+              ...chargeFees(charge),
             },
           }
         : {}),

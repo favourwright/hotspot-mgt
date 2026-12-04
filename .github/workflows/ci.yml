@@ -56,6 +56,7 @@ jobs:
           npm run test:platform-revenue
           npm run test:voucher-generation
           npm run test:day-boundary
+          npm run test:knomad-pay
 
       # When the Users page may say the platform and the router disagree, when
       # router-health may email an owner about missing logins, and when the
@@ -97,6 +98,7 @@ jobs:
         run: |
           npm run test:customer-limit
           npm run test:signup
+          npm run test:sale-fees
 
       # Every email is drawn in code at send time (lib/email-content.ts), so a
       # body that uses a variable its call site never passes, a value that is

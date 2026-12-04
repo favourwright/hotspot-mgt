@@ -93,6 +93,12 @@ export interface Ledger {
     payeeReference: string | null;
     platformShareKobo: number | null;
     tenantShareKobo: number | null;
+    /**
+     * The provider's fee and the tenant's part of it, when known at fulfilment
+     * (lib/sale-fees.ts fills them in later otherwise). Absent on older ledgers.
+     */
+    providerFeeKobo?: number | null;
+    tenantFeeKobo?: number | null;
     hasSplit: boolean;
     /**
      * The commission rate the sale was held to, and why (`agreedCommission`).
@@ -608,6 +614,8 @@ export function paymentDocument(ledger: Ledger): Record<string, unknown> {
       ? payment.platformShareKobo
       : payment.amountKobo,
     tenantShareKobo: payment.hasSplit ? payment.tenantShareKobo : 0,
+    providerFeeKobo: payment.hasSplit ? (payment.providerFeeKobo ?? null) : null,
+    tenantFeeKobo: payment.hasSplit ? (payment.tenantFeeKobo ?? null) : null,
     platformFeePercent: payment.platformFeePercent ?? null,
     commissionBasis: payment.commissionBasis ?? null,
     overflowDecision: ledger.overflowDecision ?? null,

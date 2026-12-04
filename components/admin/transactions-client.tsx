@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { Payment } from "@/types/schemas"
 import { formatDate, formatNaira } from "@/lib/utils"
+import { SaleShare } from "@/components/admin/sale-share"
 import {
   SurfaceCard,
   SurfaceCardContent,
@@ -50,6 +51,7 @@ import {
   Coins,
   Receipt,
   Search,
+  Wallet,
 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiClient } from "@/lib/api-client"
@@ -81,6 +83,8 @@ interface Totals {
   collectedKobo: number
   todayCount: number
   todayCollectedKobo: number
+  earnedKobo: number
+  feesPending: number
 }
 
 interface TransactionsClientProps {
@@ -278,7 +282,7 @@ export function TransactionsClient({
       {/* Counted by Firestore over the same filter the table uses, rather
           than summed from the rows on screen -- with one page loaded, the
           rows are not the whole answer. */}
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title="Transactions"
           value={statValue(totals?.count.toLocaleString(), totalsLoading)}
@@ -298,6 +302,19 @@ export function TransactionsClient({
             hasFilters
               ? "Successful charges in this filter"
               : "Successful charges, all time"
+          }
+        />
+        <StatCard
+          title="Your earnings"
+          value={statValue(
+            totals ? formatNaira(totals.earnedKobo) : undefined,
+            totalsLoading
+          )}
+          icon={Wallet}
+          description={
+            totals && totals.feesPending > 0
+              ? `After commission and payment fees; ${totals.feesPending} ${totals.feesPending === 1 ? "fee" : "fees"} still to come`
+              : "After commission and payment fees"
           }
         />
         <StatCard
@@ -450,13 +467,11 @@ function TransactionsTable({ payments }: { payments: Payment[] }) {
             <TableCell>{formatNaira(payment.amount)}</TableCell>
             {/* No subaccount means the charge was never split, so the whole
                 amount is the tenant's. A named subaccount with no reported
-                split is genuinely unknown, which is what "N/A" says. */}
+                split is genuinely unknown, which is what "N/A" says. A split
+                sale shows what reached the tenant: their share after the
+                provider's fee where they bear it (lib/sale-net.ts). */}
             <TableCell>
-              {payment.payeeReference
-                ? payment.tenantShareKobo == null
-                  ? "N/A"
-                  : formatNaira(payment.tenantShareKobo)
-                : formatNaira(payment.amount)}
+              <SaleShare payment={payment} />
             </TableCell>
             <TableCell>
               {payment.payeeReference
