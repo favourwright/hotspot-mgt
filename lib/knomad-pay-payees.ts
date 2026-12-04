@@ -11,8 +11,7 @@
  */
 import type { Bank } from "@favourwright/knomad-pay-client";
 import { randomUUID } from "crypto";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { updateTenantRow } from "@/lib/tenant-row";
 import { knomadPay } from "@/lib/knomad-pay";
 import type { Tenant } from "@/types/schemas";
 
@@ -153,7 +152,7 @@ export async function ensureTenantPayee(
       : { kind: "refused", detail: `${created.code} ${created.message}` };
   }
   if (options.record !== false) {
-    await adminDb.collection(COLLECTIONS.TENANTS).doc(tenant.id).update({ knomadPayeeReference: reference });
+    await updateTenantRow(tenant.id, { knomadPayeeReference: reference });
   }
   return { kind: "ready", reference, created: true, bank };
 }

@@ -1,7 +1,5 @@
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
-import { claimsFrom, normalizeRole, UserRole } from "@/lib/auth-claims";
-import { backfillUserClaims } from "@/lib/auth-claims-admin";
+import { getSessionUser } from "@/lib/session";
+import type { UserRole } from "@/lib/auth-claims";
 
 export interface VerifiedUser {
   uid: string;
@@ -9,7 +7,7 @@ export interface VerifiedUser {
   role: UserRole;
   tenantId: string | null;
   /**
-   * Whether Firebase has confirmed the address. Customer signup does not
+   * Whether the address has been confirmed. Customer signup does not
    * verify email today (docs/open-items.md), so this is usually false: an
    * email on its own proves nothing about who someone is.
    */
@@ -17,83 +15,25 @@ export interface VerifiedUser {
 }
 
 /**
- * Verify a Firebase auth token and return user data.
- * Throws an error if token is invalid.
+ * The caller, from the session cookie (lib/session.ts), or a 401.
+ *
+ * The `authHeader` argument is no longer read. It was the Firebase ID token
+ * the browser attached to every call; the session cookie now goes with every
+ * same-origin request by itself. Kept in the signature so the hundred-odd
+ * routes calling these helpers did not all change in the same commit.
  */
 export async function verifyAuthToken(
-  authHeader: string | null
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  authHeader?: string | null
 ): Promise<VerifiedUser> {
-  if (!authHeader?.startsWith("Bearer ")) {
-    throw new AuthError("Missing or invalid authorization header", 401);
-  }
-
-  const token = authHeader.split("Bearer ")[1];
-
-  let decodedToken;
-  try {
-    decodedToken = await adminAuth.verifyIdToken(token);
-  } catch {
-    throw new AuthError("Invalid or expired token", 401);
-  }
-
-  // The common path: role/tenant ride along in the token's custom claims,
-  // so an authenticated request costs no Firestore read at all.
-  const claims = claimsFrom(decodedToken);
-  const emailVerified = decodedToken.email_verified === true;
-  if (claims) {
-    return {
-      uid: decodedToken.uid,
-      email: decodedToken.email ?? "",
-      ...claims,
-      emailVerified,
-    };
-  }
-
+  const user = await getSessionUser();
+  if (!user) throw new AuthError("Please sign in again.", 401);
   return {
-    ...(await resolveUserFromDocument(decodedToken.uid, decodedToken.email)),
-    emailVerified,
-  };
-}
-
-/**
- * Fallback for a token minted before this user had custom claims: read the
- * document once, then backfill the claims so the next request skips this.
- */
-async function resolveUserFromDocument(
-  uid: string,
-  tokenEmail?: string
-): Promise<VerifiedUser> {
-  const userDoc = await adminDb.collection(COLLECTIONS.USERS).doc(uid).get();
-
-  if (!userDoc.exists) {
-    // A valid Firebase login with no profile: the account was made and the
-    // step that makes the profile never ran. Refusing it is what stopped
-    // buyers at gex on 2026-11-29 with "Unable to check availability", and
-    // nothing ever repaired it until they happened to sign in again. Make
-    // the customer profile now instead, as signup would have.
-    if (!tokenEmail) throw new AuthError("User not found", 401);
-    const { createCustomerProfile } = await import("@/lib/user-profile");
-    const outcome = await createCustomerProfile(uid, tokenEmail);
-    console.warn(`[auth] ${uid} had no profile; ${outcome === "created" ? "created it" : "another request created it"}`);
-    return { uid, email: tokenEmail, role: "customer", tenantId: null };
-  }
-
-  const userData = userDoc.data()!;
-  const role = normalizeRole(userData.role) ?? "customer";
-  const tenantId = userData.tenantId || null;
-
-  // Best-effort: a failure here only means the next request falls back again.
-  try {
-    await backfillUserClaims(uid, role, tenantId);
-  } catch (error) {
-    console.error("Failed to backfill custom claims for", uid, error);
-  }
-
-  return {
-    uid,
-    email: userData.email ?? tokenEmail ?? "",
-    role,
-    tenantId,
+    uid: user.uid,
+    email: user.email,
+    role: user.role,
+    tenantId: user.tenantId,
+    emailVerified: user.emailVerified,
   };
 }
 
@@ -258,16 +198,15 @@ export interface Purchaser {
 /**
  * Resolves the buyer for a purchase.
  *
- * **Every purchase needs an account.** There is no anonymous path: no token
+ * **Every purchase needs an account.** There is no anonymous path: no session
  * means no sale, including from the captive portal.
  *
  * That portal used to be the exception, on the reasoning that someone behind
  * a paywall cannot sign up because the confirmation email is on the far side
  * of the internet they are trying to buy. It does not hold for this app.
  * Registration is plain email and password with no verification step and no
- * OAuth popup, so it only ever talks to Firebase, and `*.googleapis.com` is
- * already in the walled garden every portal install writes
- * (lib/hotspot-portal.ts). A visitor with no data can create an account from
+ * OAuth popup, and it only talks to this app, which the walled garden every
+ * portal install writes already allows (lib/hotspot-portal.ts). A visitor with no data can create an account from
  * the portal page itself, which is what PortalPlans now sends them to do.
  *
  * `isGuest` survives on the type so the existing branches in
@@ -278,14 +217,12 @@ export interface Purchaser {
 export async function resolvePurchaser(
   authHeader: string | null
 ): Promise<Purchaser> {
-  if (!authHeader) {
-    throw new AuthError(
-      "Please sign in to buy a plan. You can create an account from this page.",
-      401
-    );
-  }
-
-  const user = await verifyAuthToken(authHeader);
+  const user = await verifyAuthToken(authHeader).catch((error) => {
+    if (error instanceof AuthError && error.statusCode === 401) {
+      throw new AuthError("Please sign in to buy a plan. You can create an account from this page.", 401);
+    }
+    throw error;
+  });
   return {
     uid: user.uid,
     email: user.email,

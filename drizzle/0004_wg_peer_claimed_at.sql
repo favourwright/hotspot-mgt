@@ -1,0 +1,1 @@
+ALTER TABLE "app"."wg_peers" ADD COLUMN "claimed_at" timestamp with time zone;

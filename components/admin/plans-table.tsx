@@ -79,7 +79,6 @@ import {
 import { Plan } from "@/types/schemas"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 
 interface Location {
   id: string
@@ -166,16 +165,9 @@ export function PlansTable({
   const handleRefreshScript = async (planId: string) => {
     setRefreshingScript(planId)
     try {
-      if (!auth || !auth.currentUser) {
-        throw new Error("Not authenticated")
-      }
-      const token = await auth.currentUser.getIdToken()
 
       const response = await fetch(`/api/admin/plans/${planId}/push-login-script`, {
         method: "POST",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-        },
       })
 
       if (!response.ok) {

@@ -16,13 +16,24 @@
  */
 
 import { createHash } from "crypto";
-import { AggregateField, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { db, type Tx } from "@/lib/db";
+import {
+  creditLedger,
+  credits as creditsTable,
+  generatedCodes,
+  generationUsage,
+  platformRevenue,
+  vouchers,
+  voucherBatches,
+} from "@/lib/db-schema";
+import { byteOrder, newId } from "@/lib/db-rows";
+import { readLocationRow, readPlanRow, readRouterRow } from "@/lib/fleet-rows";
+import { readTenantFields, updateTenantRow } from "@/lib/tenant-row";
 import { creditGrantRevenue, revenueEntryId } from "@/lib/platform-revenue";
 
 import { AuthError } from "@/lib/auth-helpers";
 import { getBillingPlanById } from "@/lib/billing-plans";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import {
   createHotspotUser,
   deleteHotspotUser,
@@ -73,8 +84,8 @@ export class GenerationError extends AuthError {
 /* ------------------------------------------------------------- helpers */
 
 function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
   if (value instanceof Date) return value;
+  // Times inside a batch's JSON (its codes) come back as ISO strings.
   if (typeof value === "string" || typeof value === "number") {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
@@ -82,26 +93,49 @@ function toDate(value: unknown): Date | null {
   return null;
 }
 
-function routerConfigOf(data: FirebaseFirestore.DocumentData): RouterConfig {
+function routerConfigOf(data: NonNullable<Awaited<ReturnType<typeof readRouterRow>>>): RouterConfig {
   return { ip: data.routerIp, ...routerLogin(data) };
 }
 
-function batchesRef(tenantId: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.voucherBatches(tenantId));
+type Q = Tx | ReturnType<typeof db>;
+
+const theBatch = (tenantId: string, batchId: string) =>
+  and(eq(voucherBatches.tenantId, tenantId), eq(voucherBatches.id, batchId));
+
+/** A batch, locked until the transaction ends when read inside one. */
+async function readBatch(tenantId: string, batchId: string, tx?: Tx): Promise<VoucherBatch | null> {
+  const query = (tx ?? db()).select().from(voucherBatches).where(theBatch(tenantId, batchId));
+  const [row] = tx ? await query.for("update") : await query;
+  return row ? parseBatch(row) : null;
 }
 
-function indexRef(tenantId: string, routerId: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.generatedCodeIndex(tenantId)).doc(routerId);
+/** Ensures a tenant's balance row exists, then reads it locked. */
+async function lockBalance(tx: Tx, tenantId: string): Promise<number> {
+  await tx.insert(creditsTable).values({ tenantId, meter: GENERATION_METER, balance: 0 }).onConflictDoNothing();
+  const [row] = await tx
+    .select({ balance: creditsTable.balance })
+    .from(creditsTable)
+    .where(and(eq(creditsTable.tenantId, tenantId), eq(creditsTable.meter, GENERATION_METER)))
+    .for("update");
+  return row.balance;
 }
 
-function creditsRef(tenantId: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.credits(tenantId)).doc(GENERATION_METER);
+/** Adds to (or, negative, takes from) a tenant's balance. Returns the new balance. */
+async function addToBalance(q: Q, tenantId: string, delta: number): Promise<number> {
+  const [row] = await q
+    .insert(creditsTable)
+    .values({ tenantId, meter: GENERATION_METER, balance: delta, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: [creditsTable.tenantId, creditsTable.meter],
+      set: { balance: sql`${creditsTable.balance} + ${delta}`, updatedAt: new Date() },
+    })
+    .returning({ balance: creditsTable.balance });
+  return row.balance;
 }
+
+
 
 /** `username:batchId`. An array of these, not a map: see `readIndex`. */
-function indexEntry(username: string, batchId: string): string {
-  return `${username}:${batchId}`;
-}
 
 /**
  * The router's unused codes, username to batch id.
@@ -111,26 +145,34 @@ function indexEntry(username: string, batchId: string): string {
  * index entries: a busy router would hit that before the 1 MiB size limit.
  * The array field is exempted from indexing in firestore.indexes.json.
  */
-async function readIndex(
-  tenantId: string,
-  routerId: string,
-  tx?: FirebaseFirestore.Transaction
-): Promise<Record<string, string>> {
-  const ref = indexRef(tenantId, routerId);
-  const snap = tx ? await tx.get(ref) : await ref.get();
-  const out: Record<string, string> = {};
-  for (const entry of (snap.get("entries") as string[] | undefined) ?? []) {
-    const at = entry.lastIndexOf(":");
-    if (at > 0) out[entry.slice(0, at)] = entry.slice(at + 1);
-  }
-  return out;
+/** A router's unused generated codes: username to batch id. */
+async function readIndex(tenantId: string, routerId: string, q: Q = db()): Promise<Record<string, string>> {
+  const rows = await q
+    .select({ username: generatedCodes.username, batchId: generatedCodes.batchId })
+    .from(generatedCodes)
+    .where(and(eq(generatedCodes.tenantId, tenantId), eq(generatedCodes.routerId, routerId)));
+  return Object.fromEntries(rows.map((r) => [r.username, r.batchId]));
 }
 
-function parseBatch(doc: FirebaseFirestore.DocumentSnapshot): VoucherBatch | null {
-  if (!doc.exists) return null;
-  const d = doc.data()!;
+/** Takes codes out of a router's index, only where they belong to this batch. */
+async function dropFromIndex(q: Q, routerId: string, batchId: string, usernames: string[]): Promise<void> {
+  if (usernames.length === 0) return;
+  await q
+    .delete(generatedCodes)
+    .where(
+      and(
+        eq(generatedCodes.routerId, routerId),
+        eq(generatedCodes.batchId, batchId),
+        inArray(generatedCodes.username, usernames)
+      )
+    );
+}
+
+function parseBatch(row: typeof voucherBatches.$inferSelect): VoucherBatch {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const d = row as Record<string, any>;
   return {
-    id: doc.id,
+    id: row.id,
     tenantId: d.tenantId,
     locationId: d.locationId,
     locationName: d.locationName,
@@ -194,8 +236,7 @@ interface QuotaContext {
 }
 
 async function quotaContext(tenantId: string, now: Date): Promise<QuotaContext> {
-  const tenantDoc = await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get();
-  const tenant = tenantDoc.data();
+  const tenant = await readTenantFields(tenantId);
   if (!tenant) throw new GenerationError("Tenant not found", 404, "not-found");
 
   const plan = tenant.planId ? await getBillingPlanById(tenant.planId) : null;
@@ -233,17 +274,26 @@ export interface GenerationQuotaView {
 
 export async function getGenerationQuota(tenantId: string): Promise<GenerationQuotaView> {
   const ctx = await quotaContext(tenantId, new Date());
-  const [usage, credits, unused, value] = await Promise.all([
-    adminDb.collection(TENANT_COLLECTIONS.generationUsage(tenantId)).doc(ctx.cycle.key).get(),
-    creditsRef(tenantId).get(),
-    // The batches' derived totals (see codesWrite), never their codes. Two
-    // aggregations, not one with two sums: summing two fields at once needs
-    // a composite index, and each alone rides the automatic one.
-    batchesRef(tenantId).aggregate({ total: AggregateField.sum("unusedCount") }).get(),
-    batchesRef(tenantId).aggregate({ total: AggregateField.sum("unusedValueKobo") }).get(),
+  const [[usage], [credit], [stock]] = await Promise.all([
+    db()
+      .select({ used: generationUsage.used })
+      .from(generationUsage)
+      .where(and(eq(generationUsage.tenantId, tenantId), eq(generationUsage.cycleKey, ctx.cycle.key))),
+    db()
+      .select({ balance: creditsTable.balance })
+      .from(creditsTable)
+      .where(and(eq(creditsTable.tenantId, tenantId), eq(creditsTable.meter, GENERATION_METER))),
+    // The batches' derived totals (see codesWrite), never their codes.
+    db()
+      .select({
+        unused: sql<number>`coalesce(sum(${voucherBatches.unusedCount}), 0)`.mapWith(Number),
+        value: sql<number>`coalesce(sum(${voucherBatches.unusedValueKobo}), 0)`.mapWith(Number),
+      })
+      .from(voucherBatches)
+      .where(eq(voucherBatches.tenantId, tenantId)),
   ]);
-  const used = Number(usage.get("used") ?? 0);
-  const balance = Number(credits.get("balance") ?? 0);
+  const used = usage?.used ?? 0;
+  const balance = credit?.balance ?? 0;
   return {
     cycleStart: ctx.cycle.start.toISOString(),
     cycleEnd: ctx.cycle.end.toISOString(),
@@ -252,23 +302,22 @@ export async function getGenerationQuota(tenantId: string): Promise<GenerationQu
     credits: balance,
     available: ctx.allowance === null ? null : Math.max(0, ctx.allowance - used) + Math.max(0, balance),
     planName: ctx.planName,
-    stock: { unused: unused.data().total ?? 0, valueKobo: value.data().total ?? 0 },
+    stock: { unused: stock.unused, valueKobo: stock.value },
   };
 }
 
 /* ------------------------------------------------------------- format */
 
 export async function getCodeFormat(tenantId: string): Promise<GeneratedCodeFormat> {
-  const doc = await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get();
-  const parsed = GeneratedCodeFormatSchema.safeParse(doc.get("generatedCodeFormat"));
+  const tenant = await readTenantFields(tenantId);
+  const parsed = GeneratedCodeFormatSchema.safeParse(tenant?.generatedCodeFormat);
   return parsed.success ? parsed.data : DEFAULT_CODE_FORMAT;
 }
 
 export async function setCodeFormat(tenantId: string, format: GeneratedCodeFormat): Promise<void> {
-  await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).update({
-    generatedCodeFormat: format,
-    updatedAt: FieldValue.serverTimestamp(),
-  });
+  if ((await updateTenantRow(tenantId, { generatedCodeFormat: format })) === null) {
+    throw new GenerationError("Tenant not found", 404, "not-found");
+  }
 }
 
 /* ------------------------------------------------------------ creating */
@@ -278,6 +327,22 @@ export async function setCodeFormat(tenantId: string, format: GeneratedCodeForma
  * or a retried request names the same batch, and the transaction below
  * finds it already exists instead of charging twice.
  */
+/** Adds to (or, negative, gives back to) a cycle's used allowance. */
+async function addToUsage(
+  q: Q,
+  tenantId: string,
+  cycle: { key: string; start: Date; end: Date },
+  n: number
+): Promise<void> {
+  await q
+    .insert(generationUsage)
+    .values({ tenantId, cycleKey: cycle.key, cycleStart: cycle.start, cycleEnd: cycle.end, used: n })
+    .onConflictDoUpdate({
+      target: [generationUsage.tenantId, generationUsage.cycleKey],
+      set: { used: sql`${generationUsage.used} + ${n}`, updatedAt: new Date() },
+    });
+}
+
 export function batchIdFor(tenantId: string, requestId: string): string {
   return "b" + createHash("sha256").update(`${tenantId}:${requestId}`).digest("hex").slice(0, 20);
 }
@@ -309,15 +374,12 @@ export async function createBatch(params: {
   }
 
   const batchId = batchIdFor(tenantId, params.requestId);
-  const existing = await batchesRef(tenantId).doc(batchId).get();
-  if (existing.exists) return { batchId, created: false };
+  if (await readBatch(tenantId, batchId)) return { batchId, created: false };
 
-  const [locationDoc, planDoc] = await Promise.all([
-    adminDb.collection(TENANT_COLLECTIONS.locations(tenantId)).doc(locationId).get(),
-    adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).doc(planId).get(),
+  const [location, plan] = await Promise.all([
+    readLocationRow(tenantId, locationId),
+    readPlanRow(tenantId, planId),
   ]);
-  const location = locationDoc.data();
-  const plan = planDoc.data();
   if (!location || location.active === false) {
     throw new GenerationError("That location is not available.", 404, "not-found");
   }
@@ -328,10 +390,8 @@ export async function createBatch(params: {
     throw new GenerationError("That plan is switched off. Switch it on to generate codes for it.");
   }
   const routerId = location.routerId as string | undefined;
-  const routerDoc = routerId
-    ? await adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).doc(routerId).get()
-    : null;
-  if (!routerId || !routerDoc?.exists || routerDoc.get("active") === false) {
+  const router = routerId ? await readRouterRow(tenantId, routerId) : undefined;
+  if (!routerId || !router || router.active === false) {
     throw new GenerationError("This location has no active router to put the codes on.");
   }
 
@@ -355,38 +415,43 @@ export async function createBatch(params: {
     voidedAt: null,
   }));
 
-  const usageRef = adminDb
-    .collection(TENANT_COLLECTIONS.generationUsage(tenantId))
-    .doc(ctx.cycle.key);
-  const balanceRef = creditsRef(tenantId);
-  const ref = batchesRef(tenantId).doc(batchId);
+  const created = await db().transaction(async (tx) => {
+    // First, and always: one batch at a time per tenant, so two cannot both
+    // count the router, the allowance or the credits before either is
+    // recorded. The Firestore version queued on a write to the code index.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`generation:${tenantId}`}, 0))`);
 
-  const routerIndexRef = indexRef(tenantId, routerId);
-  const created = await adminDb.runTransaction(async (tx) => {
-    const [batchSnap, usageSnap, creditSnap, unusedNow, minting] = await Promise.all([
-      tx.get(ref),
-      tx.get(usageRef),
-      tx.get(balanceRef),
+    if (await readBatch(tenantId, batchId, tx)) return false;
+    const [[usageRow], creditBalance, unusedNow, minting] = await Promise.all([
+      tx
+        .select({ used: generationUsage.used })
+        .from(generationUsage)
+        .where(and(eq(generationUsage.tenantId, tenantId), eq(generationUsage.cycleKey, ctx.cycle.key))),
+      lockBalance(tx, tenantId),
       readIndex(tenantId, routerId, tx),
-      // Equality on state alone, filtered by router here: a tenant has a
-      // handful of batches minting at most, and it needs no composite index.
-      tx.get(batchesRef(tenantId).where("state", "==", "minting")),
+      tx
+        .select({ count: voucherBatches.count, unusedCount: voucherBatches.unusedCount })
+        .from(voucherBatches)
+        .where(
+          and(
+            eq(voucherBatches.tenantId, tenantId),
+            eq(voucherBatches.state, "minting"),
+            eq(voucherBatches.routerId, routerId)
+          )
+        ),
     ]);
-    if (batchSnap.exists) return false;
 
     // Codes a batch has reserved but not yet indexed count against the
     // router too, or batches started back to back each see the router as it
     // was before the last one and together go past the limit.
-    const inFlight = minting.docs
-      .filter((d) => d.get("routerId") === routerId)
-      .reduce((sum, d) => sum + Math.max(0, Number(d.get("count") ?? 0) - Number(d.get("unusedCount") ?? 0)), 0);
+    const inFlight = minting.reduce((sum, b) => sum + Math.max(0, b.count - b.unusedCount), 0);
     assertRouterRoom(Object.keys(unusedNow).length + inFlight, count, limits.maxUnusedPerRouter);
 
     const reservation = reserveQuota(
       {
         allowance: ctx.allowance,
-        usedThisCycle: Number(usageSnap.get("used") ?? 0),
-        credits: Number(creditSnap.get("balance") ?? 0),
+        usedThisCycle: usageRow?.used ?? 0,
+        credits: creditBalance,
       },
       count
     );
@@ -399,45 +464,31 @@ export async function createBatch(params: {
     }
 
     if (reservation.fromAllowance > 0) {
-      tx.set(
-        usageRef,
-        {
-          used: FieldValue.increment(reservation.fromAllowance),
-          cycleStart: ctx.cycle.start,
-          cycleEnd: ctx.cycle.end,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
+      await addToUsage(tx, tenantId, ctx.cycle, reservation.fromAllowance);
     }
     if (reservation.fromCredits > 0) {
-      tx.set(
-        balanceRef,
-        { balance: FieldValue.increment(-reservation.fromCredits), updatedAt: FieldValue.serverTimestamp() },
-        { merge: true }
-      );
-      tx.create(adminDb.collection(TENANT_COLLECTIONS.creditLedger(tenantId)).doc(), {
+      await addToBalance(tx, tenantId, -reservation.fromCredits);
+      await tx.insert(creditLedger).values({
+        id: newId(),
+        tenantId,
         meter: GENERATION_METER,
         delta: -reservation.fromCredits,
         kind: "consume",
         batchId,
         by: params.createdBy,
         note: null,
-        createdAt: FieldValue.serverTimestamp(),
+        createdAt: new Date(),
       });
     }
 
-    // Written so that two batches for one router queue behind each other
-    // instead of both counting the router before either is recorded.
-    tx.set(routerIndexRef, { updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-
-    tx.create(ref, {
+    await tx.insert(voucherBatches).values({
+      id: batchId,
       tenantId,
       locationId,
       locationName: location.name ?? "Location",
       routerId,
       plan: {
-        id: planDoc.id,
+        id: plan.id,
         name: plan.name,
         priceKobo: typeof plan.price === "number" ? plan.price : null,
         duration: plan.duration,
@@ -484,14 +535,16 @@ function routerPort(config: RouterConfig): BatchRouter {
  * attempt. Null when it is finished or somebody else is running it.
  */
 async function claimBatch(tenantId: string, batchId: string): Promise<VoucherBatch | null> {
-  const ref = batchesRef(tenantId).doc(batchId);
-  return adminDb.runTransaction(async (tx) => {
-    const batch = parseBatch(await tx.get(ref));
+  return db().transaction(async (tx) => {
+    const batch = await readBatch(tenantId, batchId, tx);
     if (!batch || batch.state !== "minting") return null;
     const now = Date.now();
     if (batch.leaseUntil && batch.leaseUntil.getTime() > now) return null;
     const attempts = batch.attempts + 1;
-    tx.update(ref, { leaseUntil: new Date(now + BATCH_LEASE_MS), attempts });
+    await tx
+      .update(voucherBatches)
+      .set({ leaseUntil: new Date(now + BATCH_LEASE_MS), attempts })
+      .where(theBatch(tenantId, batchId));
     return { ...batch, attempts };
   });
 }
@@ -507,27 +560,31 @@ export async function runBatchIfDue(
   const batch = await claimBatch(tenantId, batchId);
   if (!batch) return null;
 
-  const ref = batchesRef(tenantId).doc(batchId);
   const format = await getCodeFormat(tenantId);
   const taken = new Set(batch.codes.map((c) => c.username));
 
   return runBatch(batch, {
     now: () => new Date(),
     loadRouter: async () => {
-      const doc = await adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).doc(batch.routerId).get();
-      return doc.exists ? routerPort(routerConfigOf(doc.data()!)) : null;
+      const router = await readRouterRow(tenantId, batch.routerId);
+      return router ? routerPort(routerConfigOf(router)) : null;
     },
     indexUnused: async (usernames) => {
-      await indexRef(tenantId, batch.routerId).set(
-        {
-          entries: FieldValue.arrayUnion(...usernames.map((u) => indexEntry(u, batchId))),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
+      if (usernames.length === 0) return;
+      // The newest batch wins a username, as the last entry did in the array.
+      await db()
+        .insert(generatedCodes)
+        .values(usernames.map((username) => ({ tenantId, routerId: batch.routerId, username, batchId })))
+        .onConflictDoUpdate({
+          target: [generatedCodes.routerId, generatedCodes.username],
+          set: { batchId, tenantId },
+        });
     },
     saveProgress: async (codes, patch) => {
-      await ref.update({ ...codesWrite(codes, batch.plan.priceKobo), ...patch });
+      await db()
+        .update(voucherBatches)
+        .set({ ...codesWrite(codes, batch.plan.priceKobo), ...patch })
+        .where(theBatch(tenantId, batchId));
     },
     release: async (failed) => {
       await releaseBatchQuota(tenantId, batchId, failed);
@@ -546,37 +603,37 @@ export async function runBatchIfDue(
 
 /** Gives back what failed codes cost, once, in the same transaction as the flag. */
 async function releaseBatchQuota(tenantId: string, batchId: string, failed: number): Promise<void> {
-  const ref = batchesRef(tenantId).doc(batchId);
-  await adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists || snap.get("released") === true) return;
-    const reservation = snap.get("reservation") as VoucherBatch["reservation"];
+  await db().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ released: voucherBatches.released, reservation: voucherBatches.reservation })
+      .from(voucherBatches)
+      .where(theBatch(tenantId, batchId))
+      .for("update");
+    if (!row || row.released) return;
+    const reservation = row.reservation as VoucherBatch["reservation"];
     const back = releaseQuota(reservation, failed);
 
     if (back.fromAllowance > 0) {
-      tx.set(
-        adminDb.collection(TENANT_COLLECTIONS.generationUsage(tenantId)).doc(reservation.cycleKey),
-        { used: FieldValue.increment(-back.fromAllowance), updatedAt: FieldValue.serverTimestamp() },
-        { merge: true }
-      );
+      await tx
+        .update(generationUsage)
+        .set({ used: sql`${generationUsage.used} - ${back.fromAllowance}`, updatedAt: new Date() })
+        .where(and(eq(generationUsage.tenantId, tenantId), eq(generationUsage.cycleKey, reservation.cycleKey)));
     }
     if (back.fromCredits > 0) {
-      tx.set(
-        creditsRef(tenantId),
-        { balance: FieldValue.increment(back.fromCredits), updatedAt: FieldValue.serverTimestamp() },
-        { merge: true }
-      );
-      tx.create(adminDb.collection(TENANT_COLLECTIONS.creditLedger(tenantId)).doc(), {
+      await addToBalance(tx, tenantId, back.fromCredits);
+      await tx.insert(creditLedger).values({
+        id: newId(),
+        tenantId,
         meter: GENERATION_METER,
         delta: back.fromCredits,
         kind: "release",
         batchId,
         by: null,
         note: `${failed} code(s) could not be put on the router`,
-        createdAt: FieldValue.serverTimestamp(),
+        createdAt: new Date(),
       });
     }
-    tx.update(ref, { released: true });
+    await tx.update(voucherBatches).set({ released: true }).where(theBatch(tenantId, batchId));
   });
 }
 
@@ -628,7 +685,7 @@ export interface BatchDetail extends BatchSummary {
 }
 
 export async function getBatch(tenantId: string, batchId: string): Promise<BatchDetail | null> {
-  const batch = parseBatch(await batchesRef(tenantId).doc(batchId).get());
+  const batch = await readBatch(tenantId, batchId);
   return batch ? detailOf(batch) : null;
 }
 
@@ -638,11 +695,13 @@ export async function getBatch(tenantId: string, batchId: string): Promise<Batch
  * costs one read per batch and nothing more.
  */
 export async function listBatchDetails(tenantId: string, max = 30): Promise<BatchDetail[]> {
-  const snap = await batchesRef(tenantId).orderBy("createdAt", "desc").limit(max).get();
-  return snap.docs
-    .map(parseBatch)
-    .filter((b): b is VoucherBatch => b !== null)
-    .map(detailOf);
+  const rows = await db()
+    .select()
+    .from(voucherBatches)
+    .where(eq(voucherBatches.tenantId, tenantId))
+    .orderBy(desc(voucherBatches.createdAt), desc(byteOrder(voucherBatches.id)))
+    .limit(max);
+  return rows.map(parseBatch).map(detailOf);
 }
 
 function detailOf(batch: VoucherBatch): BatchDetail {
@@ -683,8 +742,7 @@ export async function voidCodes(params: {
   usernames: string[] | "all-unused";
 }): Promise<{ voided: number; skipped: number; error: string | null }> {
   const { tenantId, batchId } = params;
-  const ref = batchesRef(tenantId).doc(batchId);
-  const batch = parseBatch(await ref.get());
+  const batch = await readBatch(tenantId, batchId);
   if (!batch) throw new GenerationError("Batch not found", 404, "not-found");
   if (batch.state === "minting") {
     throw new GenerationError("This batch is still being put on the router. Try again once it finishes.", 409, "in-use");
@@ -696,8 +754,8 @@ export async function voidCodes(params: {
       : params.usernames;
   const wantedSet = new Set(wanted);
 
-  const routerDoc = await adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).doc(batch.routerId).get();
-  const config = routerDoc.exists ? routerConfigOf(routerDoc.data()!) : null;
+  const router = await readRouterRow(tenantId, batch.routerId);
+  const config = router ? routerConfigOf(router) : null;
 
   const voided: string[] = [];
   let skipped = 0;
@@ -734,22 +792,15 @@ export async function voidCodes(params: {
 
   if (voided.length > 0) {
     const voidedSet = new Set(voided);
-    await adminDb.runTransaction(async (tx) => {
-      const fresh = parseBatch(await tx.get(ref));
+    await db().transaction(async (tx) => {
+      const fresh = await readBatch(tenantId, batchId, tx);
       if (!fresh) return;
       const now = new Date();
       const codes = fresh.codes.map((c) =>
         voidedSet.has(c.username) && c.status === "unused" ? { ...c, status: "void" as const, voidedAt: now } : c
       );
-      tx.update(ref, codesWrite(codes, fresh.plan.priceKobo));
-      tx.set(
-        indexRef(tenantId, batch.routerId),
-        {
-          entries: FieldValue.arrayRemove(...voided.map((u) => indexEntry(u, batchId))),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
+      await tx.update(voucherBatches).set(codesWrite(codes, fresh.plan.priceKobo)).where(theBatch(tenantId, batchId));
+      await dropFromIndex(tx, batch.routerId, batchId, voided);
     });
   }
 
@@ -786,19 +837,15 @@ export async function activateGeneratedCodes(
 
   let activated = 0;
   for (const [batchId, items] of byBatch) {
-    const ref = batchesRef(tenantId).doc(batchId);
-    activated += await adminDb.runTransaction(async (tx) => {
-      const batch = parseBatch(await tx.get(ref));
+    activated += await db().transaction(async (tx) => {
+      const batch = await readBatch(tenantId, batchId, tx);
       const done: string[] = [];
       if (!batch) {
         // The batch is gone; the entries are stale. Drop them.
-        tx.set(
-          indexRef(tenantId, routerId),
-          { entries: FieldValue.arrayRemove(...items.map((i) => indexEntry(i.username, batchId))) },
-          { merge: true }
-        );
+        await dropFromIndex(tx, routerId, batchId, items.map((i) => i.username));
         return 0;
       }
+      const writes: Array<typeof vouchers.$inferInsert> = [];
 
       const now = new Date();
       const expiryOf = new Map(items.map((i) => [i.username, i.expiresAt]));
@@ -806,10 +853,11 @@ export async function activateGeneratedCodes(
         const expiresAt = expiryOf.get(c.username);
         if (!expiresAt || c.status !== "unused") return c;
         const voucherId = generatedVoucherId(batchId, c.username);
-        // `set`, not `create`: inside a transaction a retry re-runs this
-        // whole function, and the code's own status is what guards against
-        // writing a second voucher - it is no longer "unused" afterwards.
-        tx.set(adminDb.collection(TENANT_COLLECTIONS.vouchers(tenantId)).doc(voucherId), {
+        // The batch row is locked for this transaction, and the code's own
+        // status is what guards against writing a second voucher - it is no
+        // longer "unused" afterwards.
+        writes.push({
+          id: voucherId,
           source: "generated",
           batchId,
           generatedAt: batch.createdAt,
@@ -846,15 +894,12 @@ export async function activateGeneratedCodes(
       // Entries for codes no longer unused (voided meanwhile, say) are
       // stale too, and are dropped with the rest.
       const drop = items.map((i) => i.username);
-      tx.update(ref, codesWrite(codes, batch.plan.priceKobo));
-      tx.set(
-        indexRef(tenantId, routerId),
-        {
-          entries: FieldValue.arrayRemove(...drop.map((u) => indexEntry(u, batchId))),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
+      for (const v of writes) {
+        const { id: _id, ...replace } = v;
+        await tx.insert(vouchers).values(v).onConflictDoUpdate({ target: vouchers.id, set: replace });
+      }
+      await tx.update(voucherBatches).set(codesWrite(codes, batch.plan.priceKobo)).where(theBatch(tenantId, batchId));
+      await dropFromIndex(tx, routerId, batchId, drop);
       return done.length;
     });
   }
@@ -867,11 +912,17 @@ export async function activateGeneratedCodes(
 export async function resumeStalledBatches(tenantId: string, routerId: string): Promise<number> {
   // Equality on state only, routerId filtered in memory: a second equality
   // would want a composite index for a handful of documents.
-  const snap = await batchesRef(tenantId).where("state", "==", "minting").limit(20).get();
+  const rows = await db()
+    .select()
+    .from(voucherBatches)
+    .where(
+      and(eq(voucherBatches.tenantId, tenantId), eq(voucherBatches.state, "minting"), eq(voucherBatches.routerId, routerId))
+    )
+    .limit(20);
   let resumed = 0;
-  for (const doc of snap.docs) {
-    const batch = parseBatch(doc);
-    if (!batch || batch.routerId !== routerId || !batchNeedsResume(batch)) continue;
+  for (const row of rows) {
+    const batch = parseBatch(row);
+    if (!batchNeedsResume(batch)) continue;
     if (await runBatchIfDue(tenantId, batch.id)) resumed++;
   }
   return resumed;
@@ -917,26 +968,26 @@ export async function adjustCredits(params: {
   if (amountReceivedKobo !== null && (delta < 0 || !Number.isInteger(amountReceivedKobo) || amountReceivedKobo <= 0)) {
     throw new GenerationError("An amount received goes with a grant, and must be more than zero.");
   }
-  const ref = creditsRef(tenantId);
-  return adminDb.runTransaction(async (tx) => {
-    const tenant = await tx.get(adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId));
-    if (!tenant.exists) throw new GenerationError("Tenant not found", 404, "not-found");
-    const balance = Number((await tx.get(ref)).get("balance") ?? 0);
+  if (!(await readTenantFields(tenantId))) throw new GenerationError("Tenant not found", 404, "not-found");
+  return db().transaction(async (tx) => {
+    const balance = await lockBalance(tx, tenantId);
     const next = balance + delta;
     if (next < 0) {
       throw new GenerationError(`That would leave ${next} credits. The balance is ${balance}.`);
     }
-    tx.set(ref, { balance: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    const entryRef = adminDb.collection(TENANT_COLLECTIONS.creditLedger(tenantId)).doc();
+    await addToBalance(tx, tenantId, delta);
+    const entryId = newId();
     if (amountReceivedKobo !== null) {
       // Money the platform was paid, so it goes on the revenue ledger too,
       // in this transaction (lib/platform-revenue.ts).
-      tx.set(
-        adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).doc(revenueEntryId("credit-grant", entryRef.id)),
-        creditGrantRevenue({ ledgerEntryId: entryRef.id, tenantId, amountReceivedKobo, at: new Date() })
-      );
+      await tx.insert(platformRevenue).values({
+        id: revenueEntryId("credit-grant", entryId),
+        ...creditGrantRevenue({ ledgerEntryId: entryId, tenantId, amountReceivedKobo, at: new Date() }),
+      });
     }
-    tx.create(entryRef, {
+    await tx.insert(creditLedger).values({
+      id: entryId,
+      tenantId,
       meter: GENERATION_METER,
       delta,
       kind: delta > 0 ? "grant" : "deduct",
@@ -945,7 +996,7 @@ export async function adjustCredits(params: {
       note: params.note,
       amountReceivedKobo,
       source: { kind: "manual" },
-      createdAt: FieldValue.serverTimestamp(),
+      createdAt: new Date(),
     });
     return next;
   });
@@ -959,46 +1010,47 @@ export async function adjustCredits(params: {
  * is the charge reference: one purchase can only ever add its credits once.
  */
 export async function addPurchasedCredits(
-  tx: FirebaseFirestore.Transaction,
+  tx: Tx,
   params: { tenantId: string; credits: number; reference: string; email: string }
 ): Promise<number> {
   const { tenantId, credits, reference } = params;
-  const ref = creditsRef(tenantId);
-  const balance = Number((await tx.get(ref)).get("balance") ?? 0);
-  tx.set(ref, { balance: balance + credits, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  tx.set(adminDb.collection(TENANT_COLLECTIONS.creditLedger(tenantId)).doc(`charge_${reference}`), {
-    meter: GENERATION_METER,
-    delta: credits,
-    kind: "purchase",
-    batchId: null,
-    by: { uid: null, email: params.email },
-    note: `Paid online, ${reference}`,
-    // Not `amountReceivedKobo`: that is for money taken off-platform. This
-    // one's money is the billing charge, whose revenue entry counts it.
-    amountReceivedKobo: null,
-    source: { kind: "purchase", reference },
-    createdAt: FieldValue.serverTimestamp(),
-  });
-  return balance + credits;
+  const balance = await addToBalance(tx, tenantId, credits);
+  await tx
+    .insert(creditLedger)
+    .values({
+      id: `charge_${reference}`,
+      tenantId,
+      meter: GENERATION_METER,
+      delta: credits,
+      kind: "purchase",
+      batchId: null,
+      by: { uid: null, email: params.email },
+      note: `Paid online, ${reference}`,
+      // Not `amountReceivedKobo`: that is for money taken off-platform. This
+      // one's money is the billing charge, whose revenue entry counts it.
+      amountReceivedKobo: null,
+      source: { kind: "purchase", reference },
+      createdAt: new Date(),
+    })
+    .onConflictDoNothing();
+  return balance;
 }
 
 export async function listCreditLedger(tenantId: string, max = 50): Promise<CreditLedgerEntry[]> {
-  const snap = await adminDb
-    .collection(TENANT_COLLECTIONS.creditLedger(tenantId))
-    .orderBy("createdAt", "desc")
-    .limit(max)
-    .get();
-  return snap.docs.map((doc) => {
-    const d = doc.data();
-    return {
-      id: doc.id,
-      delta: Number(d.delta ?? 0),
-      kind: d.kind,
-      batchId: d.batchId ?? null,
-      note: d.note ?? null,
-      byEmail: d.by?.email ?? null,
-      amountReceivedKobo: typeof d.amountReceivedKobo === "number" ? d.amountReceivedKobo : null,
-      createdAt: (toDate(d.createdAt) ?? new Date(0)).toISOString(),
-    };
-  });
+  const rows = await db()
+    .select()
+    .from(creditLedger)
+    .where(eq(creditLedger.tenantId, tenantId))
+    .orderBy(desc(creditLedger.createdAt), desc(byteOrder(creditLedger.id)))
+    .limit(max);
+  return rows.map((d) => ({
+    id: d.id,
+    delta: d.delta,
+    kind: d.kind as CreditLedgerEntry["kind"],
+    batchId: d.batchId,
+    note: d.note,
+    byEmail: (d.by as { email?: string | null } | null)?.email ?? null,
+    amountReceivedKobo: d.amountReceivedKobo,
+    createdAt: d.createdAt.toISOString(),
+  }));
 }

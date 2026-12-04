@@ -32,7 +32,6 @@ import {
   ComboboxList,
 } from "@/components/ui/combobox"
 import { toast } from "@/components/ui/toast"
-import { useAuth } from "@/providers/auth-provider"
 
 /** A bank as /api/onboarding/banks lists it: Knomad Pay's (Monnify's) list. */
 interface BankOption {
@@ -57,7 +56,6 @@ interface PayoutAccountCardProps {
  */
 export function PayoutAccountCard({ bankName, accountLast4, accountName, payeeReady, canManage }: PayoutAccountCardProps) {
   const router = useRouter()
-  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const [banks, setBanks] = useState<BankOption[] | null>(null)
   const [bank, setBank] = useState<BankOption | null>(null)
@@ -84,10 +82,9 @@ export function PayoutAccountCard({ bankName, accountLast4, accountName, payeeRe
     setBusy(true)
     setError(null)
     try {
-      const token = await user?.getIdToken()
       const response = await fetch("/api/admin/payout-account", {
         method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bankCode: bank.code, accountNumber }),
       })
       const json = await response.json()

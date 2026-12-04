@@ -40,8 +40,12 @@
  */
 
 import { routerLogin } from "@/lib/router-credentials";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq, sql } from "drizzle-orm";
+import { db, type Tx } from "@/lib/db";
+import { customers, fulfilments, paymentReviews, payments, platformRevenue, vouchers } from "@/lib/db-schema";
+import { newId, reviveDates } from "@/lib/db-rows";
+import { readRouterRow, readVoucherRow } from "@/lib/fleet-rows";
+import { readTenantFields } from "@/lib/tenant-row";
 import { verifyKnomadPayCharge } from "@/lib/knomad-pay";
 import {
   createHotspotUser,
@@ -54,10 +58,9 @@ import {
   updateHotspotUser,
   type RouterConfig,
 } from "@/lib/mikrotik";
-import { FieldValue } from "firebase-admin/firestore";
 import {
-  parsePlan,
-  parseLocation,
+  getTenantLocation,
+  getTenantPlan,
   getCustomerVouchers,
   getVoucherCredential,
 } from "@/lib/firestore-helpers";
@@ -112,7 +115,7 @@ import { getPendingPurchase } from "@/lib/pending-purchases";
 import { emitVoucherEvents } from "@/lib/webhooks";
 import { invalidateTenantStats } from "@/lib/stats-invalidate";
 import { agreedCommission, chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
-import { seatHoldRef, shadowMonth, tallyOverflowSale, type OverflowDecision } from "@/lib/customer-seats";
+import { releaseSeatHold, shadowMonth, tallyOverflowSale, type OverflowDecision } from "@/lib/customer-seats";
 import { UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
 
 export interface FulfilRequest {
@@ -188,17 +191,9 @@ export async function fulfilVoucherPurchase(
 ): Promise<FulfilResult> {
   const { reference } = input;
 
-  const ledgerRef = adminDb
-    .collection(COLLECTIONS.FULFILMENTS)
-    .doc(paymentDocId(reference));
-
-  const existingLedger = await ledgerRef.get();
-  if (existingLedger.exists) {
-    return continueExisting(
-      ledgerRef,
-      ledgerFromData(existingLedger.data()!),
-      input.buyer.uid
-    );
+  const existingLedger = await readLedger(reference);
+  if (existingLedger) {
+    return continueExisting(existingLedger, input.buyer.uid);
   }
 
   // A checkout started by /api/purchase/initiate. When there is one, it
@@ -231,22 +226,21 @@ export async function fulfilVoucherPurchase(
   }
 
   // A sale fulfilled before the ledger existed has a payment and no ledger.
-  const existingPayment = await adminDb
-    .collection(TENANT_COLLECTIONS.payments(tenantId))
-    .where("reference", "==", reference)
-    .limit(1)
-    .get();
+  const [payment] = await db()
+    .select({ userId: payments.userId, voucherId: payments.voucherId })
+    .from(payments)
+    .where(and(eq(payments.tenantId, tenantId), eq(payments.reference, reference)))
+    .limit(1);
 
-  if (!existingPayment.empty) {
-    const payment = existingPayment.docs[0].data();
+  if (payment) {
     const credentials =
       payment.userId === userId
-        ? await readVoucherCredentials(tenantId, payment.voucherId)
+        ? await readVoucherCredentials(tenantId, payment.voucherId ?? undefined)
         : {};
     return {
       ok: true,
       outcome: "already",
-      voucherId: payment.voucherId,
+      voucherId: payment.voucherId ?? undefined,
       ...credentials,
     };
   }
@@ -341,14 +335,10 @@ export async function fulfilVoucherPurchase(
     if (mismatch) return review(400, mismatch.kind, mismatch.detail);
   }
 
-  const tenantDoc = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .doc(tenantId)
-    .get();
-  if (!tenantDoc.exists) {
+  const tenantData = await readTenantFields(tenantId);
+  if (!tenantData) {
     return review(404, "tenant_missing", "Tenant not found");
   }
-  const tenantData = tenantDoc.data()!;
 
   if (paymentData.currency !== "NGN" && !override) {
     return review(
@@ -371,11 +361,7 @@ export async function fulfilVoucherPurchase(
     });
   }
 
-  const planDoc = await adminDb
-    .collection(TENANT_COLLECTIONS.plans(tenantId))
-    .doc(planId)
-    .get();
-  const plan = parsePlan(planDoc);
+  const plan = await getTenantPlan(tenantId, planId);
   if (!plan) return review(404, "plan_missing", `Plan ${planId} not found`);
   if (!plan.active && !override) {
     return review(400, "plan_inactive", `Plan ${plan.name} is no longer active`);
@@ -429,11 +415,7 @@ export async function fulfilVoucherPurchase(
     }
   }
 
-  const locationDoc = await adminDb
-    .collection(TENANT_COLLECTIONS.locations(tenantId))
-    .doc(locationId)
-    .get();
-  const location = parseLocation(locationDoc);
+  const location = await getTenantLocation(tenantId, locationId);
   if (!location) {
     return review(404, "location_missing", `Location ${locationId} not found`);
   }
@@ -445,14 +427,10 @@ export async function fulfilVoucherPurchase(
     );
   }
 
-  const routerDoc = await adminDb
-    .collection(TENANT_COLLECTIONS.routers(tenantId))
-    .doc(location.routerId)
-    .get();
-  if (!routerDoc.exists) {
+  const routerData = await readRouterRow(tenantId, location.routerId);
+  if (!routerData) {
     return review(404, "router_missing", `Router ${location.routerId} not found`);
   }
-  const routerData = routerDoc.data()!;
   if (!routerData.active && !override) {
     return review(400, "router_inactive", "Router is not active");
   }
@@ -494,9 +472,7 @@ export async function fulfilVoucherPurchase(
     savedUsername,
   });
 
-  const voucherId = adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .doc().id;
+  const voucherId = newId();
 
   let intent: LedgerIntent | null = null;
 
@@ -577,27 +553,27 @@ export async function fulfilVoucherPurchase(
     notifiedAt: null,
   };
 
-  // The race guard. Deterministic id, created rather than set: if another
-  // caller beat us here, this throws and we defer to its ledger instead of
-  // minting a second voucher against one charge.
-  try {
-    await ledgerRef.create({
+  // The race guard. Keyed by the reference, and inserted only if absent: if
+  // another caller beat us here, nothing comes back and we defer to its
+  // ledger instead of minting a second voucher against one charge.
+  const created = await db()
+    .insert(fulfilments)
+    .values({
       ...ledger,
-      createdAt: FieldValue.serverTimestamp(),
+      createdAt: now,
       // When `purgeExpiredLedgers` (payment-reconcile cron) deletes it. Long
-      // enough to reconcile against; the payment document is the permanent
-      // record.
+      // enough to reconcile against; the payment row is the permanent record.
       deleteAt: new Date(now.getTime() + LEDGER_RETENTION_MS),
-    });
-  } catch (error) {
-    if ((error as { code?: number })?.code === 6) {
-      const raced = await ledgerRef.get();
-      return continueExisting(ledgerRef, ledgerFromData(raced.data()!), userId);
-    }
-    throw error;
+    })
+    .onConflictDoNothing()
+    .returning({ reference: fulfilments.reference });
+  if (created.length === 0) {
+    const raced = await readLedger(reference);
+    if (!raced) throw new Error(`ledger ${reference} vanished after a conflict`);
+    return continueExisting(raced, userId);
   }
 
-  const run = await runFulfilment(ledger, productionDeps(ledger, ledgerRef), {
+  const run = await runFulfilment(ledger, productionDeps(ledger), {
     firstAttempt: true,
   });
   return fromRun(run, true);
@@ -605,7 +581,6 @@ export async function fulfilVoucherPurchase(
 
 /** A caller found a ledger already there: report it, wait, or take it over. */
 async function continueExisting(
-  ledgerRef: FirebaseFirestore.DocumentReference,
   ledger: Ledger,
   callerUid: string
 ): Promise<FulfilResult> {
@@ -627,7 +602,7 @@ async function continueExisting(
     };
   }
 
-  const claimed = await claimLease(ledgerRef);
+  const claimed = await claimLease(ledger.reference);
   if (!claimed) {
     return { ok: true, outcome: "in_progress", voucherId: undefined };
   }
@@ -637,7 +612,7 @@ async function continueExisting(
     `[fulfilment] resuming ${claimed.reference} (attempt ${claimed.attempts}, ` +
       `${wasComplete ? "emails only" : "unfinished"})`
   );
-  const run = await runFulfilment(claimed, productionDeps(claimed, ledgerRef), {
+  const run = await runFulfilment(claimed, productionDeps(claimed), {
     firstAttempt: false,
   });
 
@@ -656,19 +631,16 @@ async function continueExisting(
  * Takes over a ledger whose holder's lease has run out. Transactional, so
  * of several callers arriving at once exactly one resumes.
  */
-async function claimLease(
-  ledgerRef: FirebaseFirestore.DocumentReference
-): Promise<Ledger | null> {
-  return adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ledgerRef);
-    if (!snap.exists) return null;
-    const ledger = ledgerFromData(snap.data()!);
+async function claimLease(reference: string): Promise<Ledger | null> {
+  return db().transaction(async (tx) => {
+    const ledger = await readLedger(reference, tx);
+    if (!ledger) return null;
     const now = new Date();
     if (nextLedgerAction(ledger, now) !== "resume") return null;
 
     const leaseUntil = new Date(now.getTime() + FULFILMENT_LEASE_MS);
     const attempts = ledger.attempts + 1;
-    tx.update(ledgerRef, { leaseUntil, attempts });
+    await tx.update(fulfilments).set({ leaseUntil, attempts }).where(eq(fulfilments.reference, reference));
     return { ...ledger, leaseUntil, attempts };
   });
 }
@@ -921,7 +893,7 @@ function planSnapshot(plan: Plan): Ledger["plan"] {
  * Reads before it writes, so a caller may only write after it returns.
  */
 export async function applyCustomerBookkeeping(
-  tx: FirebaseFirestore.Transaction,
+  tx: Tx,
   params: {
     tenantId: string;
     buyer: { uid: string; email: string };
@@ -936,48 +908,55 @@ export async function applyCustomerBookkeeping(
   }
 ): Promise<{ newlyActive: boolean }> {
   const { tenantId, buyer, amountKobo } = params;
-  const customerRef = adminDb.collection(TENANT_COLLECTIONS.customers(tenantId)).doc(buyer.uid);
-  const customer = await tx.get(customerRef);
+  const [customer] = await tx
+    .select({ lastPurchaseAt: customers.lastPurchaseAt })
+    .from(customers)
+    .where(and(eq(customers.tenantId, tenantId), eq(customers.uid, buyer.uid)))
+    .for("update");
 
   const seat = typeof params.seat === "boolean" ? { seatHeld: params.seat } : {};
   if (params.decision) {
-    tx.delete(seatHoldRef(tenantId, buyer.uid));
+    await releaseSeatHold(tenantId, buyer.uid, tx);
     // Exactly once per sale, because this transaction is: the month's tally
     // is what the notice, the statement and the superadmin view read.
-    tallyOverflowSale(tx, tenantId, params.decision, params.charged, params.month ?? shadowMonth(new Date()));
+    await tallyOverflowSale(tx, tenantId, params.decision, params.charged, params.month ?? shadowMonth(new Date()));
   }
 
-  if (customer.exists) {
-    tx.update(customerRef, {
-      totalVouchers: FieldValue.increment(1),
-      totalSpent: FieldValue.increment(amountKobo),
-      lastPurchaseAt: FieldValue.serverTimestamp(),
-      ...seat,
-    });
-  } else {
-    tx.set(customerRef, {
+  const now = new Date();
+  // An upsert, so a first sale racing another first sale by the same buyer
+  // still counts both instead of failing one.
+  await tx
+    .insert(customers)
+    .values({
+      tenantId,
       uid: buyer.uid,
       email: buyer.email,
       totalVouchers: 1,
       totalSpent: amountKobo,
-      joinedAt: FieldValue.serverTimestamp(),
-      lastPurchaseAt: FieldValue.serverTimestamp(),
+      joinedAt: now,
+      lastPurchaseAt: now,
       ...seat,
+    })
+    .onConflictDoUpdate({
+      target: [customers.tenantId, customers.uid],
+      set: {
+        totalVouchers: sql`${customers.totalVouchers} + 1`,
+        totalSpent: sql`${customers.totalSpent} + ${amountKobo}`,
+        lastPurchaseAt: now,
+        ...seat,
+      },
     });
-  }
   // Asked before this sale's stamp lands: only a buyer who was not
   // already counted can move the tenant closer to its limit.
   return {
-    newlyActive: !isActiveCustomer(customer.data()?.lastPurchaseAt?.toDate(), new Date()),
+    newlyActive: !isActiveCustomer(customer?.lastPurchaseAt ?? undefined, now),
   };
 }
 
 /* ------------------------------------------------- carrying it out */
 
-function productionDeps(
-  ledger: Ledger,
-  ledgerRef: FirebaseFirestore.DocumentReference
-): RunnerDeps {
+function productionDeps(ledger: Ledger): RunnerDeps {
+  const theLedger = eq(fulfilments.reference, ledger.reference);
   const { tenantId, plan, buyer, payment, intent } = ledger;
   const amountKobo = payment.amountKobo;
   const tenantShareKobo = payment.hasSplit ? payment.tenantShareKobo : null;
@@ -986,15 +965,19 @@ function productionDeps(
     now: () => new Date(),
 
     markLedger: async (patch) => {
-      await ledgerRef.update(patch);
+      await db().update(fulfilments).set(patch).where(theLedger);
     },
 
     // Bookkeeping only: the real enforcement of maxCustomers happens before
     // the checkout ever opens.
     applyBookkeeping: () =>
-      adminDb.runTransaction(async (tx) => {
-        const current = await tx.get(ledgerRef);
-        if (current.data()?.bookkeepingApplied) return null;
+      db().transaction(async (tx) => {
+        const [current] = await tx
+          .select({ applied: fulfilments.bookkeepingApplied })
+          .from(fulfilments)
+          .where(theLedger)
+          .for("update");
+        if (current?.applied) return null;
 
         const result = await applyCustomerBookkeeping(tx, {
           tenantId,
@@ -1005,7 +988,7 @@ function productionDeps(
           charged: ledger.payment.commissionBasis === "overflow",
           month: ledger.overflowMonth ?? null,
         });
-        tx.update(ledgerRef, { bookkeepingApplied: true });
+        await tx.update(fulfilments).set({ bookkeepingApplied: true }).where(theLedger);
         return result;
       }),
 
@@ -1019,12 +1002,8 @@ function productionDeps(
     },
 
     loadRouter: async () => {
-      const routerDoc = await adminDb
-        .collection(TENANT_COLLECTIONS.routers(tenantId))
-        .doc(ledger.location.routerId)
-        .get();
-      if (!routerDoc.exists) return null;
-      const data = routerDoc.data()!;
+      const data = await readRouterRow(tenantId, ledger.location.routerId);
+      if (!data) return null;
       return routerPort({
         ip: data.routerIp,
         ...routerLogin(data),
@@ -1032,10 +1011,13 @@ function productionDeps(
     },
 
     writeVoucher: async (voucherId, data) => {
-      await adminDb
-        .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-        .doc(voucherId)
-        .set({ ...data, createdAt: FieldValue.serverTimestamp() });
+      // Replaces a row an earlier attempt wrote, as set() did.
+      const row = { ...data, id: voucherId, tenantId, createdAt: new Date() } as typeof vouchers.$inferInsert;
+      const { id: _id, tenantId: _tenant, ...replace } = row;
+      await db()
+        .insert(vouchers)
+        .values(row)
+        .onConflictDoUpdate({ target: vouchers.id, set: replace });
     },
 
     // The old document stops being the live one. A distinct status rather
@@ -1044,14 +1026,10 @@ function productionDeps(
     // hour" about a plan that was just topped up, or close it out on a date
     // that no longer applies.
     supersede: async (previousVoucherId, byVoucherId) => {
-      await adminDb
-        .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-        .doc(previousVoucherId)
-        .update({
-          status: "superseded",
-          supersededAt: FieldValue.serverTimestamp(),
-          supersededBy: byVoucherId,
-        });
+      await db()
+        .update(vouchers)
+        .set({ status: "superseded", supersededAt: new Date(), supersededBy: byVoucherId })
+        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, previousVoucherId)));
     },
 
     emitEvents: () =>
@@ -1067,27 +1045,27 @@ function productionDeps(
       }),
 
     createPayment: async (data, revenue) => {
-      // One batch: the platform's revenue entry exists exactly when the
-      // payment does (docs/platform-revenue.md). `set` for the entry, so
-      // only the payment's `create` can refuse the batch.
-      const revenueRef = revenue
-        ? adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).doc(revenue.id)
-        : null;
-      const batch = adminDb.batch();
-      batch.create(
-        adminDb.collection(TENANT_COLLECTIONS.payments(tenantId)).doc(paymentDocId(ledger.reference)),
-        { ...data, createdAt: FieldValue.serverTimestamp() }
-      );
-      if (revenue && revenueRef) batch.set(revenueRef, revenue.entry);
-      try {
-        await batch.commit();
-      } catch (error) {
-        if ((error as { code?: number })?.code !== 6) throw error;
-        // The payment was written by an earlier attempt that died before
-        // recording it. That attempt's batch wrote the entry too, unless it
-        // ran before the ledger existed: write it, harmlessly, either way.
-        if (revenue && revenueRef) await revenueRef.set(revenue.entry);
-      }
+      // One transaction: the platform's revenue entry exists exactly when
+      // the payment does (docs/platform-revenue.md). Both are inserted only
+      // if absent, so a payment an earlier attempt wrote is success, and its
+      // entry is written now if that attempt ran before the ledger existed.
+      await db().transaction(async (tx) => {
+        await tx
+          .insert(payments)
+          .values({
+            ...data,
+            id: paymentDocId(ledger.reference),
+            tenantId,
+            createdAt: new Date(),
+          } as typeof payments.$inferInsert)
+          .onConflictDoNothing();
+        if (revenue) {
+          await tx
+            .insert(platformRevenue)
+            .values({ id: revenue.id, ...revenue.entry })
+            .onConflictDoNothing();
+        }
+      });
       // The last record of a sale: its voucher was written just before. The
       // dashboard's month and today figures change here (lib/stats-cache.ts).
       invalidateTenantStats(tenantId);
@@ -1208,28 +1186,22 @@ async function refuseForReview(
   console.error(
     `[fulfilment] ${review.reference} paid but not fulfilled: ${review.kind} (${review.detail})`
   );
-  try {
-    await adminDb
-      .collection(COLLECTIONS.PAYMENT_REVIEWS)
-      .doc(paymentDocId(review.reference))
-      .create({
-        ...review,
-        createdAt: FieldValue.serverTimestamp(),
-        resolvedAt: null,
-        resolution: null,
-      });
-    await notifyPlatformPaymentReview(review);
-  } catch (error) {
-    // Already recorded by an earlier arrival: nothing more to say.
-    if ((error as { code?: number })?.code !== 6) throw error;
-  }
+  // Inserted only if absent: an earlier arrival already recorded it and
+  // sent the email, and has nothing more to say.
+  const recorded = await db()
+    .insert(paymentReviews)
+    .values({ ...review, createdAt: new Date(), resolvedAt: null, resolution: null })
+    .onConflictDoNothing()
+    .returning({ reference: paymentReviews.reference });
+  if (recorded.length > 0) await notifyPlatformPaymentReview(review);
   return fail(status, REVIEW_MESSAGE, { state: "received" });
 }
 
 /* ------------------------------------------------------- helpers */
 
 /**
- * A payment reference used as a Firestore document id.
+ * A payment reference used as a payment's id (it was the Firestore document
+ * id, and the copied rows keep it).
  *
  * References are generated by this app as `hs_<millis>_<suffix>`, which is
  * already id-safe, but a reference that ever arrives from elsewhere must not
@@ -1239,7 +1211,7 @@ export function paymentDocId(reference: string): string {
   return reference.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 150);
 }
 
-/** Firestore hands Dates back as Timestamps. */
+/** A ledger's time, from a row (a Date) or from inside its JSON (a string). */
 function toDate(value: unknown): Date {
   if (value instanceof Date) return value;
   if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
@@ -1252,7 +1224,15 @@ function toDateOrNull(value: unknown): Date | null {
   return value === null || value === undefined ? null : toDate(value);
 }
 
-function ledgerFromData(data: FirebaseFirestore.DocumentData): Ledger {
+/** A ledger by its reference, locked until the transaction ends when given one. */
+async function readLedger(reference: string, tx?: Tx): Promise<Ledger | null> {
+  const query = (tx ?? db()).select().from(fulfilments).where(eq(fulfilments.reference, reference));
+  const [row] = tx ? await query.for("update") : await query;
+  return row ? ledgerFromData(reviveDates("fulfilments", row as Record<string, unknown>)) : null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function ledgerFromData(data: Record<string, any>): Ledger {
   const intent = data.intent as LedgerIntent;
   return {
     ...(data as Ledger),
@@ -1278,11 +1258,7 @@ async function readVoucherCredentials(
 ): Promise<{ username?: string; password?: string }> {
   if (!voucherId) return {};
   try {
-    const doc = await adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .doc(voucherId)
-      .get();
-    const data = doc.data();
+    const data = await readVoucherRow(tenantId, voucherId);
     if (!data) return {};
     return { username: data.username, password: data.password };
   } catch (error) {

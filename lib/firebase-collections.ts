@@ -8,8 +8,8 @@ export const COLLECTIONS = {
   // that collection is world-readable by Firestore rule, and nothing on the
   // client ever needs this.
   EMAIL_CONFIG: "emailConfig",
-  // Emails sent per UTC day, counters only, for the superadmin emails page's
-  // daily-limit meter (lib/email-usage.ts). Server-side only.
+  // Emails sent per UTC day, counters only, written by production on Firestore
+  // since 2026-12-03; on Postgres it is the email_usage table (lib/email-usage.ts).
   EMAIL_USAGE: "emailUsage",
   // Addon catalog. Publicly readable like billingPlans: it is a price list,
   // and the onboarding and admin pages both render it.

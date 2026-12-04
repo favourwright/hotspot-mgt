@@ -1,8 +1,9 @@
 import { cache } from "react";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { platformConfig } from "@/lib/db-schema";
+import { parseRow } from "@/lib/db-rows";
 import { PlatformConfig, PlatformConfigSchema } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
 import { createDocCache } from "@/lib/doc-cache";
 
 const PLATFORM_CONFIG_DOC = "config";
@@ -21,7 +22,7 @@ const CONFIG_CACHE_KEY = "platform-config";
 const configCache = createDocCache<PlatformConfig>(CONFIG_CACHE_MS);
 
 /**
- * Default platform config used when Firestore document does not exist yet.
+ * Default platform config used when the row does not exist yet.
  * Billing plans used to live here too - they're now their own collection
  * (see lib/billing-plans.ts); this doc is just WireGuard server config and
  * the payment fee settings now.
@@ -48,7 +49,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
 };
 
 /**
- * Fetch platform config from Firestore.
+ * Fetch platform config.
  * Falls back to DEFAULT_PLATFORM_CONFIG if the
  * document does not exist yet.
  *
@@ -61,7 +62,7 @@ export const getPlatformConfig = cache(
       return await configCache.get(CONFIG_CACHE_KEY, loadPlatformConfig);
     } catch (error) {
       // Falling back to defaults is the right answer for one request and the
-      // wrong thing to remember: a transient Firestore error would otherwise
+      // wrong thing to remember: a transient database error would otherwise
       // pin `feeBearer` to its default for the whole TTL, which moves
       // real money for every sale in that window. The catch therefore sits
       // outside the cache - a rejected load is never stored, so the next
@@ -73,48 +74,44 @@ export const getPlatformConfig = cache(
 );
 
 async function loadPlatformConfig(): Promise<PlatformConfig> {
-  const doc = await adminDb
-    .collection(COLLECTIONS.PLATFORM)
-    .doc(PLATFORM_CONFIG_DOC)
-    .get();
+  const [row] = await db()
+    .select()
+    .from(platformConfig)
+    .where(eq(platformConfig.id, PLATFORM_CONFIG_DOC));
 
-  if (!doc.exists) {
-    // Document doesn't exist yet - use defaults
-    // and create the document for next time
+  if (!row) {
+    // No row yet: use the defaults, and store them for next time.
     await setPlatformConfig(DEFAULT_PLATFORM_CONFIG);
     return DEFAULT_PLATFORM_CONFIG;
   }
 
-  const data = doc.data()!;
-
-  // Convert Firestore Timestamp to Date
-  if (data.updatedAt instanceof Timestamp) {
-    data.updatedAt = data.updatedAt.toDate();
-  }
-  if (data.serverCheckoutRequiredSince instanceof Timestamp) {
-    data.serverCheckoutRequiredSince = data.serverCheckoutRequiredSince.toDate();
-  }
-
-  return PlatformConfigSchema.parse(data);
+  return parseRow(PlatformConfigSchema, "platformConfig", row);
 }
 
 /**
- * Update platform config in Firestore.
+ * Update platform config.
  * Called by superadmin API routes only.
  */
 export async function setPlatformConfig(
   config: Omit<PlatformConfig, "updatedAt">
 ): Promise<void> {
-  await adminDb
-    .collection(COLLECTIONS.PLATFORM)
-    .doc(PLATFORM_CONFIG_DOC)
-    .set(
-      {
-        ...config,
-        updatedAt: new Date(),
-      },
-      { merge: true }
-    );
+  // Every column is set: callers pass the whole config, as they did when this
+  // was a merge into one document.
+  const values = {
+    feeBearer: config.feeBearer,
+    wireguard: config.wireguard,
+    processingFeePassthrough: config.processingFeePassthrough,
+    planFeeGraceDays: config.planFeeGraceDays,
+    serverCheckoutRequiredSince: config.serverCheckoutRequiredSince,
+    overflowBilling: config.overflowBilling,
+    fairPlanChanges: config.fairPlanChanges,
+    voucherGeneration: config.voucherGeneration,
+    updatedAt: new Date(),
+  };
+  await db()
+    .insert(platformConfig)
+    .values({ id: PLATFORM_CONFIG_DOC, ...values })
+    .onConflictDoUpdate({ target: platformConfig.id, set: values });
 
   // The next reader must see what was just saved, not the copy from before.
   configCache.invalidate(CONFIG_CACHE_KEY);

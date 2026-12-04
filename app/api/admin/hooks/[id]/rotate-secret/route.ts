@@ -5,7 +5,6 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
 import { encryptHookSecret, generateHookSecret } from "@/lib/hook-secrets";
@@ -13,7 +12,7 @@ import { invalidateTenantHooks } from "@/lib/decision-hooks";
 import {
   badRequest,
   hookErrorResponse,
-  hookRef,
+  updateHook,
   loadOwnedHook,
 } from "@/lib/decision-hook-admin";
 
@@ -32,13 +31,12 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     const secret = generateHookSecret();
     const encrypted = encryptHookSecret(secret);
-    await hookRef(owner.tenantId, id).update({
+    await updateHook(owner.tenantId, id, {
       previousSecretCiphertext: hook.secretCiphertext,
       previousSecretKeyVersion: hook.secretKeyVersion,
       previousSecretExpiresAt: new Date(Date.now() + OVERLAP_MS),
       secretCiphertext: encrypted.ciphertext,
       secretKeyVersion: encrypted.keyVersion,
-      updatedAt: FieldValue.serverTimestamp(),
     });
     invalidateTenantHooks(owner.tenantId);
 

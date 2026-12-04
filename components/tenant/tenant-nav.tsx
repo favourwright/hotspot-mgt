@@ -19,10 +19,7 @@ interface TenantNavProps {
 
 export function TenantNav({ businessName, slug }: TenantNavProps) {
   const { user } = useAuthStore();
-  // The shared logout, not a bare signOut(): it clears the server session
-  // cookie first. Signing out of Firebase alone leaves that cookie behind,
-  // and the client bootstrap (lib/session-client.ts) would immediately
-  // trade it back for a token -- sign-out would appear to do nothing.
+  // The shared logout: ends the server session, which is the sign-out.
   const { logout } = useAuth();
   const logo = useTenantLogo();
 
@@ -49,7 +46,6 @@ export function TenantNav({ businessName, slug }: TenantNavProps) {
       user={
         user
           ? {
-              name: user.displayName,
               email: user.email,
               avatarUrl: getAvatarUrl(user.uid),
             }

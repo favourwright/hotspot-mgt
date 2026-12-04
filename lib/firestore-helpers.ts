@@ -1,7 +1,10 @@
 import { startOfMonthInDisplayZone, startOfTodayInDisplayZone } from "@/lib/utils";
 import { sortPlans } from "@/lib/display-order";
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, sql, type AnyColumn } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { customers, locations, payments, platformRevenue, plans, routers, tenants, voucherCredentials, vouchers } from "@/lib/db-schema";
+import { byteOrder, dropRejectedNulls, parseRow } from "@/lib/db-rows";
 import {
-  AggregateField,
   DocumentSnapshot,
   QueryDocumentSnapshot,
   Timestamp,
@@ -161,22 +164,30 @@ export function parseTenantCustomers(docs: (DocumentSnapshot | QueryDocumentSnap
 }
 
 /**
+ * Rows to the shapes the Firestore documents used to parse into. The doc
+ * parsers above stay for modules not yet ported (docs/plans/supabase-migration.md).
+ */
+const rowTo = {
+  tenant: (r: Record<string, unknown>) => parseRow(TenantSchema, "tenants", r) as Tenant,
+  location: (r: Record<string, unknown>) => parseRow(LocationSchema, "locations", r) as Location,
+  router: (r: Record<string, unknown>) => parseRow(RouterSchema, "routers", r) as Router,
+  plan: (r: Record<string, unknown>) => parseRow(PlanSchema, "plans", r) as Plan,
+  voucher: (r: Record<string, unknown>) => parseRow(VoucherSchema, "vouchers", r) as Voucher,
+  payment: (r: Record<string, unknown>) => parseRow(PaymentSchema, "payments", r) as Payment,
+  customer: (r: Record<string, unknown>) => parseRow(TenantCustomerSchema, "customers", r) as TenantCustomer,
+};
+
+/** A kobo sum as a number, 0 over no rows (Firestore's sum gave 0 too). */
+const sumKobo = (column: AnyColumn) => sql<number>`coalesce(sum(${column}), 0)`.mapWith(Number);
+
+/**
  * Look up a tenant by slug (server-side only)
- * Used by middleware and API routes to resolve 
+ * Used by middleware and API routes to resolve
  * the tenant from the URL slug
  */
 export async function getTenantBySlug(slug: string): Promise<Tenant | null> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-  
-  const snapshot = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("slug", "==", slug)
-    .limit(1)
-    .get();
-  
-  if (snapshot.empty) return null;
-  return parseTenant(snapshot.docs[0]);
+  const [row] = await db().select().from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  return row ? rowTo.tenant(row) : null;
 }
 
 /**
@@ -184,17 +195,8 @@ export async function getTenantBySlug(slug: string): Promise<Tenant | null> {
  * Used after owner login to load their tenant context
  */
 export async function getTenantByOwnerUid(ownerUid: string): Promise<Tenant | null> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-  
-  const snapshot = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("ownerUid", "==", ownerUid)
-    .limit(1)
-    .get();
-  
-  if (snapshot.empty) return null;
-  return parseTenant(snapshot.docs[0]);
+  const [row] = await db().select().from(tenants).where(eq(tenants.ownerUid, ownerUid)).limit(1);
+  return row ? rowTo.tenant(row) : null;
 }
 
 /**
@@ -202,17 +204,12 @@ export async function getTenantByOwnerUid(ownerUid: string): Promise<Tenant | nu
  * Used during tenant onboarding
  */
 export async function isSlugAvailable(slug: string): Promise<boolean> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-  
-  const snapshot = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("slug", "==", slug)
-    .limit(1)
-    .get();
-  
-  return snapshot.empty;
+  const rows = await db().select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  return rows.length === 0;
 }
+
+// Newest first, ties by id descending: the order Firestore gave a
+// `createdAt desc` query, so lists do not reshuffle at the cutover.
 
 /**
  * Fetch all active locations for a tenant
@@ -221,19 +218,12 @@ export async function getTenantLocations(
   tenantId: string,
   activeOnly = false
 ): Promise<Location[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  let query = adminDb
-    .collection(TENANT_COLLECTIONS.locations(tenantId))
-    .orderBy("createdAt", "desc");
-
-  if (activeOnly) {
-    query = query.where("active", "==", true) as FirebaseFirestore.Query;
-  }
-
-  const snapshot = await query.get();
-  return parseLocations(snapshot.docs);
+  const rows = await db()
+    .select()
+    .from(locations)
+    .where(and(eq(locations.tenantId, tenantId), activeOnly ? eq(locations.active, true) : undefined))
+    .orderBy(desc(locations.createdAt), desc(byteOrder(locations.id)));
+  return rows.map(rowTo.location);
 }
 
 /**
@@ -243,45 +233,45 @@ export async function getTenantRouters(
   tenantId: string,
   activeOnly = false
 ): Promise<Router[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  let query = adminDb
-    .collection(TENANT_COLLECTIONS.routers(tenantId))
-    .orderBy("createdAt", "desc");
-
-  if (activeOnly) {
-    query = query.where("active", "==", true) as FirebaseFirestore.Query;
-  }
-
-  const snapshot = await query.get();
-  return parseRouters(snapshot.docs);
+  const rows = await db()
+    .select()
+    .from(routers)
+    .where(and(eq(routers.tenantId, tenantId), activeOnly ? eq(routers.active, true) : undefined))
+    .orderBy(desc(routers.createdAt), desc(byteOrder(routers.id)));
+  return rows.map(rowTo.router);
 }
 
 /**
  * Fetch all plans for a tenant, optionally
  * filtered by locationId
  */
+/** One location, parsed; null when the tenant has no such location. */
+export async function getTenantLocation(tenantId: string, locationId: string): Promise<Location | null> {
+  const [row] = await db()
+    .select()
+    .from(locations)
+    .where(and(eq(locations.tenantId, tenantId), eq(locations.id, locationId)));
+  return row ? rowTo.location(row) : null;
+}
+
+/** One plan, parsed; null when the tenant has no such plan. */
+export async function getTenantPlan(tenantId: string, planId: string): Promise<Plan | null> {
+  const [row] = await db().select().from(plans).where(and(eq(plans.tenantId, tenantId), eq(plans.id, planId)));
+  return row ? rowTo.plan(row) : null;
+}
+
 export async function getTenantPlans(
   tenantId: string,
   locationId?: string
 ): Promise<Plan[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  let query = adminDb
-    .collection(TENANT_COLLECTIONS.plans(tenantId))
-    .orderBy("createdAt", "desc");
-
-  if (locationId) {
-    query = query.where("locationId", "==", locationId) as FirebaseFirestore.Query;
-  }
-
-  // The query's createdAt order is only there for its index; what callers
-  // get is the owner's order (lib/display-order.ts), sorted here because a
-  // Firestore orderBy on sortOrder would drop every plan not yet placed.
-  const snapshot = await query.get();
-  return sortPlans(parsePlans(snapshot.docs));
+  const rows = await db()
+    .select()
+    .from(plans)
+    .where(and(eq(plans.tenantId, tenantId), locationId ? eq(plans.locationId, locationId) : undefined))
+    .orderBy(desc(plans.createdAt), desc(byteOrder(plans.id)));
+  // What callers get is the owner's order (lib/display-order.ts); the
+  // createdAt order only decides where plans not yet placed fall.
+  return sortPlans(rows.map(rowTo.plan));
 }
 
 /**
@@ -292,25 +282,14 @@ export async function getTenantVouchers(
   status?: "active" | "expired" | "failed" | "superseded",
   max?: number
 ): Promise<Voucher[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  let query = adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .orderBy("createdAt", "desc");
-
-  if (status) {
-    query = query.where("status", "==", status) as FirebaseFirestore.Query;
-  }
-
-  // Callers that only render the first N rows must pass `max` - without it
-  // this reads (and bills) every voucher the tenant has ever issued.
-  if (max) {
-    query = query.limit(max);
-  }
-
-  const snapshot = await query.get();
-  return parseVouchers(snapshot.docs);
+  const query = db()
+    .select()
+    .from(vouchers)
+    .where(and(eq(vouchers.tenantId, tenantId), status ? eq(vouchers.status, status) : undefined))
+    .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)));
+  // Callers that only render the first N rows should pass `max`.
+  const rows = max ? await query.limit(max) : await query;
+  return rows.map(rowTo.voucher);
 }
 
 /**
@@ -318,11 +297,8 @@ export async function getTenantVouchers(
  *
  * What the renewal decision reads (lib/voucher-renewal.ts): whether this
  * person already holds a live credential for the plan they are buying
- * again. Deliberately not filtered on `planId` or `status` in the query -
- * that would need a composite index, and the existing `userId` + `createdAt`
- * one already covers this. A customer's own voucher history is small, so the
- * filtering happens in memory, the same way `getTenantVouchersByLocation`
- * handles `archivedAt`.
+ * again. A customer's own voucher history is small, so callers filter on
+ * plan and status in memory.
  *
  * `max` is a real bound, not a nicety: this runs inside fulfilment, on the
  * path a buyer is waiting on. Twenty is far more history than any decision
@@ -333,42 +309,36 @@ export async function getCustomerVouchers(
   userId: string,
   max = 20
 ): Promise<Voucher[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  const snapshot = await adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .where("userId", "==", userId)
-    .orderBy("createdAt", "desc")
-    .limit(max)
-    .get();
-
-  return parseVouchers(snapshot.docs);
+  const rows = await db()
+    .select()
+    .from(vouchers)
+    .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.userId, userId)))
+    .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+    .limit(max);
+  return rows.map(rowTo.voucher);
 }
 
 /**
  * Vouchers issued at one location - the platform half of the hotspot-user
  * reconciliation (see lib/hotspot-users.ts), joined to router users by
  * username.
+ *
+ * Archived vouchers are left out: this is the reconciliation view only.
+ * Dashboards and the voucher list deliberately still count archived rows,
+ * since the sale happened.
  */
 export async function getTenantVouchersByLocation(
   tenantId: string,
   locationId: string
 ): Promise<Voucher[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  const snapshot = await adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .where("locationId", "==", locationId)
-    .get();
-
-  // Archived vouchers are filtered in memory rather than in the query: an
-  // inequality on `archivedAt` would need a composite index and would also
-  // drop every voucher written before the field existed, which is all of
-  // them. This is the reconciliation view only -- dashboards and the voucher
-  // list deliberately still count archived rows, since the sale happened.
-  return parseVouchers(snapshot.docs).filter((v) => !v.archivedAt);
+  const rows = await db()
+    .select()
+    .from(vouchers)
+    .where(
+      and(eq(vouchers.tenantId, tenantId), eq(vouchers.locationId, locationId), isNull(vouchers.archivedAt))
+    )
+    .orderBy(byteOrder(vouchers.id));
+  return rows.map(rowTo.voucher);
 }
 
 /**
@@ -378,21 +348,14 @@ export async function getTenantPayments(
   tenantId: string,
   max?: number
 ): Promise<Payment[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  let query = adminDb
-    .collection(TENANT_COLLECTIONS.payments(tenantId))
-    .orderBy("createdAt", "desc") as FirebaseFirestore.Query;
-
-  // See getTenantVouchers: unbounded by default, so list views that show a
-  // fixed number of rows should ask for exactly that many.
-  if (max) {
-    query = query.limit(max);
-  }
-
-  const snapshot = await query.get();
-  return parsePayments(snapshot.docs);
+  const query = db()
+    .select()
+    .from(payments)
+    .where(eq(payments.tenantId, tenantId))
+    .orderBy(desc(payments.createdAt), desc(byteOrder(payments.id)));
+  // See getTenantVouchers: list views should ask for exactly what they show.
+  const rows = max ? await query.limit(max) : await query;
+  return rows.map(rowTo.payment);
 }
 
 /**
@@ -404,17 +367,13 @@ export async function getTenantPaymentForVoucher(
   tenantId: string,
   voucherId: string
 ): Promise<Payment | null> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  const snapshot = await adminDb
-    .collection(TENANT_COLLECTIONS.payments(tenantId))
-    .where("voucherId", "==", voucherId)
-    .limit(1)
-    .get();
-
-  if (snapshot.empty) return null;
-  return parsePayment(snapshot.docs[0]);
+  const [row] = await db()
+    .select()
+    .from(payments)
+    .where(and(eq(payments.tenantId, tenantId), eq(payments.voucherId, voucherId)))
+    .orderBy(byteOrder(payments.id))
+    .limit(1);
+  return row ? rowTo.payment(row) : null;
 }
 
 /**
@@ -425,15 +384,11 @@ export async function getTenantCustomer(
   tenantId: string,
   uid: string
 ): Promise<TenantCustomer | null> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  const doc = await adminDb
-    .collection(TENANT_COLLECTIONS.customers(tenantId))
-    .doc(uid)
-    .get();
-
-  return parseTenantCustomer(doc);
+  const [row] = await db()
+    .select()
+    .from(customers)
+    .where(and(eq(customers.tenantId, tenantId), eq(customers.uid, uid)));
+  return row ? rowTo.customer(row) : null;
 }
 
 /**
@@ -441,49 +396,72 @@ export async function getTenantCustomer(
  * if they never set any (which is most of them - the feature is opt-in and
  * everyone else keeps getting random codes).
  *
- * Read on the fulfilment path, so it stays a single get by document id.
+ * Read on the fulfilment path, so it stays a single lookup by key.
  */
 export async function getVoucherCredential(
   tenantId: string,
   uid: string
 ): Promise<VoucherCredential | null> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  const doc = await adminDb
-    .collection(TENANT_COLLECTIONS.voucherCredentials(tenantId))
-    .doc(uid)
-    .get();
-
-  if (!doc.exists) return null;
+  const [row] = await db()
+    .select()
+    .from(voucherCredentials)
+    .where(and(eq(voucherCredentials.tenantId, tenantId), eq(voucherCredentials.uid, uid)));
+  if (!row) return null;
 
   const parsed = VoucherCredentialSchema.safeParse(
-    convertTimestamps({ ...doc.data(), uid: doc.id })
+    dropRejectedNulls(VoucherCredentialSchema.shape, row)
   );
   return parsed.success ? parsed.data : null;
 }
 
 /**
+ * Saves a customer's handle and password at one tenant and returns the
+ * suffix their username carries. The suffix is generated once and kept for
+ * ever after, since rotating it would change the username behind their back:
+ * the update never touches it, so two first saves racing keep whichever
+ * landed first, and both are answered with that one.
+ */
+export async function saveVoucherCredential(input: {
+  tenantId: string;
+  uid: string;
+  handle: string;
+  password: string;
+  suffixIfNew: string;
+}): Promise<string> {
+  const [stored] = await db()
+    .insert(voucherCredentials)
+    .values({
+      tenantId: input.tenantId,
+      uid: input.uid,
+      handle: input.handle,
+      suffix: input.suffixIfNew,
+      password: input.password,
+    })
+    .onConflictDoUpdate({
+      target: [voucherCredentials.tenantId, voucherCredentials.uid],
+      set: { handle: input.handle, password: input.password, updatedAt: new Date() },
+    })
+    .returning({ suffix: voucherCredentials.suffix });
+  return stored.suffix;
+}
+
+/**
  * Customers who have paid this tenant in the last 30 days - what a plan's
- * limits.maxCustomers is measured against (lib/active-customers.ts). Uses a
- * Firestore count() aggregation query rather than reading every customer
- * document.
+ * limits.maxCustomers is measured against (lib/active-customers.ts).
  */
 export async function getActiveCustomerCount(
   tenantId: string,
   now: Date = new Date()
 ): Promise<number> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
   const { activeCustomerWindowStart } = await import("@/lib/active-customers");
 
-  const snapshot = await adminDb
-    .collection(TENANT_COLLECTIONS.customers(tenantId))
-    .where("lastPurchaseAt", ">=", activeCustomerWindowStart(now))
-    .count()
-    .get();
-
-  return snapshot.data().count;
+  const [row] = await db()
+    .select({ n: count() })
+    .from(customers)
+    .where(
+      and(eq(customers.tenantId, tenantId), gte(customers.lastPurchaseAt, activeCustomerWindowStart(now)))
+    );
+  return row.n;
 }
 
 /**
@@ -493,23 +471,13 @@ export async function getAllTenants(options?: {
   status?: "active" | "suspended" | "pending";
   limit?: number;
 }): Promise<Tenant[]> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  let query = adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .orderBy("createdAt", "desc");
-
-  if (options?.status) {
-    query = query.where("status", "==", options.status) as FirebaseFirestore.Query;
-  }
-
-  if (options?.limit) {
-    query = query.limit(options.limit);
-  }
-
-  const snapshot = await query.get();
-  return parseTenants(snapshot.docs);
+  const query = db()
+    .select()
+    .from(tenants)
+    .where(options?.status ? eq(tenants.status, options.status) : undefined)
+    .orderBy(desc(tenants.createdAt), desc(byteOrder(tenants.id)));
+  const rows = options?.limit ? await query.limit(options.limit) : await query;
+  return rows.map(rowTo.tenant);
 }
 
 /**
@@ -525,66 +493,44 @@ export async function getPlatformStats(): Promise<{
   todayRevenueAllTenants: number;
   mrr: number;
 }> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-
   // Midnight in Lagos, not in whatever zone this process runs in. The VPS
   // is UTC, so `setHours(0,0,0,0)` made "today" run 01:00 to 01:00 for every
   // person who reads the number.
   const today = startOfTodayInDisplayZone();
+  const status = (s: string) => sql<number>`count(*) filter (where ${tenants.status} = ${s})`.mapWith(Number);
+  const commission = eq(platformRevenue.source, "commission");
 
-  const tenants = adminDb.collection(COLLECTIONS.TENANTS);
-
-  const [
-    totalTenants,
-    activeTenants,
-    suspendedTenants,
-    pendingTenants,
-    activeVouchers,
-    commission,
-    todayCommission,
-  ] = await Promise.all([
-    tenants.count().get(),
-    // Count and MRR come from one aggregation over active tenants.
-    tenants
-      .where("status", "==", "active")
-      .aggregate({
-        count: AggregateField.count(),
-        mrr: AggregateField.sum("monthlyFee"),
+  const [[tenantCounts], [activeVouchers], [revenue]] = await Promise.all([
+    db()
+      .select({
+        total: count(),
+        active: status("active"),
+        suspended: status("suspended"),
+        pending: status("pending"),
+        mrr: sql<number>`coalesce(sum(${tenants.monthlyFee}) filter (where ${tenants.status} = 'active'), 0)`.mapWith(Number),
       })
-      .get(),
-    tenants.where("status", "==", "suspended").count().get(),
-    tenants.where("status", "==", "pending").count().get(),
-    adminDb
-      .collectionGroup("vouchers")
-      .where("status", "==", "active")
-      .count()
-      .get(),
+      .from(tenants),
+    db().select({ n: count() }).from(vouchers).where(eq(vouchers.status, "active")),
     // Commission from the revenue ledger, where every sale's share is
-    // written beside its payment (docs/platform-revenue.md), rather than a
-    // collection-group sum over every tenant's payments.
-    adminDb
-      .collection(COLLECTIONS.PLATFORM_REVENUE)
-      .where("source", "==", "commission")
-      .aggregate({ total: AggregateField.sum("amountKobo") })
-      .get(),
-    adminDb
-      .collection(COLLECTIONS.PLATFORM_REVENUE)
-      .where("source", "==", "commission")
-      .where("occurredAt", ">=", today)
-      .aggregate({ total: AggregateField.sum("amountKobo") })
-      .get(),
+    // written beside its payment (docs/platform-revenue.md).
+    db()
+      .select({
+        total: sumKobo(platformRevenue.amountKobo),
+        today: sql<number>`coalesce(sum(${platformRevenue.amountKobo}) filter (where ${gte(platformRevenue.occurredAt, today)}), 0)`.mapWith(Number),
+      })
+      .from(platformRevenue)
+      .where(commission),
   ]);
 
   return {
-    totalTenants: totalTenants.data().count,
-    activeTenants: activeTenants.data().count,
-    suspendedTenants: suspendedTenants.data().count,
-    pendingTenants: pendingTenants.data().count,
-    totalVouchersAllTenants: activeVouchers.data().count,
-    totalRevenueAllTenants: commission.data().total ?? 0,
-    todayRevenueAllTenants: todayCommission.data().total ?? 0,
-    mrr: activeTenants.data().mrr,
+    totalTenants: tenantCounts.total,
+    activeTenants: tenantCounts.active,
+    suspendedTenants: tenantCounts.suspended,
+    pendingTenants: tenantCounts.pending,
+    totalVouchersAllTenants: activeVouchers.n,
+    totalRevenueAllTenants: revenue.total,
+    todayRevenueAllTenants: revenue.today,
+    mrr: tenantCounts.mrr,
   };
 }
 
@@ -599,38 +545,28 @@ export interface RevenueWindow {
  * (lib/platform-revenue.ts). Money collected, unlike `mrr`, which is what
  * active tenants' plans say they should pay. Sale commission, also on the
  * ledger, is read by getPlatformStats with its "today" figure.
- *
- * Six aggregations, one read each per 1000 entries. Each filters on
- * `source` and sums `amountKobo`, so each has a composite index in
- * firestore.indexes.json and an `aggregate` case in check:indexes: a plain
- * read of the same query would pass without one.
  */
 export async function getPlatformRevenue(): Promise<
   Record<"plan" | "addon" | "credits", RevenueWindow>
 > {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-
-  const ledger = adminDb.collection(COLLECTIONS.PLATFORM_REVENUE);
   const monthStart = startOfMonthInDisplayZone();
-  const sum = (q: FirebaseFirestore.Query) =>
-    q
-      .aggregate({ total: AggregateField.sum("amountKobo") })
-      .get()
-      .then((s) => s.data().total ?? 0);
-
   const sources = ["plan", "addon", "credits"] as const;
-  const windows = await Promise.all(
-    sources.map(async (source) => {
-      const bySource = ledger.where("source", "==", source);
-      const [lifetimeKobo, monthKobo] = await Promise.all([
-        sum(bySource),
-        sum(bySource.where("occurredAt", ">=", monthStart)),
-      ]);
-      return [source, { lifetimeKobo, monthKobo }] as const;
+  const rows = await db()
+    .select({
+      source: platformRevenue.source,
+      lifetimeKobo: sumKobo(platformRevenue.amountKobo),
+      monthKobo: sql<number>`coalesce(sum(${platformRevenue.amountKobo}) filter (where ${gte(platformRevenue.occurredAt, monthStart)}), 0)`.mapWith(Number),
     })
-  );
-  return Object.fromEntries(windows) as Record<(typeof sources)[number], RevenueWindow>;
+    .from(platformRevenue)
+    .where(inArray(platformRevenue.source, [...sources]))
+    .groupBy(platformRevenue.source);
+
+  return Object.fromEntries(
+    sources.map((source) => {
+      const row = rows.find((r) => r.source === source);
+      return [source, { lifetimeKobo: row?.lifetimeKobo ?? 0, monthKobo: row?.monthKobo ?? 0 }];
+    })
+  ) as Record<(typeof sources)[number], RevenueWindow>;
 }
 
 /**
@@ -653,90 +589,57 @@ export interface TenantEarnings {
 }
 
 /**
- * How many tenants' aggregates we let run at once. Each one is a separate
- * round-trip, and the point of this function is to stay cheap - firing an
- * unbounded number of them in parallel is how a "cheap" query turns into a
- * connection pile-up the first time the platform has a hundred tenants.
- */
-const EARNINGS_CONCURRENCY = 8;
-
-/**
- * Sums each tenant's successful payments into one row per tenant.
- *
- * This is one *aggregation* query per tenant, never a document scan. The
- * distinction is the whole reason this is affordable: an aggregation bills
- * one read per 1000 index entries it scans, so a tenant with 4000 payments
- * costs 4 reads here and 4000 if you fetched the documents and summed them
- * in JS. Downloading whole payment collections to compute a total is
- * precisely what exhausted the daily read quota once already
- * (`docs/decisions-and-gotchas.md`) - don't reintroduce it.
- *
- * The cost still scales with tenant *count*, so this is deliberately not
- * called from an API route the client can poll. Page-level only, behind the
- * 60s cache in `lib/stats-cache.ts`.
+ * Each tenant's sales, cash sales and payments to the platform, one row per
+ * tenant. Three grouped queries, whatever the number of tenants.
  */
 export async function getTenantEarnings(
   tenantIds: string[]
 ): Promise<Record<string, TenantEarnings>> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS, TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
+  if (tenantIds.length === 0) return {};
 
-  const results: Record<string, TenantEarnings> = {};
-
-  for (let i = 0; i < tenantIds.length; i += EARNINGS_CONCURRENCY) {
-    const batch = tenantIds.slice(i, i + EARNINGS_CONCURRENCY);
-
-    await Promise.all(
-      batch.map(async (tenantId) => {
-        // Two aggregations, run together, so the batch of eight still
-        // finishes in one round-trip. The cash one filters on the field
-        // itself: `!= null` matches only documents that have it, which
-        // counts generated sales without querying on `source`.
-        // Gross and count are the tenant's own sales, so they stay on
-        // `payments`; what the platform took is read from the ledger, split
-        // into commission and everything paid for directly.
-        const revenue = adminDb
-          .collection(COLLECTIONS.PLATFORM_REVENUE)
-          .where("tenantId", "==", tenantId);
-        const [snapshot, cash, paid, commission] = await Promise.all([
-          adminDb
-            .collection(TENANT_COLLECTIONS.payments(tenantId))
-            .where("status", "==", "success")
-            .aggregate({
-              count: AggregateField.count(),
-              gross: AggregateField.sum("amount"),
-            })
-            .get(),
-          adminDb
-            .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-            .where("cashSaleKobo", "!=", null)
-            .aggregate({
-              count: AggregateField.count(),
-              total: AggregateField.sum("cashSaleKobo"),
-            })
-            .get(),
-          revenue
-            .where("source", "in", ["plan", "addon", "credits"])
-            .aggregate({ total: AggregateField.sum("amountKobo") })
-            .get(),
-          revenue
-            .where("source", "==", "commission")
-            .aggregate({ total: AggregateField.sum("amountKobo") })
-            .get(),
-        ]);
-
-        const data = snapshot.data();
-        results[tenantId] = {
-          grossKobo: data.gross ?? 0,
-          platformShareKobo: commission.data().total ?? 0,
-          paymentCount: data.count ?? 0,
-          cashSalesKobo: cash.data().total ?? 0,
-          cashSaleCount: cash.data().count ?? 0,
-          paidToPlatformKobo: paid.data().total ?? 0,
-        };
+  const [sales, cash, revenue] = await Promise.all([
+    // Gross and count are the tenant's own sales, so they stay on payments.
+    db()
+      .select({ tenantId: payments.tenantId, n: count(), gross: sumKobo(payments.amount) })
+      .from(payments)
+      .where(and(inArray(payments.tenantId, tenantIds), eq(payments.status, "success")))
+      .groupBy(payments.tenantId),
+    // Generated codes sold for cash carry cashSaleKobo; nothing else does.
+    db()
+      .select({ tenantId: vouchers.tenantId, n: count(), total: sumKobo(vouchers.cashSaleKobo) })
+      .from(vouchers)
+      .where(and(inArray(vouchers.tenantId, tenantIds), isNotNull(vouchers.cashSaleKobo)))
+      .groupBy(vouchers.tenantId),
+    // What the platform took, from the ledger: commission, and everything
+    // paid for directly.
+    db()
+      .select({
+        tenantId: platformRevenue.tenantId,
+        commission: sql<number>`coalesce(sum(${platformRevenue.amountKobo}) filter (where ${platformRevenue.source} = 'commission'), 0)`.mapWith(Number),
+        paid: sql<number>`coalesce(sum(${platformRevenue.amountKobo}) filter (where ${platformRevenue.source} in ('plan', 'addon', 'credits')), 0)`.mapWith(Number),
       })
-    );
-  }
+      .from(platformRevenue)
+      .where(inArray(platformRevenue.tenantId, tenantIds))
+      .groupBy(platformRevenue.tenantId),
+  ]);
 
-  return results;
+  const byTenant = <T extends { tenantId: string | null }>(rows: T[]) =>
+    new Map(rows.map((r) => [r.tenantId, r]));
+  const s = byTenant(sales);
+  const c = byTenant(cash);
+  const r = byTenant(revenue);
+
+  return Object.fromEntries(
+    tenantIds.map((id) => [
+      id,
+      {
+        grossKobo: s.get(id)?.gross ?? 0,
+        platformShareKobo: r.get(id)?.commission ?? 0,
+        paymentCount: s.get(id)?.n ?? 0,
+        cashSalesKobo: c.get(id)?.total ?? 0,
+        cashSaleCount: c.get(id)?.n ?? 0,
+        paidToPlatformKobo: r.get(id)?.paid ?? 0,
+      },
+    ])
+  );
 }

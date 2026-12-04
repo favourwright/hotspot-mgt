@@ -7,8 +7,9 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { coupons } from "@/lib/db-schema";
 import { verifySuperAdmin, handleAuthError } from "@/lib/auth-helpers";
 import { listCoupons, normalizeCouponCode } from "@/lib/coupons";
 import { z } from "zod";
@@ -82,31 +83,34 @@ export async function POST(request: NextRequest) {
       active,
     } = validation.data;
     const normalized = normalizeCouponCode(code);
-    const ref = adminDb.collection(COLLECTIONS.COUPONS).doc(normalized);
 
-    // The code is the document id, so this is the uniqueness check - no
-    // query, no index, and no way for two codes to differ only by case.
-    if ((await ref.get()).exists) {
+    // The code is the primary key, so the insert is the uniqueness check:
+    // nothing to race, and no way for two codes to differ only by case.
+    const now = new Date();
+    const inserted = await db()
+      .insert(coupons)
+      .values({
+        code: normalized,
+        description,
+        discountType,
+        discountValue,
+        durationDays,
+        maxRedemptions,
+        expiresAt: expiresAt ? new Date(expiresAt) : null,
+        active,
+        timesRedeemed: 0,
+        createdBy: caller.uid,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({ code: coupons.code });
+    if (inserted.length === 0) {
       return NextResponse.json(
         { success: false, error: "That code already exists" },
         { status: 409 }
       );
     }
-
-    const now = new Date();
-    await ref.set({
-      description,
-      discountType,
-      discountValue,
-      durationDays,
-      maxRedemptions,
-      expiresAt: expiresAt ? new Date(expiresAt) : null,
-      active,
-      timesRedeemed: 0,
-      createdBy: caller.uid,
-      createdAt: now,
-      updatedAt: now,
-    });
 
     return NextResponse.json({ success: true, data: { code: normalized } });
   } catch (error) {
@@ -137,18 +141,8 @@ export async function PATCH(request: NextRequest) {
     }
 
     const { code, ...patch } = validation.data;
-    const ref = adminDb
-      .collection(COLLECTIONS.COUPONS)
-      .doc(normalizeCouponCode(code));
 
-    if (!(await ref.get()).exists) {
-      return NextResponse.json(
-        { success: false, error: "Coupon not found" },
-        { status: 404 }
-      );
-    }
-
-    const update: Record<string, unknown> = { updatedAt: new Date() };
+    const update: Partial<typeof coupons.$inferInsert> = { updatedAt: new Date() };
     if (patch.description !== undefined) update.description = patch.description;
     if (patch.maxRedemptions !== undefined)
       update.maxRedemptions = patch.maxRedemptions;
@@ -156,7 +150,17 @@ export async function PATCH(request: NextRequest) {
     if (patch.expiresAt !== undefined)
       update.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
 
-    await ref.update(update);
+    const updated = await db()
+      .update(coupons)
+      .set(update)
+      .where(eq(coupons.code, normalizeCouponCode(code)))
+      .returning({ code: coupons.code });
+    if (updated.length === 0) {
+      return NextResponse.json(
+        { success: false, error: "Coupon not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -179,12 +183,13 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const ref = adminDb
-      .collection(COLLECTIONS.COUPONS)
-      .doc(normalizeCouponCode(code));
-    const doc = await ref.get();
+    const key = normalizeCouponCode(code);
+    const [coupon] = await db()
+      .select({ timesRedeemed: coupons.timesRedeemed })
+      .from(coupons)
+      .where(eq(coupons.code, key));
 
-    if (!doc.exists) {
+    if (!coupon) {
       return NextResponse.json(
         { success: false, error: "Coupon not found" },
         { status: 404 }
@@ -193,7 +198,7 @@ export async function DELETE(request: NextRequest) {
 
     // A redeemed code is the only record of why somebody's fee is waived.
     // Switching it off stops new redemptions and keeps that record.
-    if ((doc.data()?.timesRedeemed ?? 0) > 0) {
+    if (coupon.timesRedeemed > 0) {
       return NextResponse.json(
         {
           success: false,
@@ -204,7 +209,9 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    await ref.delete();
+    // Only an unredeemed code is deleted, checked again in the delete itself
+    // so a redemption landing in between cannot be lost.
+    await db().delete(coupons).where(and(eq(coupons.code, key), eq(coupons.timesRedeemed, 0)));
 
     return NextResponse.json({ success: true });
   } catch (error) {

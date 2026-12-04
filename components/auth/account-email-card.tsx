@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { EmailAuthProvider, reauthenticateWithCredential } from "@firebase/auth";
 import { CircleCheck, TriangleAlert } from "lucide-react";
 
 import { useAuth } from "@/providers/auth-provider";
@@ -37,11 +36,8 @@ import {
  *
  * Changing an email is a full account takeover if a stolen session can do it
  * unchallenged - move the recovery address, then reset the password to it.
- * The client SDK would normally refuse a stale session itself, but the link
- * is minted by the Admin SDK on our server, which does not, so the server
- * checks `auth_time` instead (lib/email-identity.ts). This dialog is how the
- * caller satisfies that check: `reauthenticateWithCredential` is the only
- * thing that moves `auth_time`, and a plain token refresh will not do it.
+ * So the password goes with the request and the server checks it
+ * (app/api/auth/change-email); this dialog only collects it.
  *
  * Required whether or not the current address is verified. The threat is the
  * live session, and that is the same either way - if anything it is worse
@@ -137,22 +133,13 @@ export function AccountEmailCard({
 
     setSaving(true);
     try {
-      // Proves they know the password, and - the part that matters - moves
-      // `auth_time` so the server's recency check passes.
-      const credential = EmailAuthProvider.credential(
-        user!.email ?? "",
-        password
-      );
-      await reauthenticateWithCredential(user!, credential);
-
-      const token = await user!.getIdToken(true);
+      // The password is checked by the server, with the change.
       const response = await fetch("/api/auth/change-email", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ email: target }),
+        body: JSON.stringify({ email: target, password }),
       });
       const data = await response.json();
       if (!data.success) throw new Error(data.error);
@@ -165,14 +152,7 @@ export function AccountEmailCard({
         type: "success",
       });
     } catch (err) {
-      const code = (err as { code?: string })?.code ?? "";
-      if (code.includes("wrong-password") || code.includes("invalid-credential")) {
-        setError("That password isn't right.");
-      } else if (code.includes("too-many-requests")) {
-        setError("Too many attempts. Wait a few minutes and try again.");
-      } else {
-        setError(err instanceof Error ? err.message : "Could not change your email.");
-      }
+      setError(err instanceof Error && err.message ? err.message : "Could not change your email.");
     } finally {
       setSaving(false);
     }
@@ -181,10 +161,8 @@ export function AccountEmailCard({
   async function resend() {
     setResending(true);
     try {
-      const token = await user!.getIdToken();
       const response = await fetch("/api/auth/send-verification", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
       if (!data.success) throw new Error(data.error);

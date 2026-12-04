@@ -16,14 +16,15 @@
  * be on.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { parsePayments } from "@/lib/firestore-helpers";
+import { and, count, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { payments } from "@/lib/db-schema";
+import { byteOrder, keysetBefore, parseRow } from "@/lib/db-rows";
+import { PaymentSchema } from "@/types/schemas";
 import { startOfTodayInDisplayZone } from "@/lib/utils";
 import { Payment } from "@/types/schemas";
 
 type PaymentStatus = Payment["status"];
-import { AggregateField, Timestamp } from "firebase-admin/firestore";
 
 export const TRANSACTIONS_PAGE_SIZE = 25;
 
@@ -48,7 +49,7 @@ function encodeCursor(payment: Payment): string {
 
 function decodeCursor(
   cursor: string
-): { createdAt: Timestamp; id: string } | null {
+): { createdAt: Date; id: string } | null {
   // The FIRST underscore, not the last. Payment ids are themselves
   // `hs_<millis>_<random>`, so splitting from the right put part of the id
   // into the timestamp, made it NaN, and silently dropped the cursor - the
@@ -60,19 +61,20 @@ function decodeCursor(
   const id = cursor.slice(separator + 1);
   if (!Number.isFinite(millis) || !id) return null;
 
-  return { createdAt: Timestamp.fromMillis(millis), id };
+  return { createdAt: new Date(millis), id };
 }
 
-function applyFilters(
-  query: FirebaseFirestore.Query,
-  filters: TransactionFilters
-): FirebaseFirestore.Query {
-  let next = query;
-  if (filters.status) next = next.where("status", "==", filters.status);
-  if (filters.from) next = next.where("createdAt", ">=", filters.from);
-  if (filters.to) next = next.where("createdAt", "<=", filters.to);
-  return next;
+function applyFilters(tenantId: string, filters: TransactionFilters, extra?: SQL): SQL | undefined {
+  return and(
+    eq(payments.tenantId, tenantId),
+    filters.status ? eq(payments.status, filters.status) : undefined,
+    filters.from ? gte(payments.createdAt, filters.from) : undefined,
+    filters.to ? lte(payments.createdAt, filters.to) : undefined,
+    extra
+  );
 }
+
+const toPayment = (r: typeof payments.$inferSelect) => parseRow(PaymentSchema, "payments", r) as Payment;
 
 export interface TransactionPage {
   payments: Payment[];
@@ -88,39 +90,31 @@ export async function queryTransactions(params: {
 }): Promise<TransactionPage> {
   const pageSize = params.pageSize ?? TRANSACTIONS_PAGE_SIZE;
 
-  const collection = adminDb.collection(
-    TENANT_COLLECTIONS.payments(params.tenantId)
-  );
-
-  let query = applyFilters(collection, params.filters)
-    .orderBy("createdAt", "desc")
-    // The tiebreaker the cursor depends on. Firestore would append this
-    // implicitly, but naming it makes the pairing with `startAfter` below
-    // visible rather than something you have to know.
-    .orderBy("__name__", "desc");
-
-  if (params.cursor) {
-    const decoded = decodeCursor(params.cursor);
-    if (decoded) {
-      // A DocumentReference, not the bare id. Ordering by `__name__` orders
-      // by full resource path, so a cursor carrying only the id never
-      // matches a position and `startAfter` silently returns the same first
-      // page forever - an infinite "Next" that never advances.
-      query = query.startAfter(decoded.createdAt, collection.doc(decoded.id));
-    }
-  }
-
-  // One more than asked for, so "is there a next page" is answered without a
-  // second query or a count.
-  const snapshot = await query.limit(pageSize + 1).get();
-  const payments = parsePayments(snapshot.docs.slice(0, pageSize));
-  const hasMore = snapshot.docs.length > pageSize;
+  const decoded = params.cursor ? decodeCursor(params.cursor) : null;
+  // The id is the tiebreaker the cursor depends on: two payments in the
+  // same millisecond would otherwise repeat a row or skip one.
+  const rows = await db()
+    .select()
+    .from(payments)
+    .where(
+      applyFilters(
+        params.tenantId,
+        params.filters,
+        decoded ? keysetBefore(payments.createdAt, payments.id, decoded.createdAt, decoded.id) : undefined
+      )
+    )
+    .orderBy(desc(payments.createdAt), desc(byteOrder(payments.id)))
+    // One more than asked for, so "is there a next page" is answered
+    // without a second query or a count.
+    .limit(pageSize + 1);
+  const page = rows.slice(0, pageSize).map(toPayment);
+  const hasMore = rows.length > pageSize;
 
   return {
-    payments,
+    payments: page,
     nextCursor:
-      hasMore && payments.length > 0
-        ? encodeCursor(payments[payments.length - 1])
+      hasMore && page.length > 0
+        ? encodeCursor(page[page.length - 1])
         : null,
   };
 }
@@ -151,9 +145,6 @@ export async function getTransactionTotals(params: {
   tenantId: string;
   filters: TransactionFilters;
 }): Promise<TransactionTotals> {
-  const collection = adminDb.collection(
-    TENANT_COLLECTIONS.payments(params.tenantId)
-  );
   const todayStart = startOfTodayInDisplayZone();
 
   // When the list is filtered to a status that is not "success", there is
@@ -162,28 +153,32 @@ export async function getTransactionTotals(params: {
   const collectedApplies =
     params.filters.status === null || params.filters.status === "success";
 
-  const [filtered, collected, today] = await Promise.all([
-    applyFilters(collection, params.filters).count().get(),
+  const total = sql<number>`coalesce(sum(${payments.amount}), 0)`.mapWith(Number);
+  const [[filtered], collected, [today]] = await Promise.all([
+    db().select({ n: count() }).from(payments).where(applyFilters(params.tenantId, params.filters)),
     collectedApplies
-      ? applyFilters(collection, { ...params.filters, status: "success" })
-          .aggregate({ total: AggregateField.sum("amount") })
-          .get()
+      ? db()
+          .select({ total })
+          .from(payments)
+          .where(applyFilters(params.tenantId, { ...params.filters, status: "success" }))
       : null,
-    collection
-      .where("status", "==", "success")
-      .where("createdAt", ">=", todayStart)
-      .aggregate({
-        count: AggregateField.count(),
-        total: AggregateField.sum("amount"),
-      })
-      .get(),
+    db()
+      .select({ n: count(), total })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, params.tenantId),
+          eq(payments.status, "success"),
+          gte(payments.createdAt, todayStart)
+        )
+      ),
   ]);
 
   return {
-    count: filtered.data().count,
-    collectedKobo: collected ? (collected.data().total ?? 0) : 0,
-    todayCount: today.data().count,
-    todayCollectedKobo: today.data().total ?? 0,
+    count: filtered.n,
+    collectedKobo: collected ? collected[0].total : 0,
+    todayCount: today.n,
+    todayCollectedKobo: today.total,
   };
 }
 
@@ -202,27 +197,25 @@ export async function lookupTransactions(params: {
   const term = params.term.trim();
   if (!term) return [];
 
-  const collection = adminDb.collection(
-    TENANT_COLLECTIONS.payments(params.tenantId)
-  );
-
+  const mine = eq(payments.tenantId, params.tenantId);
   const [byReference, byEmail] = await Promise.all([
-    collection.where("reference", "==", term).limit(25).get(),
-    collection
-      .where("userEmail", "==", term.toLowerCase())
-      .orderBy("createdAt", "desc")
-      .limit(25)
-      .get(),
+    db().select().from(payments).where(and(mine, eq(payments.reference, term))).orderBy(byteOrder(payments.id)).limit(25),
+    db()
+      .select()
+      .from(payments)
+      .where(and(mine, eq(payments.userEmail, term.toLowerCase())))
+      .orderBy(desc(payments.createdAt), desc(byteOrder(payments.id)))
+      .limit(25),
   ]);
 
   // Both can match when someone pastes something that is somehow each, so
   // the ids are deduped rather than assumed disjoint.
   const seen = new Set<string>();
-  const docs = [...byReference.docs, ...byEmail.docs].filter((doc) => {
-    if (seen.has(doc.id)) return false;
-    seen.add(doc.id);
-    return true;
-  });
-
-  return parsePayments(docs);
+  return [...byReference, ...byEmail]
+    .filter((row) => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    })
+    .map(toPayment);
 }

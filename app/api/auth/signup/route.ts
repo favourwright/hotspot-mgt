@@ -1,6 +1,6 @@
 /**
- * Creating an account, in one request: the Firebase login, the profile and the
- * claims, then a custom token the browser signs in with.
+ * Creating an account, in one request: the login, the profile, and the
+ * session cookie the browser is then signed in with.
  *
  * This used to be two requests from the browser: Firebase made the login, then
  * `/api/auth/register` made the profile. Anything that ended the page between
@@ -15,21 +15,25 @@
  * account it just made. See components/auth/register-form.tsx.
  *
  * Always a customer. Becoming an owner (onboarding) or the superadmin
- * (`/api/auth/register`, which needs a verified address) happens later and is
+ * (/api/auth/sign-in, which needs a verified address) happens later and is
  * checked there.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { eq } from "drizzle-orm";
+import { APIError } from "better-auth/api";
 
-import { adminAuth } from "@/lib/firebase-admin";
+import { auth } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { authUser } from "@/lib/db-schema";
 import { createCustomerProfile } from "@/lib/user-profile";
 import { clientIp } from "@/lib/client-ip";
 import { rateLimit } from "@/lib/rate-limit";
 
 const signupSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
-  // Firebase's own minimum is 6. The upper bound only stops a megabyte body.
+  // Firebase's minimum, kept (lib/auth.ts). The upper bound only stops a megabyte body.
   password: z.string().min(6).max(128),
 });
 
@@ -75,44 +79,38 @@ export async function POST(request: NextRequest) {
 
   let uid: string;
   try {
-    uid = (await adminAuth.createUser({ email, password })).uid;
+    // Signs the browser in too (autoSignIn): the session cookie is on this answer.
+    uid = (await auth().api.signUpEmail({ body: { email, password, name: "" }, headers: request.headers })).user.id;
   } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (code === "auth/email-already-exists") {
-      return refuse(409, "EMAIL_EXISTS", "An account with this email already exists");
+    if (error instanceof APIError) {
+      const code = (error.body as { code?: string } | undefined)?.code ?? "";
+      if (code.includes("ALREADY_EXISTS")) {
+        return refuse(409, "EMAIL_EXISTS", "An account with this email already exists");
+      }
+      if (code.includes("PASSWORD")) return refuse(400, "WEAK_PASSWORD", "Password must be at least 6 characters");
+      if (code.includes("EMAIL")) return refuse(400, "INVALID_EMAIL", "Invalid email address");
     }
-    if (code === "auth/invalid-email") return refuse(400, "INVALID_EMAIL", "Invalid email address");
-    if (code === "auth/invalid-password") {
-      return refuse(400, "WEAK_PASSWORD", "Password must be at least 6 characters");
-    }
-    // The code and message only: a firebase-admin error carries the request it
-    // made, Authorization header included (docs/open-items.md).
-    console.error(`[signup] createUser failed: ${code ?? "no code"} ${(error as Error).message}`);
+    console.error(`[signup] sign-up failed: ${(error as Error).message}`);
     return refuse(500, "SIGNUP_FAILED", "We couldn't create your account. Please try again.");
   }
 
   try {
     await createCustomerProfile(uid, email);
   } catch (error) {
-    // No half-made account: take the login back out, so a second try starts
-    // clean rather than finding an email that "already exists" with no profile.
+    // No half-made account: take the login back out (its session goes with
+    // it), so a second try starts clean rather than finding an email that
+    // "already exists" with no profile.
     console.error(`[signup] profile for ${uid} failed, removing the login: ${(error as Error).message}`);
-    await adminAuth.deleteUser(uid).catch((deleteError: Error) =>
-      // Rare, and repaired anyway: verifyAuthToken makes the missing profile
-      // the first time this login is used.
-      console.error(`[signup] could not remove ${uid}: ${deleteError.message}`)
-    );
+    await db()
+      .delete(authUser)
+      .where(eq(authUser.id, uid))
+      .catch((deleteError: Error) =>
+        // Rare, and repaired anyway: lib/session.ts makes the missing profile
+        // the first time this login is used.
+        console.error(`[signup] could not remove ${uid}: ${deleteError.message}`)
+      );
     return refuse(500, "SIGNUP_FAILED", "We couldn't create your account. Please try again.");
   }
 
-  // The claims were set above, so the ID token this signs into carries them.
-  try {
-    const token = await adminAuth.createCustomToken(uid);
-    return NextResponse.json({ success: true, data: { token } });
-  } catch (error) {
-    // The account is whole; only the shortcut into it failed. The form's
-    // retry gets EMAIL_EXISTS and signs in with the password instead.
-    console.error(`[signup] token for ${uid} failed: ${(error as Error).message}`);
-    return refuse(503, "TOKEN_FAILED", "Your account was created. Please sign in.");
-  }
+  return NextResponse.json({ success: true, data: { role: "customer" } });
 }

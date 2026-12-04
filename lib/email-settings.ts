@@ -12,10 +12,10 @@
  */
 
 import { cache } from "react";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { emailConfig } from "@/lib/db-schema";
 import type { EmailSettings } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
 
 const EMAIL_SETTINGS_DOC = "settings";
 
@@ -32,12 +32,6 @@ function envFallbackAddress(): string | null {
   return value || null;
 }
 
-function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  return null;
-}
-
 export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
   const fallback = envFallbackAddress();
   const defaults: EmailSettings = {
@@ -48,14 +42,18 @@ export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
   };
 
   try {
-    const doc = await adminDb
-      .collection(COLLECTIONS.EMAIL_CONFIG)
-      .doc(EMAIL_SETTINGS_DOC)
-      .get();
+    const [data] = await db()
+      .select({
+        alertRecipients: emailConfig.alertRecipients,
+        supportEmail: emailConfig.supportEmail,
+        dailySendLimit: emailConfig.dailySendLimit,
+        updatedAt: emailConfig.updatedAt,
+      })
+      .from(emailConfig)
+      .where(eq(emailConfig.id, EMAIL_SETTINGS_DOC));
 
-    if (!doc.exists) return defaults;
+    if (!data) return defaults;
 
-    const data = doc.data() ?? {};
     const stored = Array.isArray(data.alertRecipients)
       ? data.alertRecipients
           .filter((v: unknown): v is string => typeof v === "string")
@@ -76,7 +74,7 @@ export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
         typeof data.dailySendLimit === "number" && Number.isInteger(data.dailySendLimit) && data.dailySendLimit > 0
           ? data.dailySendLimit
           : null,
-      updatedAt: toDate(data.updatedAt),
+      updatedAt: data.updatedAt,
     };
   } catch (error) {
     console.error("Failed to read email settings, using fallback:", error);
@@ -87,7 +85,14 @@ export const getEmailSettings = cache(async (): Promise<EmailSettings> => {
 export async function setEmailSettings(
   updates: Partial<Pick<EmailSettings, "alertRecipients" | "supportEmail" | "dailySendLimit">>
 ): Promise<void> {
-  const payload: Record<string, unknown> = { updatedAt: new Date() };
+  const payload: {
+    updatedAt: Date;
+    alertRecipients?: string[];
+    supportEmail?: string;
+    dailySendLimit?: number | null;
+  } = {
+    updatedAt: new Date(),
+  };
 
   if (updates.alertRecipients) {
     // De-duplicated and normalised here rather than at send time, so the
@@ -101,8 +106,9 @@ export async function setEmailSettings(
     payload.supportEmail = updates.supportEmail.trim().toLowerCase();
   }
 
-  await adminDb
-    .collection(COLLECTIONS.EMAIL_CONFIG)
-    .doc(EMAIL_SETTINGS_DOC)
-    .set(payload, { merge: true });
+  // Only the fields given change, as the Firestore merge did.
+  await db()
+    .insert(emailConfig)
+    .values({ id: EMAIL_SETTINGS_DOC, ...payload })
+    .onConflictDoUpdate({ target: emailConfig.id, set: payload });
 }

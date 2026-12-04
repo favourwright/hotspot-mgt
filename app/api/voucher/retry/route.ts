@@ -1,7 +1,11 @@
 import { routerLogin } from "@/lib/router-credentials";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { adminDb } from "@/lib/firebase-admin";
+import { and, eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { vouchers } from "@/lib/db-schema";
+import { readRouterRow, readVoucherFields } from "@/lib/fleet-rows";
+import { getTenantLocation, getTenantPlan } from "@/lib/firestore-helpers";
 import {
   createHotspotUser,
   findHotspotUser,
@@ -13,9 +17,7 @@ import {
   routerExpiryComment,
 } from "@/lib/hotspot-users";
 import { recreateVerdict } from "@/lib/voucher-recreate";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { verifyOwnerWithTenant, handleAuthError } from "@/lib/auth-helpers";
-import { FieldValue } from "firebase-admin/firestore";
 import { notifyVoucherActivated } from "@/lib/notifications";
 import { emitVoucherEvents } from "@/lib/webhooks";
 import { invalidateTenantStats } from "@/lib/stats-invalidate";
@@ -43,19 +45,7 @@ export async function POST(request: NextRequest) {
     const { voucherId } = validation.data;
 
     // Fetch voucher
-    const voucherDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .doc(voucherId)
-      .get();
-
-    if (!voucherDoc.exists) {
-      return NextResponse.json(
-        { success: false, error: "Voucher not found" },
-        { status: 404 }
-      );
-    }
-
-    const voucher = voucherDoc.data();
+    const voucher = await readVoucherFields(tenantId, voucherId);
 
     if (!voucher) {
       return NextResponse.json(
@@ -82,21 +72,16 @@ export async function POST(request: NextRequest) {
     }
 
     // Fetch location
-    const locationDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .doc(voucher.locationId)
-      .get();
+    const location = await getTenantLocation(tenantId, voucher.locationId);
 
-    if (!locationDoc.exists) {
+    if (!location) {
       return NextResponse.json(
         { success: false, error: "Location not found" },
         { status: 404 }
       );
     }
 
-    const location = locationDoc.data();
-
-    if (!location?.active) {
+    if (!location.active) {
       return NextResponse.json(
         { success: false, error: "Location is not active" },
         { status: 400 }
@@ -104,19 +89,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Fetch router credentials via location's routerId
-    const routerDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(location.routerId)
-      .get();
+    const routerData = await readRouterRow(tenantId, location.routerId);
 
-    if (!routerDoc.exists) {
+    if (!routerData) {
       return NextResponse.json(
         { success: false, error: "Router not found" },
         { status: 404 }
       );
     }
-
-    const routerData = routerDoc.data()!;
 
     // Verify router is active
     if (!routerData.active) {
@@ -127,19 +107,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Fetch plan
-    const planDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.plans(tenantId))
-      .doc(voucher.planId)
-      .get();
+    const plan = await getTenantPlan(tenantId, voucher.planId);
 
-    if (!planDoc.exists) {
+    if (!plan) {
       return NextResponse.json(
         { success: false, error: "Plan not found" },
         { status: 404 }
       );
     }
-
-    const plan = planDoc.data();
 
     // Attempt to create hotspot user on MikroTik with EXISTING credentials
     const routerConfig = {
@@ -277,35 +252,31 @@ export async function POST(request: NextRequest) {
 
     if (mikrotikResult.success) {
       // Success - update voucher to active
-      await adminDb
-        .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-        .doc(voucherId)
-        .update({
+      await db()
+        .update(vouchers)
+        .set({
           status: "active",
-          retryCount: FieldValue.increment(1),
-          lastRetryAt: FieldValue.serverTimestamp(),
-          failureReason: FieldValue.delete(),
+          retryCount: sql`${vouchers.retryCount} + 1`,
+          lastRetryAt: new Date(),
+          failureReason: null,
           // Cleared, or the reconciliation view goes on treating this login
           // as one the reaper removed on purpose and hides the very row the
           // owner just fixed (lib/hotspot-users.ts skips a reaped voucher).
-          routerUserReapedAt: FieldValue.delete(),
-          routerUserRemovedBy: FieldValue.delete(),
-          routerUserMissingSince: FieldValue.delete(),
-        });
+          routerUserReapedAt: null,
+          routerUserRemovedBy: null,
+          routerUserMissingSince: null,
+        })
+        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, voucherId)));
 
       // A renewal that lands on the retry still has to close out the
       // voucher it replaced, which the first attempt never got to. Without
       // this the old document stays "active" and the expiry cron emails the
       // customer about an end date that no longer applies.
       if (isRenewal && voucher.renewalOf) {
-        await adminDb
-          .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-          .doc(voucher.renewalOf)
-          .update({
-            status: "superseded",
-            supersededAt: FieldValue.serverTimestamp(),
-            supersededBy: voucherId,
-          });
+        await db()
+          .update(vouchers)
+          .set({ status: "superseded", supersededAt: new Date(), supersededBy: voucherId })
+          .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, voucher.renewalOf)));
       }
 
       // Delivers the credentials that could not reach the customer the first
@@ -356,14 +327,14 @@ export async function POST(request: NextRequest) {
       // not work would describe the sale as broken when what failed was the
       // repair; the error goes back to the caller either way.
       if (!wasLive) {
-        await adminDb
-          .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-          .doc(voucherId)
-          .update({
+        await db()
+          .update(vouchers)
+          .set({
             failureReason: mikrotikResult.error || "Unknown error",
-            retryCount: FieldValue.increment(1),
-            lastRetryAt: FieldValue.serverTimestamp(),
-          });
+            retryCount: sql`${vouchers.retryCount} + 1`,
+            lastRetryAt: new Date(),
+          })
+          .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, voucherId)));
       }
 
       return NextResponse.json(

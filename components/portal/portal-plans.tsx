@@ -68,16 +68,14 @@ interface PortalPlansProps {
  * of the internet they are trying to buy.
  *
  * That assumption does not hold for this app. Registration is plain
- * email and password with no verification step and no OAuth popup, so it
- * only ever talks to Firebase, and `*.googleapis.com` is already in the
- * walled garden every install writes (lib/hotspot-portal.ts). A visitor with
- * no data really can create an account from this page.
+ * email and password with no verification step and no OAuth popup, and it
+ * only talks to this app, which the walled garden every install writes
+ * already allows (lib/hotspot-portal.ts). A visitor with no data really can
+ * create an account from this page.
  *
  * They are sent to `/auth` on this same host, carrying the current URL in
  * `?next=`, so the router session in the query string (`mac`,
- * `link-login-only`, `link-orig`) survives the round trip. Same origin
- * matters: Firebase persists auth per-origin, so signing in on the apex and
- * returning here would leave them signed out again.
+ * `link-login-only`, `link-orig`) survives the round trip.
  */
 export function PortalPlans({
   plans,

@@ -6,9 +6,7 @@ import { safeRedirect } from "@/lib/safe-redirect";
 import { useErrorState } from "@/components/system/use-error-state";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { signInWithCustomToken, signInWithEmailAndPassword } from "@firebase/auth";
-import { auth } from "@/lib/firebase";
-import { beginSignIn, establishSession } from "@/lib/session-client";
+import { refreshSession, signIn } from "@/lib/session-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,7 +17,7 @@ interface RegisterFormProps {
 }
 
 type SignupAnswer =
-  | { ok: true; token: string }
+  | { ok: true }
   | { ok: false; code: string; error: string };
 
 /** Waits between tries when the answer is lost or the server has a bad moment. */
@@ -41,11 +39,10 @@ async function requestSignup(email: string, password: string): Promise<SignupAns
         body: JSON.stringify({ email, password }),
       });
       const body = await response.json().catch(() => null);
-      if (body?.success && typeof body.data?.token === "string") {
-        return { ok: true, token: body.data.token };
-      }
-      // A clear refusal (4xx), or the account made with no token: no retry.
-      if (response.status < 500 || body?.code === "TOKEN_FAILED") {
+      // The session cookie came with this answer: the browser is signed in.
+      if (body?.success) return { ok: true };
+      // A clear refusal (4xx): no retry.
+      if (response.status < 500) {
         return {
           ok: false,
           code: body?.code ?? "UNKNOWN",
@@ -92,63 +89,31 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
 
     setLoading(true);
 
-    if (!auth) {
-      setError("Authentication not initialized");
-      setLoading(false);
-      return;
-    }
-
-    // Held until the cookie exists: the auth listener fires the instant
-    // Firebase creates the account, and a browser that is signed in with no
-    // session yet is the one case that must not be read as a dead session.
-    const signUpDone = beginSignIn();
-
     try {
-      // The server makes the login, the profile and the claims in one
+      // The server makes the login, the profile and the session in one
       // request (app/api/auth/signup/route.ts), so there is no moment where
-      // this browser is signed in to an account with no profile. Doing it
-      // here in two steps is what left five gex buyers unable to buy on
-      // 2026-11-29: Firebase made the login and the second call never
-      // arrived.
+      // this browser is signed in to an account with no profile. Doing it in
+      // two steps is what left five gex buyers unable to buy on 2026-11-29.
       const signup = await requestSignup(email, password);
 
-      let user;
       let userRole: string = "customer";
+      let tenantSlug: string | null = null;
       if (signup.ok) {
-        user = (await signInWithCustomToken(auth, signup.token)).user;
-      } else if (signup.code === "EMAIL_EXISTS" || signup.code === "TOKEN_FAILED") {
+        await refreshSession();
+      } else if (signup.code === "EMAIL_EXISTS") {
         // Usually our own earlier try, whose answer was lost on the way back,
         // so the password is the one just typed. Signing in with it is the
         // honest test: a wrong password means somebody else's address.
         try {
-          user = (await signInWithEmailAndPassword(auth, email, password)).user;
+          const account = await signIn(email, password);
+          userRole = account.role;
+          tenantSlug = account.tenantSlug;
         } catch {
           throw new Error("An account with this email already exists");
         }
-        // The sign-in path: re-syncs claims and resolves the role this
-        // account really has, exactly as the login form does.
-        const resolved = await fetch("/api/auth/register", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${await user.getIdToken()}`,
-          },
-          body: JSON.stringify({ uid: user.uid }),
-        })
-          .then((response) => response.json())
-          .catch(() => null);
-        userRole = resolved?.data?.role || "customer";
       } else {
         throw new Error(signup.error);
       }
-
-      // Fresh, so the cookie below is minted from a token that carries the
-      // claims the server just set.
-      const freshToken = await user.getIdToken(true);
-
-      // Mint the server-readable session cookie so admin/superadmin pages
-      // can verify this account server-side, not just in client state.
-      await establishSession(freshToken);
 
       // Deliberately not awaited, and deliberately allowed to fail silently.
       //
@@ -158,10 +123,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
       // inbox at all. Waiting on - or failing over - an email they cannot
       // read would end a purchase for no gain. The notice on their account
       // pages picks it up later, once they are online.
-      fetch("/api/auth/send-verification", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${freshToken}` },
-      }).catch((error) =>
+      fetch("/api/auth/send-verification", { method: "POST" }).catch((error) =>
         console.error("Verification email could not be queued:", error)
       );
 
@@ -187,7 +149,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
         } else if (userRole === "owner") {
           // Only reachable when an existing owner account re-registers --
           // a fresh sign-up has no tenant yet and falls through to `/`.
-          const slug = await resolveOwnerTenantSlug();
+          const slug = tenantSlug ?? (await resolveOwnerTenantSlug());
           if (slug) {
             pushTenantUrl(router, slug, "/admin");
           } else {
@@ -200,19 +162,8 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
       }
     } catch (err: unknown) {
       console.error("Registration error:", err);
-      // Firebase auth errors carry a string `code`; anything else has none.
-      const code = (err as { code?: unknown } | null)?.code;
-      if (code === "auth/email-already-in-use") {
-        setError("An account with this email already exists");
-      } else if (code === "auth/invalid-email") {
-        setError("Invalid email address");
-      } else {
-        setError(
-          err instanceof Error && err.message ? err.message : "Failed to register. Please try again."
-        );
-      }
+      setError(err instanceof Error && err.message ? err.message : "Failed to register. Please try again.");
     } finally {
-      signUpDone();
       setLoading(false);
     }
   };

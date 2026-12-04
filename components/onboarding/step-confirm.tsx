@@ -61,13 +61,11 @@ export function Step4Confirm({
     setError(null);
 
     try {
-      const token = await user?.getIdToken();
 
       const response = await fetch("/api/onboarding/create-tenant", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           businessName: state.businessName,
@@ -108,12 +106,10 @@ export function Step4Confirm({
     setCheckingCoupon(true);
     setCouponError(null);
     try {
-      const token = await user?.getIdToken();
       const response = await fetch("/api/onboarding/validate-coupon", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ code: couponInput, planId: state.planId }),
       });
@@ -160,10 +156,9 @@ export function Step4Confirm({
     setPreparingPayment(true);
     setError(null);
     try {
-      const token = await user.getIdToken();
       const response = await fetch("/api/onboarding/payment", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planId: state.planId, slug: state.slug, couponCode: appliedCoupon?.code ?? null }),
       });
       const result = await response.json();

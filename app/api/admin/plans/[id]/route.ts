@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { invalidateTenantPlans } from "@/lib/plans-cache";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { plans } from "@/lib/db-schema";
+import { planResponse } from "@/lib/fleet-rows";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { z } from "zod";
@@ -45,42 +47,26 @@ export async function PATCH(
 
     const updateData = validationResult.data;
 
-    // Check if plan exists
-    const planRef = adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).doc(planId);
-    const planDoc = await planRef.get();
+    // A key Zod left out is dropped rather than written as undefined.
+    const sanitised = Object.fromEntries(
+      Object.entries(updateData).filter(([, value]) => value !== undefined)
+    );
 
-    if (!planDoc.exists) {
+    const [row] = await db()
+      .update(plans)
+      .set({ ...sanitised, updatedAt: new Date() })
+      .where(and(eq(plans.tenantId, tenantId), eq(plans.id, planId)))
+      .returning();
+
+    if (!row) {
       return NextResponse.json(
         { success: false, error: "Plan not found" },
         { status: 404 }
       );
     }
-
-    // Update plan document
-    // `update()` rejects an undefined value, so a key Zod left out must be
-    // dropped rather than spread through as undefined.
-    const sanitised = Object.fromEntries(
-      Object.entries(updateData).filter(([, value]) => value !== undefined)
-    );
-
-    await planRef.update({
-      ...sanitised,
-      updatedAt: new Date(),
-    });
     invalidateTenantPlans(tenantId);
 
-    const updatedDoc = await planRef.get();
-    const data = updatedDoc.data();
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        id: planRef.id,
-        ...data,
-        createdAt: data?.createdAt?.toDate?.()?.toISOString(),
-        updatedAt: data?.updatedAt?.toDate?.()?.toISOString(),
-      },
-    });
+    return NextResponse.json({ success: true, data: planResponse(row) });
   } catch (error) {
     console.error("PATCH plan error:", error);
     const { message, status } = handleAuthError(error);
@@ -102,17 +88,17 @@ export async function DELETE(
 
     const { id: planId } = await params;
 
-    const planRef = adminDb.collection(TENANT_COLLECTIONS.plans(tenantId)).doc(planId);
-    const planDoc = await planRef.get();
+    const deleted = await db()
+      .delete(plans)
+      .where(and(eq(plans.tenantId, tenantId), eq(plans.id, planId)))
+      .returning({ id: plans.id });
 
-    if (!planDoc.exists) {
+    if (deleted.length === 0) {
       return NextResponse.json(
         { success: false, error: "Plan not found" },
         { status: 404 }
       );
     }
-
-    await planRef.delete();
     invalidateTenantPlans(tenantId);
 
     return NextResponse.json({

@@ -20,10 +20,12 @@
  * as a voucher sale's is (`holdForReview`), so that "we've been alerted" is true. For
  * now a person can only refund it from there.
  */
+import { readAddon } from "@/lib/addon-row";
 import { randomBytes } from "crypto";
-import type { DocumentReference } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq, gte } from "drizzle-orm";
+import { db, type Tx } from "@/lib/db";
+import { billingCharges, entitlements, paymentReviews, platformRevenue } from "@/lib/db-schema";
+import { lockTenantFields, readTenantFields, setTenantFields } from "@/lib/tenant-row";
 import { signupPaymentReturnUrl, startKnomadPayCharge, tenantPaymentReturnUrl, verifyKnomadPayCharge } from "@/lib/knomad-pay";
 import type { PaymentStanding } from "@/lib/payment-standing";
 import { getPlatformConfig } from "@/lib/platform-config";
@@ -38,7 +40,6 @@ import {
   notifyPurchaseReceived,
 } from "@/lib/notifications";
 import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
-import { paymentDocId } from "@/lib/voucher-fulfilment";
 import { formatDay, formatNaira } from "@/lib/utils";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { afterPlanChange, refreshTenantCache, writePlanChange } from "@/lib/plan-change-apply";
@@ -93,7 +94,22 @@ export interface BillingCharge {
   appliedAt: Date | null;
 }
 
-const charges = () => adminDb.collection(COLLECTIONS.BILLING_CHARGES);
+type ChargeRow = typeof billingCharges.$inferSelect;
+
+const theCharge = (reference: string) => eq(billingCharges.reference, reference);
+
+/** The charge, locked until the transaction ends. */
+async function lockCharge(tx: Tx, reference: string): Promise<ChargeRow | undefined> {
+  const [row] = await tx.select().from(billingCharges).where(theCharge(reference)).for("update");
+  return row;
+}
+
+async function writeChargeRevenue(tx: Tx, charge: BillingCharge, tenantId: string, paidAt: Date): Promise<void> {
+  await tx
+    .insert(platformRevenue)
+    .values({ id: revenueEntryId("charge", charge.reference), ...chargeRevenue({ ...charge, tenantId, paidAt }) })
+    .onConflictDoNothing();
+}
 
 /**
  * Tells the platform a tenant's payment was applied. Only the call that applied
@@ -115,53 +131,35 @@ function tellPlatform(charge: BillingCharge, tenantId: string, item: string, det
  * transaction or batch that flips it to `applied`, so a charge is never
  * applied without its entry or the reverse (lib/platform-revenue.ts).
  */
-function writeChargeRevenue(
-  w: FirebaseFirestore.Transaction | FirebaseFirestore.WriteBatch,
-  charge: BillingCharge,
-  tenantId: string,
-  paidAt: Date
-) {
-  const ref = adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).doc(revenueEntryId("charge", charge.reference));
-  const entry = chargeRevenue({ ...charge, tenantId, paidAt });
-  // Both writers' `set` share this signature; the union does not narrow.
-  (w as FirebaseFirestore.WriteBatch).set(ref, entry);
-}
 
-function toDate(value: unknown): Date | null {
-  if (value instanceof Date) return value;
-  if (value && typeof (value as { toDate?: unknown }).toDate === "function") {
-    return (value as { toDate: () => Date }).toDate();
-  }
-  return null;
-}
 
-function fromStored(data: FirebaseFirestore.DocumentData): BillingCharge {
+function fromStored(row: ChargeRow): BillingCharge {
   return {
-    reference: data.reference,
-    kind: data.kind,
-    tenantId: data.tenantId ?? null,
-    uid: data.uid,
-    email: data.email,
-    planId: data.planId ?? null,
-    fromPlanId: data.fromPlanId ?? null,
-    quotedPaidThrough: toDate(data.quotedPaidThrough),
-    addonKey: data.addonKey ?? null,
-    credits: typeof data.credits === "number" ? data.credits : null,
-    priceKobo: data.priceKobo,
-    feeKobo: data.feeKobo,
-    amountKobo: data.amountKobo,
-    couponCode: data.couponCode ?? null,
-    status: data.status,
-    periodFrom: toDate(data.periodFrom),
-    periodTo: toDate(data.periodTo),
-    createdAt: toDate(data.createdAt) ?? new Date(0),
-    appliedAt: toDate(data.appliedAt),
+    reference: row.reference,
+    kind: row.kind as BillingChargeKind,
+    tenantId: row.tenantId,
+    uid: row.uid,
+    email: row.email,
+    planId: row.planId,
+    fromPlanId: row.fromPlanId,
+    quotedPaidThrough: row.quotedPaidThrough,
+    addonKey: row.addonKey,
+    credits: row.credits,
+    priceKobo: row.priceKobo,
+    feeKobo: row.feeKobo,
+    amountKobo: row.amountKobo,
+    couponCode: row.couponCode,
+    status: row.status as BillingCharge["status"],
+    periodFrom: row.periodFrom,
+    periodTo: row.periodTo,
+    createdAt: row.createdAt,
+    appliedAt: row.appliedAt,
   };
 }
 
 export async function getBillingCharge(reference: string): Promise<BillingCharge | null> {
-  const doc = await charges().doc(reference).get();
-  return doc.exists ? fromStored(doc.data()!) : null;
+  const [row] = await db().select().from(billingCharges).where(theCharge(reference));
+  return row ? fromStored(row) : null;
 }
 
 /** The processing fee passed on for a price, under the platform's current setting. */
@@ -203,13 +201,13 @@ export async function startBillingCharge(input: {
   // Back to where the payer left from: their tenant's subdomain, or signup.
   let callbackUrl: string;
   if (input.tenantId) {
-    const slug = (await adminDb.collection(COLLECTIONS.TENANTS).doc(input.tenantId).get()).data()?.slug;
+    const slug = (await readTenantFields(input.tenantId))?.slug;
     if (typeof slug !== "string") return { ok: false, status: 404, error: "Tenant not found" };
     callbackUrl = tenantPaymentReturnUrl(slug, reference, "billing");
   } else {
     callbackUrl = signupPaymentReturnUrl(reference);
   }
-  await charges().doc(reference).create({
+  await db().insert(billingCharges).values({
     reference,
     kind: input.kind,
     tenantId: input.tenantId,
@@ -330,8 +328,6 @@ async function holdForReview(
   hold: Hold
 ): Promise<ConfirmResult> {
   console.error(`[billing] ${charge.reference} paid but not applied: ${hold.kind} (${hold.detail})`);
-  const chargeRef = charges().doc(charge.reference);
-  const reviewRef = adminDb.collection(COLLECTIONS.PAYMENT_REVIEWS).doc(paymentDocId(charge.reference));
   const review = {
     purpose: "billing",
     reference: charge.reference,
@@ -351,12 +347,17 @@ async function holdForReview(
     credits: charge.credits,
   };
 
-  const recorded = await adminDb.runTransaction(async (tx) => {
-    const [current, existing] = await Promise.all([tx.get(chargeRef), tx.get(reviewRef)]);
-    if (current.data()?.status === "pending") tx.update(chargeRef, { status: "held" });
-    if (existing.exists) return false;
-    tx.create(reviewRef, { ...review, createdAt: new Date(), resolvedAt: null, resolution: null });
-    return true;
+  const recorded = await db().transaction(async (tx) => {
+    await tx
+      .update(billingCharges)
+      .set({ status: "held" })
+      .where(and(theCharge(charge.reference), eq(billingCharges.status, "pending")));
+    const made = await tx
+      .insert(paymentReviews)
+      .values({ ...review, createdAt: new Date(), resolvedAt: null, resolution: null })
+      .onConflictDoNothing()
+      .returning({ reference: paymentReviews.reference });
+    return made.length > 0;
   });
 
   if (recorded) {
@@ -385,16 +386,14 @@ async function applyPlanCharge(charge: BillingCharge, paidAt: Date): Promise<Con
   // Free time is not paid for twice: a whole-fee waiver's days come first.
   const freeUntil =
     billing.waiver && billing.discountKobo >= billing.planMonthlyFee ? billing.waiver.endsAt : null;
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  const chargeRef = charges().doc(charge.reference);
 
-  const { applied, slug, didApply } = await adminDb.runTransaction(async (tx) => {
-    const [current, tenantDoc] = await Promise.all([tx.get(chargeRef), tx.get(tenantRef)]);
-    const tenant = tenantDoc.data();
+  const { applied, slug, didApply } = await db().transaction(async (tx) => {
+    const current = await lockCharge(tx, charge.reference);
+    const tenant = await lockTenantFields(tx, tenantId);
     if (!tenant) throw new Error(`tenant ${tenantId} not found`);
     const slug = tenant.slug as string;
-    if (current.data()?.status === "applied") return { applied: fromStored(current.data()!), slug, didApply: false };
-    const periodFrom = latest(paidAt, toDate(tenant.nextBillingDate), freeUntil);
+    if (current?.status === "applied") return { applied: fromStored(current), slug, didApply: false };
+    const periodFrom = latest(paidAt, ((tenant.nextBillingDate as Date | undefined) ?? null), freeUntil);
     const periodTo = new Date(periodFrom.getTime() + PLAN_INTERVAL_MS);
     const now = new Date();
     // A move to a cheaper plan booked for when the paid time ran out now waits
@@ -405,11 +404,14 @@ async function applyPlanCharge(charge: BillingCharge, paidAt: Date): Promise<Con
     const booked = parseScheduledPlanChange(tenant.scheduledPlanChange);
     const moveBooking =
       booked && booked.effectiveAt.getTime() < periodTo.getTime()
-        ? { "scheduledPlanChange.effectiveAt": periodTo }
+        ? { scheduledPlanChange: { ...tenant.scheduledPlanChange, effectiveAt: periodTo } }
         : {};
-    tx.update(tenantRef, { nextBillingDate: periodTo, updatedAt: now, ...moveBooking });
-    tx.update(chargeRef, { status: "applied", periodFrom, periodTo, appliedAt: now });
-    writeChargeRevenue(tx, charge, tenantId, paidAt);
+    await setTenantFields(tx, tenantId, { nextBillingDate: periodTo, updatedAt: now, ...moveBooking });
+    await tx
+      .update(billingCharges)
+      .set({ status: "applied", periodFrom, periodTo, appliedAt: now })
+      .where(theCharge(charge.reference));
+    await writeChargeRevenue(tx, charge, tenantId, paidAt);
     return { applied: { ...charge, status: "applied" as const, periodFrom, periodTo, appliedAt: now }, slug, didApply: true };
   });
 
@@ -448,15 +450,13 @@ async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promi
   if (!plan) {
     return { state: "hold", kind: "billing_plan_changed", detail: `Plan ${charge.planId ?? "(none)"} no longer exists` };
   }
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  const chargeRef = charges().doc(charge.reference);
 
-  const outcome = await adminDb.runTransaction(async (tx) => {
-    const [current, tenantDoc] = await Promise.all([tx.get(chargeRef), tx.get(tenantRef)]);
-    const tenant = tenantDoc.data();
+  const outcome = await db().transaction(async (tx) => {
+    const current = await lockCharge(tx, charge.reference);
+    const tenant = await lockTenantFields(tx, tenantId);
     if (!tenant) return { ok: false as const, hold: `Tenant ${tenantId} not found` };
-    if (current.data()?.status === "applied") {
-      return { ok: true as const, applied: fromStored(current.data()!), slug: tenant.slug as string, paidThrough: null, didApply: false };
+    if (current?.status === "applied") {
+      return { ok: true as const, applied: fromStored(current), slug: tenant.slug as string, paidThrough: null, didApply: false };
     }
     if (tenant.planId !== charge.fromPlanId) {
       return {
@@ -466,7 +466,7 @@ async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promi
     }
     // The paid time it was priced for has changed, a renewal most likely:
     // the top-up no longer covers it, so a person decides, as for a plan change.
-    const paidThroughNow = toDate(tenant.nextBillingDate)?.getTime() ?? null;
+    const paidThroughNow = ((tenant.nextBillingDate as Date | undefined) ?? null)?.getTime() ?? null;
     const quoted = charge.quotedPaidThrough?.getTime() ?? null;
     if (quoted !== null && paidThroughNow !== quoted) {
       return {
@@ -478,8 +478,8 @@ async function applyPlanChangeCharge(charge: BillingCharge, paidAt: Date): Promi
     }
     const now = new Date();
     const { paidThrough } = await writePlanChange(tx, { tenantId, tenant, plan, now, by: charge.uid });
-    tx.update(chargeRef, { status: "applied", appliedAt: now });
-    writeChargeRevenue(tx, charge, tenantId, paidAt);
+    await tx.update(billingCharges).set({ status: "applied", appliedAt: now }).where(theCharge(charge.reference));
+    await writeChargeRevenue(tx, charge, tenantId, paidAt);
     return {
       ok: true as const,
       applied: { ...charge, status: "applied" as const, appliedAt: now },
@@ -529,16 +529,15 @@ async function applyCreditsCharge(charge: BillingCharge, paidAt: Date): Promise<
   const tenantId = charge.tenantId!;
   const credits = charge.credits;
   if (!credits || credits <= 0) return { state: "hold", kind: "billing_credits_missing", detail: "The record names no credits" };
-  const chargeRef = charges().doc(charge.reference);
 
-  const { applied, balance } = await adminDb.runTransaction(async (tx) => {
-    const current = await tx.get(chargeRef);
-    if (current.data()?.status === "applied") return { applied: fromStored(current.data()!), balance: null };
+  const { applied, balance } = await db().transaction(async (tx) => {
+    const current = await lockCharge(tx, charge.reference);
+    if (current?.status === "applied") return { applied: fromStored(current), balance: null };
     // Reads the balance, then writes it: before any write of ours.
     const balance = await addPurchasedCredits(tx, { tenantId, credits, reference: charge.reference, email: charge.email });
     const now = new Date();
-    tx.update(chargeRef, { status: "applied", appliedAt: now });
-    writeChargeRevenue(tx, charge, tenantId, paidAt);
+    await tx.update(billingCharges).set({ status: "applied", appliedAt: now }).where(theCharge(charge.reference));
+    await writeChargeRevenue(tx, charge, tenantId, paidAt);
     return { applied: { ...charge, status: "applied" as const, appliedAt: now }, balance };
   });
 
@@ -560,31 +559,36 @@ async function applyCreditsCharge(charge: BillingCharge, paidAt: Date): Promise<
 async function applyAddonCharge(charge: BillingCharge, paidAt: Date): Promise<ConfirmResult | Hold> {
   const tenantId = charge.tenantId!;
   const key = charge.addonKey!;
-  const addonDoc = await adminDb.collection(COLLECTIONS.ADDONS).doc(key).get();
-  const addon = addonDoc.data();
+  const addon = await readAddon(key);
   if (!addon) return { state: "hold", kind: "billing_addon_missing", detail: `Addon ${key} not found` };
-  const entitlementRef = adminDb.collection(TENANT_COLLECTIONS.entitlements(tenantId)).doc(key);
-  const chargeRef = charges().doc(charge.reference);
   const subscription = addon.pricingModel === "subscription";
   const interval = addon.billingInterval === "yearly" ? "yearly" : "monthly";
 
-  const { applied, didApply } = await adminDb.runTransaction(async (tx) => {
-    const [current, entitlementDoc] = await Promise.all([tx.get(chargeRef), tx.get(entitlementRef)]);
-    if (current.data()?.status === "applied") return { applied: fromStored(current.data()!), didApply: false };
+  const { applied, didApply } = await db().transaction(async (tx) => {
+    const current = await lockCharge(tx, charge.reference);
+    if (current?.status === "applied") return { applied: fromStored(current), didApply: false };
+    const [held] = await tx
+      .select({ currentPeriodEnd: entitlements.currentPeriodEnd, grantedAt: entitlements.grantedAt })
+      .from(entitlements)
+      .where(and(eq(entitlements.tenantId, tenantId), eq(entitlements.addonKey, key)))
+      .for("update");
     const now = new Date();
-    const periodFrom = subscription ? latest(paidAt, toDate(entitlementDoc.data()?.currentPeriodEnd)) : null;
+    const periodFrom = subscription ? latest(paidAt, held?.currentPeriodEnd ?? null) : null;
     const periodTo = periodFrom ? new Date(periodFrom.getTime() + addonIntervalMs(interval)) : null;
-    writeEntitlement(tx, entitlementRef, {
+    await writeEntitlement(tx, tenantId, {
       key,
       pricingModel: addon.pricingModel,
       amountPaid: charge.amountKobo,
       reference: charge.reference,
       currentPeriodEnd: periodTo,
-      grantedAt: toDate(entitlementDoc.data()?.grantedAt) ?? now,
+      grantedAt: held?.grantedAt ?? now,
       now,
     });
-    tx.update(chargeRef, { status: "applied", periodFrom, periodTo, appliedAt: now });
-    writeChargeRevenue(tx, charge, tenantId, paidAt);
+    await tx
+      .update(billingCharges)
+      .set({ status: "applied", periodFrom, periodTo, appliedAt: now })
+      .where(theCharge(charge.reference));
+    await writeChargeRevenue(tx, charge, tenantId, paidAt);
     return { applied: { ...charge, status: "applied" as const, periodFrom, periodTo, appliedAt: now }, didApply: true };
   });
 
@@ -609,9 +613,9 @@ async function applyAddonCharge(charge: BillingCharge, paidAt: Date): Promise<Co
   return { state: "applied", charge: applied };
 }
 
-function writeEntitlement(
-  tx: FirebaseFirestore.Transaction,
-  ref: DocumentReference,
+async function writeEntitlement(
+  tx: Tx,
+  tenantId: string,
   e: {
     key: string;
     pricingModel: string;
@@ -621,26 +625,23 @@ function writeEntitlement(
     grantedAt: Date;
     now: Date;
   }
-) {
-  tx.set(
-    ref,
-    {
-      addonKey: e.key,
-      source: "purchase",
-      status: "active",
-      pricingModel: e.pricingModel,
-      lastPaymentRef: e.reference,
-      amountPaid: e.amountPaid,
-      currentPeriodEnd: e.currentPeriodEnd,
-      // A payment after a lapse clears the old lapse markers, or the grace-window
-      // arithmetic would still be reading them.
-      pastDueSince: null,
-      cancelledAt: null,
-      grantedAt: e.grantedAt,
-      updatedAt: e.now,
-    },
-    { merge: true }
-  );
+): Promise<void> {
+  const values = {
+    source: "purchase",
+    status: "active",
+    pricingModel: e.pricingModel,
+    lastPaymentRef: e.reference,
+    amountPaid: e.amountPaid,
+    currentPeriodEnd: e.currentPeriodEnd,
+    pastDueSince: null,
+    cancelledAt: null,
+    grantedAt: e.grantedAt,
+    updatedAt: e.now,
+  };
+  await tx
+    .insert(entitlements)
+    .values({ tenantId, addonKey: e.key, ...values })
+    .onConflictDoUpdate({ target: [entitlements.tenantId, entitlements.addonKey], set: values });
 }
 
 /**
@@ -649,6 +650,14 @@ function writeEntitlement(
  * creates the tenant. The write is conditional on the record being as read, so two
  * signups racing with one payment cannot both create a tenant.
  */
+/** The signup payment was claimed by another request first. */
+export class SignupChargeTaken extends Error {
+  constructor() {
+    super("This payment has already been used.");
+    this.name = "SignupChargeTaken";
+  }
+}
+
 export async function prepareSignupClaim(input: {
   reference: string;
   uid: string;
@@ -658,7 +667,7 @@ export async function prepareSignupClaim(input: {
   | {
       ok: true;
       charge: BillingCharge;
-      claim: (batch: FirebaseFirestore.WriteBatch, tenantId: string, period: { from: Date; to: Date }) => void;
+      claim: (tx: Tx, tenantId: string, period: { from: Date; to: Date }) => Promise<void>;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -676,28 +685,31 @@ export async function prepareSignupClaim(input: {
   if (charge.planId !== input.planId || charge.priceKobo !== input.priceKobo) {
     return { ok: false, status: 400, error: "This payment was for a different plan or price." };
   }
-  const ref = charges().doc(charge.reference);
-  const snap = await ref.get();
   return {
     ok: true,
     charge,
-    claim: (batch, tenantId, period) => {
+    claim: async (tx, tenantId, period) => {
       const now = new Date();
-      batch.update(
-        ref,
-        { status: "applied", tenantId, periodFrom: period.from, periodTo: period.to, appliedAt: now },
-        { lastUpdateTime: snap.updateTime! }
-      );
+      // Only while still unclaimed: a second signup racing on the same
+      // payment finds it taken and its whole transaction rolls back.
+      const claimed = await tx
+        .update(billingCharges)
+        .set({ status: "applied", tenantId, periodFrom: period.from, periodTo: period.to, appliedAt: now })
+        .where(and(theCharge(charge.reference), eq(billingCharges.status, "pending")))
+        .returning({ reference: billingCharges.reference });
+      if (claimed.length === 0) throw new SignupChargeTaken();
       // When it was claimed, minutes at most after it was paid: the gateway's
       // paid time is not carried this far, and the entry needs a date.
-      writeChargeRevenue(batch, charge, tenantId, now);
+      await writeChargeRevenue(tx, charge, tenantId, now);
     },
   };
 }
 
 /** Billing charges started since `sinceMs` and not yet applied, for the reconcile cron. */
 export async function listPendingBillingCharges(sinceMs: number): Promise<BillingCharge[]> {
-  // One range filter and the status checked here: no composite index to build.
-  const snap = await charges().where("createdAt", ">=", new Date(sinceMs)).get();
-  return snap.docs.map((d) => fromStored(d.data())).filter((c) => c.status === "pending");
+  const rows = await db()
+    .select()
+    .from(billingCharges)
+    .where(and(gte(billingCharges.createdAt, new Date(sinceMs)), eq(billingCharges.status, "pending")));
+  return rows.map(fromStored);
 }

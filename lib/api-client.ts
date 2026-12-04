@@ -1,5 +1,4 @@
 import axios from "axios";
-import { auth } from "./firebase";
 import { appRootDomain, tenantSlugFromHost } from "./app-host";
 
 // Create axios instance
@@ -51,14 +50,10 @@ function currentTenantSlug(): string | null {
   return match ? match[1] : null;
 }
 
-// Request interceptor to add auth token
+// The session cookie goes with every same-origin request by itself; all this
+// adds is which tenant's pages the browser is on.
 apiClient.interceptors.request.use(
   async (config) => {
-    if (auth?.currentUser) {
-      const token = await auth.currentUser.getIdToken();
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-
     const slug = currentTenantSlug();
     if (slug) {
       config.headers[TENANT_SLUG_HEADER] = slug;

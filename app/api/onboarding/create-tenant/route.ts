@@ -1,21 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { feeWaivers, tenants, users } from "@/lib/db-schema";
+import { isUniqueViolation, newId } from "@/lib/db-rows";
+import { tenantIdForUser } from "@/lib/email-identity";
+import { writeTermsLogEntry } from "@/lib/overflow-terms";
 import { verifyAuthenticated, handleAuthError } from "@/lib/auth-helpers";
 import { isSlugAvailable } from "@/lib/firestore-helpers";
 import { CreateTenantSchema } from "@/types/schemas";
-import { COLLECTIONS } from "@/lib/firebase-collections";
-import { syncUserClaims } from "@/lib/auth-claims-admin";
 import { invalidateTenant } from "@/lib/tenant-cache";
-import { FieldValue } from "firebase-admin/firestore";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { notifyOwnerWelcome, notifyPlatformNewTenant } from "@/lib/notifications";
 import { formatNaira } from "@/lib/utils";
 import { redeemCoupon, validateCoupon } from "@/lib/coupons";
 import { signupPrice, type CouponTerms } from "@/lib/signup-price";
-import { prepareSignupClaim } from "@/lib/billing-charges";
+import { prepareSignupClaim, SignupChargeTaken } from "@/lib/billing-charges";
 import { PLAN_INTERVAL_MS } from "@/lib/billing-periods";
 import { ensureTenantPayee } from "@/lib/knomad-pay-payees";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
 import { rateLimit } from "@/lib/rate-limit";
 import { COUPON_CHECK_LIMIT } from "@/lib/coupons";
 import { getPlatformConfig } from "@/lib/platform-config";
@@ -28,10 +29,9 @@ export async function POST(request: NextRequest) {
 
     // Prevent creating multiple tenants. The role comes from the token,
     // which may predate a signup made a moment ago (a second tab, a retried
-    // request), so the user document is asked too, and the batch below
+    // request), so the user row is asked too, and the transaction below
     // reserves the uid so two requests in flight cannot both get through.
-    const userDoc = await adminDb.collection(COLLECTIONS.USERS).doc(verifiedUser.uid).get();
-    if (verifiedUser.role === "owner" || userDoc.get("tenantId")) {
+    if (verifiedUser.role === "owner" || (await tenantIdForUser(verifiedUser.uid))) {
       return NextResponse.json(
         { success: false, error: "You already have a tenant account" },
         { status: 400 }
@@ -182,43 +182,24 @@ export async function POST(request: NextRequest) {
         ? { from: discountStartsAt, to: new Date(discountStartsAt.getTime() + PLAN_INTERVAL_MS) }
         : null;
 
-    // Create tenant document in Firestore.
-    //
-    // Batched with the waiver when there is one: a tenant created with its
-    // fee waived and no waiver document would be free forever, with nothing
-    // recording why. The two have to land together or not at all.
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc();
-    const batch = adminDb.batch();
+    // The tenant, its waiver, terms log, signup charge and owner upgrade land
+    // in one transaction: a tenant created with its fee waived and no waiver
+    // row would be free forever, with nothing recording why.
+    const tenantId = newId();
 
     // Overflow terms, accepted by choosing a plan whose card offered them
     // (lib/overflow.ts): in force from now, "keep selling" by default, and
-    // logged in the same batch as the tenant. None while overflow is not
+    // logged in the same transaction as the tenant. None while overflow is not
     // offered, or on a plan with nothing to offer: a hard cap, as before.
     const signupAt = new Date();
     const signupTerms = overflowOffered((await getPlatformConfig()).overflowBilling)
       ? signupOverflowTerms(plan, signupAt)
       : null;
-    if (signupTerms) {
-      batch.create(adminDb.collection(TENANT_COLLECTIONS.billingTermsLog(tenantRef.id)).doc(), {
-        terms: signupTerms,
-        source: "signup",
-        by: verifiedUser.uid,
-        at: signupAt,
-      });
-    }
-    // Both fail the whole batch if they already exist: one tenant per
+    // UNIQUE on the slug and the owner fails the whole transaction: one tenant per
     // account, one tenant per slug, whatever arrived at the same moment.
-    // The checks above stay as the readable refusal, and cover tenants made
-    // before these reservations existed.
-    batch.create(adminDb.collection(COLLECTIONS.TENANT_OWNERS).doc(verifiedUser.uid), {
-      tenantId: tenantRef.id,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-    batch.create(adminDb.collection(COLLECTIONS.TENANT_SLUGS).doc(slug), {
-      tenantId: tenantRef.id,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-    batch.set(tenantRef, {
+    // The checks above stay as the readable refusal.
+    const tenantRow = {
+      id: tenantId,
       slug,
       businessName,
       ownerUid: verifiedUser.uid,
@@ -242,11 +223,11 @@ export async function POST(request: NextRequest) {
       wireguardPublicKey: null,
       wireguardTunnelIp: null,
       ...(signupTerms ? { overflow: signupTerms } : {}),
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+      createdAt: signupAt,
+      updatedAt: signupAt,
+    };
 
-    if (claim?.ok && paidPeriod) claim.claim(batch, tenantRef.id, paidPeriod);
+    let waiverRow: typeof feeWaivers.$inferInsert | null = null;
     if (waiverDiscount && discountEndsAt) {
       const discount = waiverDiscount;
       const startsAt = discountStartsAt;
@@ -257,9 +238,9 @@ export async function POST(request: NextRequest) {
           ? `${discount.discountValue}%`
           : formatNaira(discount.discountValue);
 
-      batch.set(
-        adminDb.collection(TENANT_COLLECTIONS.feeWaivers(tenantRef.id)).doc(),
-        {
+      waiverRow = {
+          id: newId(),
+          tenantId,
           startsAt,
           endsAt,
           source: discount.source,
@@ -277,15 +258,36 @@ export async function POST(request: NextRequest) {
           grantedBy: null,
           revokedAt: null,
           createdAt: startsAt,
-        }
-      );
+      };
     }
 
     try {
-      await batch.commit();
+      await db().transaction(async (tx) => {
+        await tx.insert(tenants).values(tenantRow);
+        if (signupTerms) {
+          await writeTermsLogEntry(tx, tenantId, {
+            terms: signupTerms,
+            source: "signup",
+            by: verifiedUser.uid,
+            at: signupAt,
+          });
+        }
+        if (claim?.ok && paidPeriod) await claim.claim(tx, tenantId, paidPeriod);
+        if (waiverRow) await tx.insert(feeWaivers).values(waiverRow);
+        // Upgrade the user to owner of it, in the same transaction.
+        const upgraded = await tx
+          .update(users)
+          .set({ role: "owner", tenantId, updatedAt: new Date() })
+          .where(eq(users.uid, verifiedUser.uid))
+          .returning({ uid: users.uid });
+        if (upgraded.length === 0) throw new Error(`user ${verifiedUser.uid} has no profile`);
+      });
     } catch (error) {
-      // 6 is ALREADY_EXISTS: a reservation above was taken first.
-      if ((error as { code?: number }).code === 6) {
+      if (error instanceof SignupChargeTaken) {
+        return NextResponse.json({ success: false, error: error.message }, { status: 409 });
+      }
+      // UNIQUE on the slug or the owner: another request got there first.
+      if (isUniqueViolation(error)) {
         return NextResponse.json(
           {
             success: false,
@@ -297,21 +299,6 @@ export async function POST(request: NextRequest) {
       throw error;
     }
 
-    // Upgrade user to owner role and set tenantId
-    await adminDb
-      .collection(COLLECTIONS.USERS)
-      .doc(verifiedUser.uid)
-      .update({
-        role: "owner",
-        tenantId: tenantRef.id,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-    // The caller must refreshSession() after this returns - the role change
-    // only reaches the server once a new token (and session cookie) carries
-    // these claims.
-    await syncUserClaims(verifiedUser.uid, "owner", tenantRef.id);
-
     // If anyone hit /{slug} before this moment, "no such tenant" is cached
     // against it. Clear that so the new portal is reachable immediately.
     invalidateTenant(slug);
@@ -322,7 +309,7 @@ export async function POST(request: NextRequest) {
     // scripts/knomad-pay-payees.mts once someone has looked.
     try {
       const payee = await ensureTenantPayee({
-        id: tenantRef.id,
+        id: tenantId,
         businessName,
         ownerEmail: verifiedUser.email,
         bankName,
@@ -331,14 +318,17 @@ export async function POST(request: NextRequest) {
         accountName,
         knomadPayeeReference: null,
       });
-      if (payee.kind !== "ready") console.warn(`[signup] no payee yet for ${slug}: ${payee.kind}`);
+      if (payee.kind !== "ready") {
+        const detail = "detail" in payee ? ` (${payee.detail})` : "";
+        console.warn(`[signup] no payee yet for ${slug}: ${payee.kind}${detail}`);
+      }
     } catch (error) {
       console.error(`[signup] payee for ${slug} failed:`, error);
     }
     // Everything above has already succeeded and been charged for - these are
     // the last thing to happen and are never allowed to fail the signup.
     await notifyOwnerWelcome({
-      tenantId: tenantRef.id,
+      tenantId: tenantId,
       ownerEmail: verifiedUser.email,
       businessName,
       slug,
@@ -364,7 +354,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: {
-        tenantId: tenantRef.id,
+        tenantId: tenantId,
         slug,
         planId: plan.id,
         paidThrough: paidPeriod?.to.toISOString() ?? null,

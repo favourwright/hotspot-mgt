@@ -1,15 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
-import { AuthError } from "@/lib/auth-helpers";
-import {
-  changeEmailLink,
-  requireRecentLogin,
-  tenantIdForUser,
-  verifyCaller,
-} from "@/lib/email-identity";
+import { AuthError, verifyAuthenticated } from "@/lib/auth-helpers";
+import { changeEmailLink, checkPassword, EmailInUse, loginById, tenantIdForUser } from "@/lib/email-identity";
 import { notifyVerifyEmail } from "@/lib/notifications";
-import { adminAuth } from "@/lib/firebase-admin";
 
 /**
  * Starts a change of the account's email address.
@@ -20,22 +14,21 @@ import { adminAuth } from "@/lib/firebase-admin";
  * confirm anything, because not controlling it is the commonest reason to be
  * on this page at all.
  *
- * Guarded by `auth_time`, not by a dialog. The Admin SDK does not enforce
- * `requires-recent-login` the way the client SDK does, so without this check
- * a stolen session could move the recovery address and then reset the
- * password to complete the takeover.
+ * Takes the account's password in the same request, checked here, not in a
+ * dialog: without it a stolen session could move the recovery address and
+ * then reset the password to complete the takeover.
  */
 
 export const dynamic = "force-dynamic";
 
 const schema = z.object({
   email: z.string().trim().toLowerCase().email("That doesn't look like a valid email address"),
+  password: z.string().min(1, "Enter your password to confirm this change.").max(128),
 });
 
 export async function POST(request: NextRequest) {
   try {
-    const caller = await verifyCaller(request.headers.get("authorization"));
-    requireRecentLogin(caller.authTime);
+    const caller = await verifyAuthenticated(request.headers.get("authorization"));
 
     const parsed = schema.safeParse(await request.json());
     if (!parsed.success) {
@@ -45,9 +38,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 401, so the dialog asks again rather than showing a dead end.
+    if (!(await checkPassword(caller.uid, parsed.data.password))) {
+      throw new AuthError("That password is not right. Please try again.", 401);
+    }
+
     const newEmail = parsed.data.email;
-    const user = await adminAuth.getUser(caller.uid);
-    const currentEmail = user.email ?? "";
+    const currentEmail = (await loginById(caller.uid))?.email ?? "";
 
     if (!currentEmail) {
       throw new AuthError("This account has no email address", 400);
@@ -62,13 +59,11 @@ export async function POST(request: NextRequest) {
 
     let link: string;
     try {
-      link = await changeEmailLink(currentEmail, newEmail);
+      link = await changeEmailLink(caller.uid, currentEmail, newEmail);
     } catch (error) {
-      // The common one is an address already on another account. Firebase
-      // phrases it as a code; the person reading it needs a sentence. Any
-      // other failure is ours, not theirs.
-      const code = (error as { code?: string })?.code ?? "";
-      if (code.includes("email-already-exists")) {
+      // The common one is an address already on another account. Any other
+      // failure is ours, not theirs.
+      if (error instanceof EmailInUse) {
         return NextResponse.json(
           {
             success: false,
@@ -88,9 +83,8 @@ export async function POST(request: NextRequest) {
     });
 
     if (!outcome.sent) {
-      // This one matters more than a failed verification resend: the change
-      // is already pending on Firebase's side and the person is about to be
-      // told to check an inbox nothing was sent to.
+      // This one matters more than a failed verification resend: the person
+      // is about to be told to check an inbox nothing was sent to.
       console.error(
         `[change-email] ${caller.uid}: not sent (${outcome.reason})`
       );

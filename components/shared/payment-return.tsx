@@ -127,7 +127,7 @@ export function PaymentReturn({
     setView({ state: "working" });
 
     if (purpose === "billing") {
-      const result = await confirmBillingPayment(user, reference, { attempts: ATTEMPTS, waitMs: WAIT_MS });
+      const result = await confirmBillingPayment(reference, { attempts: ATTEMPTS, waitMs: WAIT_MS });
       if (!result.ok) {
         setView(
           "standing" in result
@@ -160,10 +160,9 @@ export function PaymentReturn({
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
       try {
-        const token = await user.getIdToken();
         const response = await fetch("/api/payment/verify", {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             reference,
             // Only at the captive portal: what lets the router log this device in. Left

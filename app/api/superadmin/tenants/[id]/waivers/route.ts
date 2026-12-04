@@ -6,8 +6,11 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { feeWaivers } from "@/lib/db-schema";
+import { newId } from "@/lib/db-rows";
+import { readTenantRow } from "@/lib/tenant-row";
 import { verifySuperAdmin, handleAuthError } from "@/lib/auth-helpers";
 import { invalidateBillingLock } from "@/lib/billing-lock";
 import { applyFeeDiscount } from "@/lib/coupons";
@@ -57,7 +60,8 @@ export async function POST(
       );
     }
 
-    if (!(await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get()).exists) {
+    const tenantData = await readTenantRow(tenantId);
+    if (!tenantData) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
@@ -88,9 +92,6 @@ export async function POST(
     // Resolved against the tenant's current plan fee and stored, rather
     // than recomputed on every read: the plan's price can change, and this
     // has to keep answering what this tenant was actually given.
-    const tenantData = (
-      await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get()
-    ).data();
     const plan = tenantData?.planId
       ? await getBillingPlanById(tenantData.planId)
       : null;
@@ -100,9 +101,12 @@ export async function POST(
       discountValue,
     });
 
-    const ref = await adminDb
-      .collection(TENANT_COLLECTIONS.feeWaivers(tenantId))
-      .add({
+    const ref = { id: newId() };
+    await db()
+      .insert(feeWaivers)
+      .values({
+        id: ref.id,
+        tenantId,
         startsAt: now,
         endsAt: end,
         source,
@@ -144,18 +148,18 @@ export async function DELETE(
       );
     }
 
-    const ref = adminDb
-      .collection(TENANT_COLLECTIONS.feeWaivers(tenantId))
-      .doc(validation.data.waiverId);
+    const revoked = await db()
+      .update(feeWaivers)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(feeWaivers.tenantId, tenantId), eq(feeWaivers.id, validation.data.waiverId)))
+      .returning({ id: feeWaivers.id });
 
-    if (!(await ref.get()).exists) {
+    if (revoked.length === 0) {
       return NextResponse.json(
         { success: false, error: "Waiver not found" },
         { status: 404 }
       );
     }
-
-    await ref.update({ revokedAt: new Date() });
 
     // Revoking can lock a tenant immediately: `resolvePaymentDueSince`
     // counts from the revocation, so one revoked longer ago than the grace

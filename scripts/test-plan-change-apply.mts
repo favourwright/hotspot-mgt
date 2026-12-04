@@ -1,37 +1,25 @@
 /**
- * Plan changes against a real Firestore: a booked move to a cheaper plan
+ * Plan changes against a real database: a booked move to a cheaper plan
  * applied when its paid time runs out, once however many callers race to it,
  * and before the billing lock is decided; and an upgrade's top-up moving the
  * tenant when it is applied, or held when the move no longer applies. The
- * timing rules alone are in test-plan-change.mts. Runs against the emulator
- * and refuses to run anywhere else.
+ * timing rules alone are in test-plan-change.mts. Runs on PGlite
+ * (scripts/test-db.mts).
  *
  *   npm run test:plan-change-apply
  */
-import { generateKeyPairSync } from "node:crypto";
 import type { Charge, KnomadPayClient } from "@favourwright/knomad-pay-client";
+import { startTestDb } from "./test-db.mjs";
 
-if (!process.env.FIRESTORE_EMULATOR_HOST) {
-  console.error("Refusing to run: FIRESTORE_EMULATOR_HOST is not set. Use `npm run test:plan-change-apply`.");
-  process.exit(1);
-}
-
-process.env.FIREBASE_ADMIN_PROJECT_ID = "demo-plan-change";
-process.env.FIREBASE_ADMIN_CLIENT_EMAIL = "test@demo-plan-change.iam.gserviceaccount.com";
-process.env.FIREBASE_ADMIN_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
 // No email leaves a test.
 delete process.env.MAILTRAP_API_TOKEN;
 delete process.env.MAILTRAP_SENDER_EMAIL;
+await startTestDb();
 
-await fetch(
-  `http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-plan-change/databases/(default)/documents`,
-  { method: "DELETE" }
-);
-
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS } = await import("../lib/firebase-collections");
+const { eq, sql } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { billingCharges, billingPlans, billingTermsLog, paymentReviews, platformRevenue, tenants } = await import("../lib/db-schema");
+const { reviveDates } = await import("../lib/db-rows");
 const { setKnomadPayClient } = await import("../lib/knomad-pay");
 const { confirmBillingCharge } = await import("../lib/billing-charges");
 const { getPlanFeeState } = await import("../lib/fee-waivers");
@@ -52,8 +40,7 @@ const OWNER = "owner@example.com";
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date();
 const days = (n: number) => new Date(now.getTime() + n * DAY);
-const asDate = (v: unknown) =>
-  v && typeof (v as { toDate?: unknown }).toDate === "function" ? (v as { toDate(): Date }).toDate() : null;
+const asDate = (v: unknown) => (v instanceof Date ? v : typeof v === "string" ? new Date(v) : null);
 
 // Knomad Pay, as each reference stands there.
 const gateway = new Map<string, Partial<Charge>>();
@@ -90,7 +77,8 @@ const PLANS = {
   paye: { name: "Pay as you earn", monthlyFee: 0, platformFeePercent: 10 },
 };
 for (const [id, p] of Object.entries(PLANS)) {
-  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id).set({
+  await db().insert(billingPlans).values({
+    id,
     ...p,
     description: "",
     billingModel: p.monthlyFee > 0 ? "flat" : "usage",
@@ -106,14 +94,16 @@ for (const [id, p] of Object.entries(PLANS)) {
     sortOrder: 0,
     createdAt: now,
     updatedAt: now,
-  });
+  } as typeof billingPlans.$inferInsert);
 }
 
 async function makeTenant(id: string, planId: keyof typeof PLANS, extra: Record<string, unknown>) {
   const p = PLANS[planId];
-  await adminDb.collection(COLLECTIONS.TENANTS).doc(id).set({
+  await db().insert(tenants).values({
+    id,
     slug: id,
     businessName: `Business ${id}`,
+    ownerUid: `${id}-owner`,
     ownerEmail: OWNER,
     status: "active",
     planId,
@@ -125,9 +115,11 @@ async function makeTenant(id: string, planId: keyof typeof PLANS, extra: Record<
     createdAt: days(-90),
     updatedAt: now,
     ...extra,
-  });
+  } as typeof tenants.$inferInsert);
 }
-const tenant = async (id: string) => (await adminDb.collection(COLLECTIONS.TENANTS).doc(id).get()).data()!;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const tenant = async (id: string): Promise<Record<string, any>> =>
+  reviveDates("tenants", (await db().select().from(tenants).where(eq(tenants.id, id)))[0]);
 const booked = (planId: keyof typeof PLANS, effectiveAt: Date) => ({
   planId,
   planName: PLANS[planId].name,
@@ -223,8 +215,9 @@ const booked = (planId: keyof typeof PLANS, effectiveAt: Date) => ({
 
 // 7. An upgrade's top-up moves the tenant when it is applied, and only then.
 async function seedTopUp(reference: string, tenantId: string, fromPlanId: string, amountKobo: number) {
-  await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc(reference).set({
+  await db().insert(billingCharges).values({
     reference,
+    gateway: "knomadpay",
     kind: "plan_change",
     tenantId,
     uid: "u1",
@@ -255,7 +248,7 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
   check("top-up: moved to the plan paid for", t.planId === "growth" && t.monthlyFee === 1_100_000);
   check("top-up: billing date unchanged", asDate(t.nextBillingDate)?.getTime() === paidThrough.getTime());
   check("top-up: a booked downgrade is replaced", t.scheduledPlanChange === null);
-  const entry = (await adminDb.collection(COLLECTIONS.PLATFORM_REVENUE).doc("bill_upgrade").get()).data();
+  const [entry] = await db().select().from(platformRevenue).where(eq(platformRevenue.reference, "bill_upgrade"));
   check("top-up: on the revenue ledger as plan money", entry?.source === "plan" && entry?.kind === "plan_change", JSON.stringify(entry));
   check("top-up: the price", entry?.amountKobo === 300_000);
   const again = await confirmBillingCharge("bill_upgrade");
@@ -267,7 +260,7 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
   await makeTenant("moved", "paye", { nextBillingDate: days(15) });
   await seedTopUp("bill_moved", "moved", "starter", 300_000);
   const result = await confirmBillingCharge("bill_moved");
-  const review = (await adminDb.collection(COLLECTIONS.PAYMENT_REVIEWS).doc("bill_moved").get()).data();
+  const [review] = await db().select().from(paymentReviews).where(eq(paymentReviews.reference, "bill_moved"));
   check("stale top-up: held", result.state === "held", result.state);
   check("stale top-up: review says why", review?.kind === "billing_plan_changed", JSON.stringify(review?.kind));
   check("stale top-up: tenant not moved", (await tenant("moved")).planId === "paye");
@@ -277,9 +270,7 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
 // exist, and a plan change carries the new plan's rate and limit.
 {
   const { setOverflowMode, OverflowNotOfferedError } = await import("../lib/overflow-terms");
-  const { TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
-  const log = async (id: string) =>
-    (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog(id)).get()).docs.map((d) => d.data());
+  const log = async (id: string) => db().select().from(billingTermsLog).where(eq(billingTermsLog.tenantId, id));
 
   await makeTenant("untold", "starter", {});
   let refused = false;
@@ -302,10 +293,10 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
   const afterChoice = await log("told");
   check("choice: logged once, by the owner", afterChoice.length === 1 && afterChoice[0].source === "owner" && afterChoice[0].by === "u1");
 
-  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc("growth").update({
-    overflowFeePercent: 15,
-    "limits.maxCustomers": 300,
-  });
+  await db()
+    .update(billingPlans)
+    .set({ overflowFeePercent: 15, limits: sql`jsonb_set(${billingPlans.limits}, '{maxCustomers}', '300')` })
+    .where(eq(billingPlans.id, "growth"));
   const { invalidateBillingPlan } = await import("../lib/billing-plans");
   invalidateBillingPlan("growth");
   await applyPlanChangeNow("told", (await getBillingPlanById("growth"))!, now, "u1");
@@ -316,7 +307,7 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
   check("plan change: logged as an acceptance", afterMove.length === 2 && afterMove.some((e) => e.source === "plan_change"));
 
   await applyPlanChangeNow("untold", (await getBillingPlanById("growth"))!, now, "u1");
-  check("plan change with no terms: none invented", (await tenant("untold")).overflow === undefined && (await log("untold")).length === 0);
+  check("plan change with no terms: none invented", (await tenant("untold")).overflow === null && (await log("untold")).length === 0);
 }
 
 // 10. Found in review: paying the next period while a cheaper move is booked
@@ -324,8 +315,8 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
 {
   const paidThrough = days(10);
   await makeTenant("renewer", "growth", { nextBillingDate: paidThrough, scheduledPlanChange: booked("starter", paidThrough) });
-  await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc("bill_renew").set({
-    reference: "bill_renew", kind: "plan", tenantId: "renewer", uid: "u1", email: OWNER, planId: "growth",
+  await db().insert(billingCharges).values({
+    reference: "bill_renew", gateway: "knomadpay", kind: "plan", tenantId: "renewer", uid: "u1", email: OWNER, planId: "growth",
     fromPlanId: null, quotedPaidThrough: null, addonKey: null, credits: null,
     priceKobo: 1_100_000, feeKobo: 0, amountKobo: 1_100_000, couponCode: null, status: "pending",
     periodFrom: null, periodTo: null, createdAt: now, appliedAt: null,
@@ -346,15 +337,15 @@ async function seedTopUp(reference: string, tenantId: string, fromPlanId: string
 {
   const quoted = days(15);
   await makeTenant("lengthened", "starter", { nextBillingDate: days(45) });
-  await adminDb.collection(COLLECTIONS.BILLING_CHARGES).doc("bill_stale_upgrade").set({
-    reference: "bill_stale_upgrade", kind: "plan_change", tenantId: "lengthened", uid: "u1", email: OWNER,
+  await db().insert(billingCharges).values({
+    reference: "bill_stale_upgrade", gateway: "knomadpay", kind: "plan_change", tenantId: "lengthened", uid: "u1", email: OWNER,
     planId: "growth", fromPlanId: "starter", quotedPaidThrough: quoted, addonKey: null, credits: null,
     priceKobo: 300_000, feeKobo: 0, amountKobo: 300_000, couponCode: null, status: "pending",
     periodFrom: null, periodTo: null, createdAt: now, appliedAt: null,
   });
   gateway.set("bill_stale_upgrade", { amountKobo: 300_000, amountPaidKobo: 300_000 });
   const result = await confirmBillingCharge("bill_stale_upgrade");
-  const review = (await adminDb.collection(COLLECTIONS.PAYMENT_REVIEWS).doc("bill_stale_upgrade").get()).data();
+  const [review] = await db().select().from(paymentReviews).where(eq(paymentReviews.reference, "bill_stale_upgrade"));
   check("top-up after a renewal: held", result.state === "held", result.state);
   check("top-up after a renewal: says why", review?.kind === "billing_plan_changed");
   check("top-up after a renewal: not moved", (await tenant("lengthened")).planId === "starter");

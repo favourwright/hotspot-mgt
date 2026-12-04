@@ -1,7 +1,9 @@
 import { routerLogin } from "@/lib/router-credentials";
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations as locationsTable, routers } from "@/lib/db-schema";
+import { byteOrder, newId } from "@/lib/db-rows";
 import {
   handleAuthError,
   verifyTenantAccessBySlug,
@@ -27,10 +29,11 @@ export async function GET(request: NextRequest) {
     const { tenantId } = verifiedUser;
 
     // Fetch all locations (no credentials stored here anymore)
-    const locationsSnapshot = await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .orderBy("createdAt", "desc")
-      .get();
+    const rows = await db()
+      .select()
+      .from(locationsTable)
+      .where(eq(locationsTable.tenantId, tenantId))
+      .orderBy(desc(locationsTable.createdAt), desc(byteOrder(locationsTable.id)));
 
     // Hand-built rather than LocationSchema.parse, so one malformed document
     // degrades to defaults instead of 500-ing the whole list. The cost is
@@ -40,18 +43,17 @@ export async function GET(request: NextRequest) {
     // portal button stayed on "Install" until a manual reload - the install
     // succeeded, the refetch dropped `portalInstalledAt`, and the UI had
     // nothing to switch on.
-    const locations = locationsSnapshot.docs.map((doc) => {
-      const data = doc.data();
+    const locations = rows.map((data) => {
       return {
-        id: doc.id,
+        id: data.id,
         name: data?.name || 'Unknown Location',
         routerId: data?.routerId || '',
         active: data?.active ?? false,
-        createdAt: data?.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
-        updatedAt: data?.updatedAt?.toDate?.()?.toISOString() || new Date().toISOString(),
+        createdAt: data?.createdAt?.toISOString() || new Date().toISOString(),
+        updatedAt: data?.updatedAt?.toISOString() || new Date().toISOString(),
         // Captive portal state. `portalInstalledAt` is what the admin UI
         // switches Install/Uninstall on.
-        portalInstalledAt: data?.portalInstalledAt?.toDate?.()?.toISOString() ?? null,
+        portalInstalledAt: data?.portalInstalledAt?.toISOString() ?? null,
         portalHtmlDirectory: data?.portalHtmlDirectory ?? null,
         portalPreviousProfiles: data?.portalPreviousProfiles ?? null,
         portalPreviousHtmlDirectory: data?.portalPreviousHtmlDirectory ?? null,
@@ -97,12 +99,10 @@ export async function POST(request: NextRequest) {
     await assertWithinPlanLimit(tenantId, "maxLocations");
 
     // Fetch router details
-    const routerDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(routerId)
-      .get();
+    const routerFor = and(eq(routers.tenantId, tenantId), eq(routers.id, routerId));
+    const [routerData] = await db().select().from(routers).where(routerFor);
 
-    if (!routerDoc.exists) {
+    if (!routerData) {
       return NextResponse.json(
         {
           success: false,
@@ -112,7 +112,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const routerData = routerDoc.data()!;
 
     // One location per router. Every router-side operation a location drives
     // (portal install, profile list, hotspot users, active sessions) is
@@ -120,14 +119,15 @@ export async function POST(request: NextRequest) {
     // here would share and overwrite the first one's state with no error.
     // The dialog already hides a taken router; this is so the API isn't the
     // weaker check. See `docs/locations-and-routers.md`.
-    const existingForRouter = await adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .where("routerId", "==", routerId)
-      .limit(1)
-      .get();
+    const locationOf = and(eq(locationsTable.tenantId, tenantId), eq(locationsTable.routerId, routerId));
+    const [existingForRouter] = await db()
+      .select({ name: locationsTable.name })
+      .from(locationsTable)
+      .where(locationOf)
+      .limit(1);
 
-    if (!existingForRouter.empty) {
-      const existingName = existingForRouter.docs[0].data().name as string;
+    if (existingForRouter) {
+      const existingName = existingForRouter.name;
       return NextResponse.json(
         {
           success: false,
@@ -166,13 +166,7 @@ export async function POST(request: NextRequest) {
 
     if (!freshTest.success) {
       // Update router status to offline
-      await adminDb
-        .collection(TENANT_COLLECTIONS.routers(tenantId))
-        .doc(routerId)
-        .update({
-          status: "offline",
-          updatedAt: new Date(),
-        });
+      await db().update(routers).set({ status: "offline", updatedAt: new Date() }).where(routerFor);
       invalidateTenantFleet(tenantId);
 
       return NextResponse.json(
@@ -187,68 +181,52 @@ export async function POST(request: NextRequest) {
     }
 
     // Update router status to confirm it's online
-    await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(routerId)
-      .update({
-        status: "online",
-        updatedAt: new Date(),
-      });
+    await db().update(routers).set({ status: "online", updatedAt: new Date() }).where(routerFor);
 
     // Create location document - only name and routerId
     // Router credentials are NEVER stored in location
     // The checks above answer early; these hold. In one transaction with
     // the write: the plan's location limit, one location per router, and
     // the router still being there after the connection test above.
-    const locationRef = adminDb.collection(TENANT_COLLECTIONS.locations(tenantId)).doc();
-    await createWithinCapacity({
+    const locationData = await createWithinCapacity({
       tenantId,
       resource: "locations",
       checks: [await planLimitCheck(tenantId, "maxLocations")],
       extra: async (tx) => {
-        const [taken, router] = await Promise.all([
-          tx.get(
-            adminDb
-              .collection(TENANT_COLLECTIONS.locations(tenantId))
-              .where("routerId", "==", routerId)
-              .limit(1)
-          ),
-          tx.get(adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).doc(routerId)),
-        ]);
-        if (!taken.empty) {
+        const [taken] = await tx.select({ name: locationsTable.name }).from(locationsTable).where(locationOf).limit(1);
+        if (taken) {
           throw new CapacityError(
-            `This router already backs the location "${taken.docs[0].get("name")}". Register another router to add a location.`
+            `This router already backs the location "${taken.name}". Register another router to add a location.`
           );
         }
-        if (!router.exists) throw new CapacityError("Router not found", 404);
+        // Locked: a router delete takes the same lock before it checks for
+        // locations, so neither can slip past the other.
+        const [router] = await tx.select({ id: routers.id }).from(routers).where(routerFor).for("update");
+        if (!router) throw new CapacityError("Router not found", 404);
       },
-      write: (tx) =>
-        tx.create(locationRef, {
-          name,
-          routerId,
-          active: true,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        }),
+      write: async (tx) => {
+        const now = new Date();
+        const [row] = await tx
+          .insert(locationsTable)
+          .values({ id: newId(), tenantId, name, routerId, active: true, createdAt: now, updatedAt: now })
+          .returning();
+        return row;
+      },
     });
 
     // Status may have flipped above, and the first location is what ends
     // setup and changes the nav.
     invalidateTenantFleet(tenantId);
 
-    const locationDoc = await locationRef.get();
-    const locationData = locationDoc.data();
 
     return NextResponse.json({
       success: true,
       data: {
-        id: locationRef.id,
+        id: locationData.id,
         name: locationData?.name || "",
         routerId: locationData?.routerId || "",
         active: locationData?.active ?? true,
-        createdAt:
-          locationData?.createdAt?.toDate?.()?.toISOString() ||
-          new Date().toISOString(),
+        createdAt: locationData.createdAt.toISOString(),
       },
     });
   } catch (error) {

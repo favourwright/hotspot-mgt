@@ -3,39 +3,26 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { sendEmail } from "@/lib/email";
-import {
-  firebaseSendsPasswordReset,
-  passwordResetLink,
-} from "@/lib/email-identity";
+import { passwordResetLink } from "@/lib/email-identity";
 import { rateLimit } from "@/lib/rate-limit";
 import { clientIp } from "@/lib/client-ip";
 
 /**
- * Sends the password reset email through our own sender.
+ * Sends the password reset email through our own sender, with a single-use
+ * link to our own /auth/action page (lib/email-identity.ts).
  *
- * It used to be the browser calling Firebase's `sendPasswordResetEmail()`,
- * which sent Firebase's unbranded email to Firebase's own landing page. The
- * Admin SDK mints the same link here, `passwordResetLink` moves it onto our
- * `/auth/action`, and `account.password_reset` delivers it.
- *
- * Three things this route owes that the browser call got for free or did
- * not need:
+ * Two things this route owes:
  *
  * 1. **The same answer for everyone.** A stranger asking about an address
  *    with no account gets exactly the response an account holder gets, or
- *    the form becomes a way to find out who has an account here. That
- *    includes our own failure: the fallback below runs here, not in the
- *    browser, because "ours failed, try Firebase" is a reply only an account
- *    holder could ever receive.
- * 2. **Never silently nothing.** `sendEmail()` swallows every failure, which
- *    is right for a notification and wrong for the one email standing
- *    between someone and their account. So the outcome is read, and when
- *    ours did not go, Firebase sends its own: the worst case is how every
- *    reset worked before this route existed.
- * 3. **A rate limit.** Firebase's endpoint limits itself; this one would
- *    otherwise let anyone make our Mailtrap account mail any address on
- *    demand. Per address as well as per IP, because a whole hotspot shares
- *    one public IP and the per-IP limit has to allow for that.
+ *    the form becomes a way to find out who has an account here.
+ * 2. **A rate limit,** or anyone could make our Mailtrap account mail any
+ *    address on demand. Per address as well as per IP, because a whole
+ *    hotspot shares one public IP and the per-IP limit has to allow for that.
+ *
+ * `sendEmail()` swallows failures. A reset that did not go is logged loudly,
+ * since it is the one email standing between someone and their account; the
+ * person sees the same answer and can ask again.
  */
 
 export const dynamic = "force-dynamic";
@@ -77,13 +64,12 @@ export async function POST(request: NextRequest) {
   try {
     link = await passwordResetLink(email);
   } catch (error) {
-    // Firebase could not mint a link (quota, outage). Its own send is the
-    // only other way, and it may well fail for the same reason, but there is
-    // nothing to lose by asking.
-    console.error("[password-reset] could not mint a link:", error);
-    const ok = await firebaseSendsPasswordReset(email);
-    console.warn(`[password-reset] Firebase fallback after mint failure: ${ok ? "sent" : "failed"}`);
-    return NextResponse.json(SENT);
+    // The database could not make a link. Said the same way to everyone.
+    console.error("[password-reset] could not make a link:", error);
+    return NextResponse.json(
+      { success: false, error: "We couldn't send that just now. Please try again." },
+      { status: 503 }
+    );
   }
 
   if (!link) {
@@ -97,11 +83,9 @@ export async function POST(request: NextRequest) {
   });
 
   if (!outcome.sent) {
-    const ok = await firebaseSendsPasswordReset(email);
-    // Loud on purpose: every line here is a reset that came from Firebase
-    // instead of us, and a run of them means our sending is broken.
+    // Loud on purpose: a run of these means our sending is broken.
     console.error(
-      `[password-reset] our send failed (${outcome.reason}${outcome.detail ? `: ${outcome.detail}` : ""}), Firebase fallback ${ok ? "sent" : "ALSO FAILED"}`
+      `[password-reset] NOT SENT (${outcome.reason}${outcome.detail ? `: ${outcome.detail}` : ""})`
     );
   }
 

@@ -12,10 +12,11 @@
  * runs overlap.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq, gt, isNull } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { overflowMonths, tenants as tenantsTable } from "@/lib/db-schema";
 import { getAllBillingPlans, getBillingPlanById } from "@/lib/billing-plans";
-import { overflowMonthRef } from "@/lib/customer-seats";
+import { readOverflowMonth } from "@/lib/customer-seats";
 import { notifyOverflowStatement } from "@/lib/notifications";
 import { lagosMonths, monthLabel, nextPlanUp, parseOverflowTerms, rateLabel, upgradeNote } from "@/lib/overflow";
 
@@ -29,7 +30,7 @@ export async function getOverflowMonthSummary(
   now: Date = new Date()
 ): Promise<{ sales: number; commissionKobo: number; upgradeNote: string } | null> {
   try {
-    const tally = (await overflowMonthRef(tenantId, lagosMonths(now).current).get()).data();
+    const tally = await readOverflowMonth(tenantId, lagosMonths(now).current);
     const sales = Number(tally?.overflowSales ?? 0);
     if (sales <= 0) return null;
     const commissionKobo = Number(tally?.overflowCommissionKobo ?? 0);
@@ -51,27 +52,35 @@ export async function getOverflowMonthSummary(
 
 export async function sendDueOverflowStatements(now: Date, errors: string[]): Promise<number> {
   const month = lagosMonths(now).previous;
-  const tenants = await adminDb.collection(COLLECTIONS.TENANTS).get();
+  const tenants = await db()
+    .select({ id: tenantsTable.id, overflow: tenantsTable.overflow, planId: tenantsTable.planId })
+    .from(tenantsTable);
   const plans = await getAllBillingPlans({ activeOnly: true });
   let sent = 0;
 
-  for (const doc of tenants.docs) {
-    const t = doc.data();
+  for (const t of tenants) {
+    const doc = { id: t.id };
     const terms = parseOverflowTerms(t.overflow);
     // Only tenants who were ever given terms can have been charged.
     if (!terms) continue;
     try {
-      const ref = overflowMonthRef(doc.id, month);
-      const claimed = await adminDb.runTransaction(async (tx) => {
-        const tally = (await tx.get(ref)).data();
-        if (!tally || Number(tally.overflowSales ?? 0) <= 0 || tally.statementSentAt) return null;
-        tx.update(ref, { statementSentAt: now });
-        return {
-          sales: Number(tally.overflowSales),
-          commissionKobo: Number(tally.overflowCommissionKobo ?? 0),
-          rates: Array.isArray(tally.ratesCharged) ? (tally.ratesCharged as unknown[]).filter((r): r is number => typeof r === "number") : [],
-        };
-      });
+      // Claimed by the conditional update itself: of two runs at once, one
+      // gets the row back and sends, the other gets nothing.
+      const [tally] = await db()
+        .update(overflowMonths)
+        .set({ statementSentAt: now })
+        .where(
+          and(
+            eq(overflowMonths.tenantId, doc.id),
+            eq(overflowMonths.month, month),
+            gt(overflowMonths.overflowSales, 0),
+            isNull(overflowMonths.statementSentAt)
+          )
+        )
+        .returning();
+      const claimed = tally
+        ? { sales: tally.overflowSales, commissionKobo: tally.overflowCommissionKobo, rates: tally.ratesCharged }
+        : null;
       if (!claimed) continue;
 
       const plan = t.planId ? await getBillingPlanById(t.planId) : null;

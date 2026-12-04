@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { FieldValue } from "firebase-admin/firestore";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { vouchers } from "@/lib/db-schema";
+import { readVoucherRow } from "@/lib/fleet-rows";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { getRouterForLocation } from "@/lib/router-config";
@@ -50,13 +51,9 @@ export async function POST(
     }
     const { archived } = parsed.data;
 
-    const voucherRef = adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .doc(voucherId);
-    const voucherDoc = await voucherRef.get();
-    const voucher = voucherDoc.data();
+    const voucher = await readVoucherRow(tenantId, voucherId);
 
-    if (!voucherDoc.exists || !voucher) {
+    if (!voucher) {
       return NextResponse.json(
         { success: false, error: "Voucher not found" },
         { status: 404 }
@@ -95,9 +92,10 @@ export async function POST(
       }
     }
 
-    await voucherRef.update({
-      archivedAt: archived ? FieldValue.serverTimestamp() : null,
-    });
+    await db()
+      .update(vouchers)
+      .set({ archivedAt: archived ? new Date() : null })
+      .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, voucherId)));
 
     return NextResponse.json({ success: true, data: { archived } });
   } catch (error) {

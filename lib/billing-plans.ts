@@ -1,18 +1,20 @@
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { asc, count, eq } from "drizzle-orm";
+import { db, type Tx } from "@/lib/db";
+import { billingPlans, tenants } from "@/lib/db-schema";
+import { newId, parseRow } from "@/lib/db-rows";
 import {
   BillingPlan,
   BillingPlanSchema,
   CreateBillingPlanInput,
   UpdateBillingPlanInput,
 } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { createDocCache } from "@/lib/doc-cache";
 import type { FeeBearer } from "@/lib/processing-fees";
 import {
   nextDisplayPosition,
   writeDisplayOrder,
+  type OrderScope,
 } from "@/lib/display-order-server";
 
 /**
@@ -66,23 +68,14 @@ export function invalidateBillingPlan(id: string): void {
   publicPlansCache.invalidate(PUBLIC_PLANS_KEY);
 }
 
-function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  return null;
+function parseBillingPlanRow(row: typeof billingPlans.$inferSelect): BillingPlan {
+  return parseRow(BillingPlanSchema, "billingPlans", row);
 }
 
-function parseBillingPlanDoc(
-  doc: FirebaseFirestore.DocumentSnapshot
-): BillingPlan {
-  const data = doc.data()!;
-  return BillingPlanSchema.parse({
-    id: doc.id,
-    ...data,
-    createdAt: toDate(data.createdAt) ?? new Date(),
-    updatedAt: toDate(data.updatedAt) ?? new Date(),
-    archivedAt: toDate(data.archivedAt),
-  });
+/** The plan with this id, or null; uncached. */
+async function readBillingPlan(id: string, q: Tx | ReturnType<typeof db> = db()): Promise<BillingPlan | null> {
+  const [row] = await q.select().from(billingPlans).where(eq(billingPlans.id, id));
+  return row ? parseBillingPlanRow(row) : null;
 }
 
 /**
@@ -92,16 +85,13 @@ function parseBillingPlanDoc(
 export async function getAllBillingPlans(options?: {
   activeOnly?: boolean;
 }): Promise<BillingPlan[]> {
-  let query: FirebaseFirestore.Query = adminDb
-    .collection(COLLECTIONS.BILLING_PLANS)
-    .orderBy("sortOrder", "asc");
-
-  if (options?.activeOnly) {
-    query = query.where("active", "==", true);
-  }
-
-  const snapshot = await query.get();
-  return snapshot.docs.map(parseBillingPlanDoc);
+  // Ties on sortOrder fall back to the id, as Firestore's ordering did.
+  const rows = await db()
+    .select()
+    .from(billingPlans)
+    .where(options?.activeOnly ? eq(billingPlans.active, true) : undefined)
+    .orderBy(asc(billingPlans.sortOrder), asc(billingPlans.id));
+  return rows.map(parseBillingPlanRow);
 }
 
 /**
@@ -128,17 +118,16 @@ export async function resolveFeeBearer(
   return plan?.feeBearer ?? platformConfig.feeBearer;
 }
 
+/**
+ * Inside a transaction, pass it as `tx`: a cache miss then reads on that
+ * connection instead of waiting for another from the pool, which a full pool
+ * of such transactions would never get.
+ */
 export async function getBillingPlanById(
-  id: string
+  id: string,
+  tx?: Tx
 ): Promise<BillingPlan | null> {
-  return planCache.get(id, async () => {
-    const doc = await adminDb
-      .collection(COLLECTIONS.BILLING_PLANS)
-      .doc(id)
-      .get();
-    if (!doc.exists) return null;
-    return parseBillingPlanDoc(doc);
-  });
+  return planCache.get(id, () => readBillingPlan(id, tx));
 }
 
 /**
@@ -146,10 +135,8 @@ export async function getBillingPlanById(
  * Archived ones are listed after them and never shown to a new tenant, so
  * they hold no place; one that comes back is put last.
  */
-function orderedBillingPlans(): FirebaseFirestore.Query {
-  return adminDb
-    .collection(COLLECTIONS.BILLING_PLANS)
-    .where("active", "==", true);
+function orderedBillingPlans(): OrderScope {
+  return { table: billingPlans, where: eq(billingPlans.active, true) };
 }
 
 /** One past the last active plan. Every billing plan has a position, so the
@@ -191,39 +178,37 @@ export class OverflowRateError extends Error {}
 export async function createBillingPlan(
   input: CreateBillingPlanInput
 ): Promise<BillingPlan> {
-  const ref = adminDb.collection(COLLECTIONS.BILLING_PLANS).doc();
   const now = new Date();
-
-  await ref.set({
-    ...input,
-    sortOrder: await lastBillingPosition(),
-    createdAt: now,
-    updatedAt: now,
-    archivedAt: null,
-  });
-  invalidateBillingPlan(ref.id);
-
-  const created = await ref.get();
-  return parseBillingPlanDoc(created);
+  const [created] = await db()
+    .insert(billingPlans)
+    .values({
+      ...input,
+      id: newId(),
+      sortOrder: await lastBillingPosition(),
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+    })
+    .returning();
+  invalidateBillingPlan(created.id);
+  return parseBillingPlanRow(created);
 }
 
 export async function updateBillingPlan(
   id: string,
   input: UpdateBillingPlanInput
 ): Promise<void> {
-  const ref = adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id);
-
   // Switching "Selectable by new tenants" back on is a restore by another
   // name, so it gets the same place a restore does: last.
   let reactivated: { sortOrder: number } | Record<string, never> = {};
   if (input.active === true) {
-    const current = await ref.get();
-    if (current.get("active") === false) {
+    const current = await readBillingPlan(id);
+    if (current?.active === false) {
       reactivated = { sortOrder: await lastBillingPosition() };
     }
   }
 
-  await ref.update({ ...input, ...reactivated, updatedAt: new Date() });
+  await updateExisting(id, { ...input, ...reactivated, updatedAt: new Date() });
   invalidateBillingPlan(id);
 }
 
@@ -236,26 +221,34 @@ export async function reorderBillingPlans(ids: readonly string[]): Promise<void>
   for (const id of ids) invalidateBillingPlan(id);
 }
 
-/** Soft-delete - marks inactive, never a real Firestore delete. Used when
- * at least one tenant still references this plan by id. */
+/**
+ * Updates an existing plan, and throws if there is none: Firestore's
+ * `update()` did, and a silent no-op would report success for nothing.
+ */
+async function updateExisting(
+  id: string,
+  values: Partial<typeof billingPlans.$inferInsert>
+): Promise<void> {
+  const updated = await db()
+    .update(billingPlans)
+    .set(values)
+    .where(eq(billingPlans.id, id))
+    .returning({ id: billingPlans.id });
+  if (updated.length === 0) throw new Error(`Billing plan ${id} not found`);
+}
+
+/** Soft-delete - marks inactive, never a real delete. Used when at least one
+ * tenant still references this plan by id. */
 export async function archiveBillingPlan(id: string): Promise<void> {
-  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id).update({
-    active: false,
-    archivedAt: new Date(),
-    updatedAt: new Date(),
-  });
+  await updateExisting(id, { active: false, archivedAt: new Date(), updatedAt: new Date() });
   invalidateBillingPlan(id);
 }
 
 /** How many tenants currently reference this plan - the only thing that
  * decides whether a delete can be permanent or must fall back to archive. */
 export async function getTenantCountForPlan(planId: string): Promise<number> {
-  const snapshot = await adminDb
-    .collection(COLLECTIONS.TENANTS)
-    .where("planId", "==", planId)
-    .count()
-    .get();
-  return snapshot.data().count;
+  const [row] = await db().select({ n: count() }).from(tenants).where(eq(tenants.planId, planId));
+  return row.n;
 }
 
 /**
@@ -271,7 +264,7 @@ export async function deleteBillingPlan(
   const tenantCount = await getTenantCountForPlan(id);
 
   if (tenantCount === 0) {
-    await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id).delete();
+    await db().delete(billingPlans).where(eq(billingPlans.id, id));
     invalidateBillingPlan(id);
     return { hardDeleted: true, tenantCount: 0 };
   }
@@ -281,7 +274,7 @@ export async function deleteBillingPlan(
 }
 
 export async function restoreBillingPlan(id: string): Promise<void> {
-  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id).update({
+  await updateExisting(id, {
     active: true,
     archivedAt: null,
     sortOrder: await lastBillingPosition(),

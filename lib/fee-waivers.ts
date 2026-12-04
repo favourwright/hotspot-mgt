@@ -18,14 +18,12 @@
  * `platformFeePercent: 0`.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
 import {
   decidePlanFeeStatus,
   quotePlanPeriod,
   type PeriodQuote,
   type PlanFeeStatus,
 } from "@/lib/billing-periods";
-import { TENANT_COLLECTIONS, COLLECTIONS } from "@/lib/firebase-collections";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { getTenantDocById } from "@/lib/tenant-cache";
@@ -36,50 +34,41 @@ import {
 } from "@/lib/plan-change";
 import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
 import { DiscountType, FeeWaiver } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { feeWaivers } from "@/lib/db-schema";
+import { byteOrder } from "@/lib/db-rows";
+import { readTenantFields } from "@/lib/tenant-row";
 
 function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  return null;
+  return value instanceof Date ? value : null;
 }
 
-function parseWaiver(
-  doc: FirebaseFirestore.DocumentSnapshot
-): FeeWaiver | null {
-  const data = doc.data();
-  if (!data) return null;
-
-  const startsAt = toDate(data.startsAt);
-  const createdAt = toDate(data.createdAt);
-  if (!startsAt || !createdAt) return null;
-
+function parseWaiver(row: typeof feeWaivers.$inferSelect): FeeWaiver {
   return {
-    id: doc.id,
-    discountType: data.discountType === "amount" ? "amount" : "percent",
-    discountValue: data.discountValue ?? 100,
-    discountKobo: data.discountKobo ?? 0,
-    startsAt,
-    endsAt: toDate(data.endsAt),
-    source: data.source ?? "manual",
-    couponCode: data.couponCode ?? null,
-    reason: data.reason ?? "",
-    grantedBy: data.grantedBy ?? null,
-    revokedAt: toDate(data.revokedAt),
-    createdAt,
+    id: row.id,
+    discountType: row.discountType === "amount" ? "amount" : "percent",
+    discountValue: row.discountValue,
+    discountKobo: row.discountKobo,
+    startsAt: row.startsAt,
+    endsAt: row.endsAt,
+    source: (row.source ?? "manual") as FeeWaiver["source"],
+    couponCode: row.couponCode,
+    reason: row.reason,
+    grantedBy: row.grantedBy,
+    revokedAt: row.revokedAt,
+    createdAt: row.createdAt,
   };
 }
 
 /** Every waiver a tenant has ever had, newest first. */
 export async function listFeeWaivers(tenantId: string): Promise<FeeWaiver[]> {
-  const snapshot = await adminDb
-    .collection(TENANT_COLLECTIONS.feeWaivers(tenantId))
-    .orderBy("createdAt", "desc")
-    .get();
-
-  return snapshot.docs
-    .map(parseWaiver)
-    .filter((w): w is FeeWaiver => w !== null);
+  const rows = await db()
+    .select()
+    .from(feeWaivers)
+    .where(eq(feeWaivers.tenantId, tenantId))
+    .orderBy(desc(feeWaivers.createdAt), desc(byteOrder(feeWaivers.id)));
+  return rows.map(parseWaiver);
 }
 
 export function isWaiverActive(waiver: FeeWaiver, now: Date): boolean {
@@ -152,7 +141,7 @@ export async function getEffectiveBilling(
    * wrote, so `getPlanFeeState` passes its own after applying a due plan
    * change, or this would price the plan the tenant just left.
    */
-  tenantDoc?: FirebaseFirestore.DocumentData
+  tenantDoc?: Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 ): Promise<EffectiveBilling | null> {
   // Shared with the notification preferences and the entitlement check,
   // which read the same document while rendering the same page.
@@ -247,8 +236,7 @@ export async function getPlanFeeState(
   tenantId: string,
   now: Date = new Date()
 ): Promise<PlanFeeState | null> {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-  let tenant = (await tenantRef.get()).data();
+  let tenant = await readTenantFields(tenantId);
   if (!tenant) return null;
 
   // A move to a cheaper plan whose paid time has run out happens here, before
@@ -257,7 +245,7 @@ export async function getPlanFeeState(
   // a due change costs anything, and only once (lib/plan-change-apply.ts).
   if (isScheduledChangeDue(tenant.scheduledPlanChange, now)) {
     await applyDueScheduledPlanChange(tenantId, now);
-    tenant = (await tenantRef.get()).data();
+    tenant = await readTenantFields(tenantId);
     if (!tenant) return null;
   }
 
@@ -408,18 +396,16 @@ export function decidePlanFeeLock(input: {
 export async function getActiveWaiversByTenant(
   now: Date = new Date()
 ): Promise<Record<string, { discountType: DiscountType; discountValue: number }>> {
-  const snapshot = await adminDb.collectionGroup("feeWaivers").get();
+  const rows = await db().select().from(feeWaivers);
   const out: Record<
     string,
     { discountType: DiscountType; discountValue: number }
   > = {};
 
-  for (const doc of snapshot.docs) {
-    const tenantId = doc.ref.parent.parent?.id;
-    if (!tenantId) continue;
-
-    const waiver = parseWaiver(doc);
-    if (!waiver || !isWaiverActive(waiver, now)) continue;
+  for (const row of rows) {
+    const tenantId = row.tenantId;
+    const waiver = parseWaiver(row);
+    if (!isWaiverActive(waiver, now)) continue;
 
     out[tenantId] = {
       discountType: waiver.discountType,

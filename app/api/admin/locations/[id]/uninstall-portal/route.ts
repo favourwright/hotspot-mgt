@@ -1,8 +1,10 @@
 import { routerLogin } from "@/lib/router-credentials";
 import { NextRequest, NextResponse, after } from "next/server";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations } from "@/lib/db-schema";
+import { readLocationRow, readRouterRow } from "@/lib/fleet-rows";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import {
@@ -35,26 +37,20 @@ export async function POST(
     const { tenantId } = await requireUnlockedOwner(authHeader);
     const { id: locationId } = await params;
 
-    const locationRef = adminDb
-      .collection(TENANT_COLLECTIONS.locations(tenantId))
-      .doc(locationId);
-    const locationDoc = await locationRef.get();
-    const locationData = locationDoc.data();
+    const locationOf = and(eq(locations.tenantId, tenantId), eq(locations.id, locationId));
+    const locationData = await readLocationRow(tenantId, locationId);
 
-    if (!locationDoc.exists || !locationData) {
+    if (!locationData) {
       return NextResponse.json(
         { success: false, error: "Location not found" },
         { status: 404 }
       );
     }
 
-    const routerDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenantId))
-      .doc(locationData.routerId)
-      .get();
-    const routerData = routerDoc.data();
+    const routerRow = await readRouterRow(tenantId, locationData.routerId);
+    const routerData = routerRow;
 
-    if (!routerDoc.exists || !routerData) {
+    if (!routerRow || !routerData) {
       return NextResponse.json(
         { success: false, error: "Router not found" },
         { status: 404 }
@@ -123,7 +119,7 @@ export async function POST(
       // equality check against "hotspot-oga" lets straight through, and the
       // uninstall would restore the router onto the portal it is removing.
       const recorded: string | undefined =
-        locationData.portalPreviousHtmlDirectory;
+        locationData.portalPreviousHtmlDirectory ?? undefined;
       const isOurOwn =
         recorded !== undefined &&
         recorded.split("/").pop() === PORTAL_HTML_DIRECTORY;
@@ -147,15 +143,15 @@ export async function POST(
     // 2. Only then withdraw the walled garden.
     const garden = await removeOurWalledGardenEntries(routerConfig);
 
-    await locationRef.set(
-      {
+    await db()
+      .update(locations)
+      .set({
         portalInstalledAt: null,
         portalHtmlDirectory: null,
         portalPreviousProfiles: null,
         macLoginSupported: null,
-      },
-      { merge: true }
-    );
+      })
+      .where(locationOf);
 
     // The hook's verification host went with the rest of our entries;
     // refresh the hooks page's count of routers that carry it.

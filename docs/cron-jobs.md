@@ -27,8 +27,8 @@ event for good.
 - Schedule: every minute
 - Header: `x-cron-secret: <CRON_SECRET>`
 
-Bounded to 50 deliveries and about 45 seconds a tick. It reads one query per
-tick even with nothing due, which is about 1,440 reads a day on Spark.
+Bounded to 50 deliveries and about 45 seconds a tick. It runs one query per
+tick even with nothing due.
 
 ### `voucher-reap`
 
@@ -91,9 +91,9 @@ cancelled their subscription has no waiver document at all - so that loop has
 never known they exist. That did not matter when an unpaid fee gated nothing.
 Now that it stops them trading, locking somebody silently because their lapse
 took the wrong shape would be the worst version of this feature, so
-`notifyNewlyLockedTenants` reads every tenant and resolves the few that could
+`notifyNewlyLockedTenants` reads every tenant not yet told and resolves the few that could
 plausibly be due. The stamp is `planFeeLockNotifiedAt` on the **tenant**
-document rather than on a waiver, for the same reason, and
+row rather than on a waiver, for the same reason, and
 `invalidateBillingLock` clears it on every path that can clear a lock - so a
 tenant who pays, lapses again a year later and locks again is told again.
 
@@ -173,7 +173,7 @@ Reaching a router is the expensive part, so everything needing one shares the
 single connection. Two of those are not obviously part of a "health" job:
 
 - **`Voucher.expiresAt` backfill.** The router owns expiry (see below), so
-  this is how a real expiry date reaches Firestore for any purchase the
+  this is how a real expiry date reaches the database for any purchase the
   auto-login path in `/api/payment/verify` missed.
 - **`plan.json`.** The router-rendered status and alogin pages read this file
   to show a customer their expiry and data allowance. It is rewritten whole
@@ -296,11 +296,12 @@ Four more things worth knowing before changing it:
   after it was bought. Extend chains were never exposed to it, because
   `extendVoucher` marks the document it replaces `superseded` and this
   query only asks for `expired`.
-- **It keeps a cursor, in `cronState/voucher-reap`.** A reaped voucher still
+- **It keeps a cursor, in the `cron_state` row `voucher-reap`** (its
+  `expires_at` column; the retry list is in `data`). A reaped voucher still
   matches "expired and old", so a plain query would return the same finished
-  rows forever and never reach new ones, and filtering on the stamp does not
-  work either because Firestore cannot match a field older documents do not
-  have. The cursor is the `expiresAt` of the last voucher examined, and each
+  rows forever and never reach new ones. The cursor was needed on Firestore,
+  which could not match a field older documents lacked, and was kept on
+  Postgres as is. The cursor is the `expiresAt` of the last voucher examined, and each
   run takes the next slice above it. It trails real time by at least the
   14-day window, so a voucher whose `expiresAt` is backfilled late by
   `router-health` still lands well above the mark.
@@ -342,10 +343,10 @@ lease has lapsed; one still within its lease counts as skipped.
 It asks Knomad Pay about this app's own pending purchases of the last day,
 one by one, so there is no provider list to page through.
 
-Each tick also deletes up to 100 fulfilment ledgers past their `deleteAt`
-(`ledgersPurged` in the summary). That is a Firestore TTL policy's job, but
-TTL needs the Blaze plan and the project is on Spark; a ledger holds a voucher
-password, so they cannot be kept forever.
+Each tick also deletes every fulfilment ledger, pending purchase, hook call,
+hook link state, webhook event and webhook delivery past its `deleteAt`
+(`ledgersPurged` in the summary). A ledger holds a voucher password, so they
+cannot be kept forever.
 
 ## `sales-digest` and the UTC window
 
@@ -369,7 +370,7 @@ the emails so it never delays them): yesterday and the day before, for every
 active or suspended tenant and for the platform, into one month document
 each (`docs/data-model.md`). Two days so a missed morning is filled the
 next. Nothing breaks if it stops: the dashboards count any day the store
-lacks live, at a read or two more, and `npm run stats:backfill` restores the
+lacks live, at a read or two more, and `npm run stats:backfill -- --target production` restores the
 stored days. What is lost for good is the snapshot (active vouchers, MRR,
 tenant counts) for each morning it did not run. If one tenant fails, the
 platform's days are skipped rather than stored short, and the error is in
@@ -384,8 +385,8 @@ snapshot counts and one write.
    `summary` of counts and an `errors` array.
 3. Add a timer unit in `deploy/` for the record, then **add the real schedule
    on cron-job.org** - the unit alone schedules nothing.
-4. If it queries across tenants, it needs a `COLLECTION_GROUP`-scoped index in
-   `firestore.indexes.json`, deployed separately (runbook step 5).
+4. If it queries across tenants on a column with no index, add one in
+   `lib/db-schema.ts` and generate a migration.
 
 ## How a voucher's expiry is known at all
 

@@ -6,12 +6,12 @@
  * acceptable here.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { db } from "@/lib/db";
+import { tenants as tenantsTable } from "@/lib/db-schema";
 import { getAllBillingPlans } from "@/lib/billing-plans";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { getActiveCustomerCount } from "@/lib/firestore-helpers";
-import { countSeatsTaken, overflowMonthRef, shadowMonth } from "@/lib/customer-seats";
+import { countSeatsTaken, readOverflowMonth, shadowMonth } from "@/lib/customer-seats";
 import { parseOverflowTerms, tenantOverflowState, type TenantOverflowState } from "@/lib/overflow";
 
 export interface OverflowTenantRow {
@@ -46,23 +46,32 @@ export async function listOverflowTenants(now: Date = new Date()): Promise<{
   const [config, plans, tenants] = await Promise.all([
     getPlatformConfig(),
     getAllBillingPlans(),
-    adminDb.collection(COLLECTIONS.TENANTS).get(),
+    db()
+      .select({
+        id: tenantsTable.id,
+        slug: tenantsTable.slug,
+        businessName: tenantsTable.businessName,
+        planId: tenantsTable.planId,
+        overflow: tenantsTable.overflow,
+      })
+      .from(tenantsTable),
   ]);
   const byId = new Map(plans.map((p) => [p.id, p]));
   const month = shadowMonth(now);
 
   const rows = await Promise.all(
-    tenants.docs.map(async (doc): Promise<OverflowTenantRow | null> => {
-      const t = doc.data();
+    tenants.map(async (t): Promise<OverflowTenantRow | null> => {
+      const doc = { id: t.id };
       const plan = t.planId ? byId.get(t.planId) : undefined;
       if (!plan || plan.limits.maxCustomers === null) return null;
       const terms = parseOverflowTerms(t.overflow);
       const [seatsTaken, activeCustomers, tally] = await Promise.all([
         countSeatsTaken(doc.id, now),
         getActiveCustomerCount(doc.id, now),
-        overflowMonthRef(doc.id, month).get(),
+        readOverflowMonth(doc.id, month),
       ]);
-      const n = (field: string) => Number(tally.get(field) ?? 0);
+      const n = (field: "shadowSales" | "shadowCommissionKobo" | "overflowSales" | "overflowCommissionKobo" | "refusals" | "freshSales") =>
+        Number(tally?.[field] ?? 0);
       return {
         tenantId: doc.id,
         slug: String(t.slug ?? doc.id),

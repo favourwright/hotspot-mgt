@@ -5,17 +5,17 @@
  *
  * Mailtrap drops anything past its daily limit with an error and nothing
  * retries (`sendEmail` never throws), so without this the first sign of the
- * limit was a customer who never got their voucher. One document per UTC day,
- * `emailUsage/{YYYY-MM-DD}`, holding counters only: one write per send, and
- * the page reads seven documents.
+ * limit was a customer who never got their voucher. One row per UTC day in
+ * `email_usage`, counters only: one upsert per send, and the page reads seven
+ * rows.
  *
  * Counted per recipient, which is how the provider counts: a platform alert to
  * three addresses is three emails. `dropped` is a send refused for the daily
  * limit; `failed` is any other refusal.
  */
-import { FieldValue } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { inArray, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { emailUsage } from "@/lib/db-schema";
 
 export type EmailUsageOutcome = "sent" | "dropped" | "failed";
 
@@ -44,10 +44,14 @@ export async function recordEmailUsage(outcome: EmailUsageOutcome, recipients: n
   if (recipients <= 0) return;
   const day = usageDayKey(at);
   try {
-    await adminDb
-      .collection(COLLECTIONS.EMAIL_USAGE)
-      .doc(day)
-      .set({ day, [outcome]: FieldValue.increment(recipients), updatedAt: at }, { merge: true });
+    // One statement, so two sends at once both count.
+    await db()
+      .insert(emailUsage)
+      .values({ day, [outcome]: recipients, updatedAt: at })
+      .onConflictDoUpdate({
+        target: emailUsage.day,
+        set: { [outcome]: sql`${emailUsage[outcome]} + ${recipients}`, updatedAt: at },
+      });
   } catch (error) {
     console.error(`[email] usage for ${day} not recorded:`, error instanceof Error ? error.message : error);
   }
@@ -58,11 +62,11 @@ export async function getEmailUsage(days = 7, now = new Date()): Promise<EmailUs
   const keys = Array.from({ length: days }, (_, i) => usageDayKey(new Date(now.getTime() - (days - 1 - i) * 86_400_000)));
   const count = (v: unknown) => (typeof v === "number" && v > 0 ? v : 0);
   try {
-    const refs = keys.map((k) => adminDb.collection(COLLECTIONS.EMAIL_USAGE).doc(k));
-    const snaps = await adminDb.getAll(...refs);
-    return snaps.map((snap, i) => {
-      const data = snap.data() ?? {};
-      return { day: keys[i], sent: count(data.sent), dropped: count(data.dropped), failed: count(data.failed) };
+    const rows = await db().select().from(emailUsage).where(inArray(emailUsage.day, keys));
+    const byDay = new Map(rows.map((r) => [r.day, r]));
+    return keys.map((day) => {
+      const row = byDay.get(day);
+      return { day, sent: count(row?.sent), dropped: count(row?.dropped), failed: count(row?.failed) };
     });
   } catch (error) {
     console.error("[email] usage not read:", error instanceof Error ? error.message : error);

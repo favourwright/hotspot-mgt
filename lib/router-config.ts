@@ -1,16 +1,15 @@
 import { routerLogin } from "@/lib/router-credentials";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { locations, routers } from "@/lib/db-schema";
 import { RouterConfig } from "@/lib/mikrotik";
 
 /**
  * Resolves a location to the router behind it, with its credentials.
  *
- * Why this is cached at all: resolving a location costs two Firestore reads
- * (the location document, then the router it points at). Anything that polls
- * the router pays that on every tick - a 15s poll from one open tab is ~480
- * reads an hour, which is how a dashboard quietly exhausts a daily quota.
- * Cached, polling costs no Firestore reads at all.
+ * Why this is cached at all: anything that polls the router would otherwise
+ * resolve the location on every tick - a 15s poll from one open tab is ~480
+ * lookups an hour. Cached, polling costs no database round-trips at all.
  *
  * Why an in-process Map rather than unstable_cache: this value contains the
  * router's password. Next's data cache persists to .next/cache on disk, and
@@ -32,7 +31,7 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
-// Concurrent misses for the same location share one Firestore lookup rather
+// Concurrent misses for the same location share one lookup rather
 // than each firing their own - several viewers opening the same page at once
 // is the normal case, not the exception.
 const inFlight = new Map<string, Promise<ResolvedRouter | null>>();
@@ -45,21 +44,17 @@ async function resolve(
   tenantId: string,
   locationId: string
 ): Promise<ResolvedRouter | null> {
-  const locationDoc = await adminDb
-    .collection(TENANT_COLLECTIONS.locations(tenantId))
-    .doc(locationId)
-    .get();
+  const [locationData] = await db()
+    .select({ name: locations.name, routerId: locations.routerId })
+    .from(locations)
+    .where(and(eq(locations.tenantId, tenantId), eq(locations.id, locationId)));
+  if (!locationData?.routerId) return null;
 
-  const locationData = locationDoc.data();
-  if (!locationDoc.exists || !locationData?.routerId) return null;
-
-  const routerDoc = await adminDb
-    .collection(TENANT_COLLECTIONS.routers(tenantId))
-    .doc(locationData.routerId)
-    .get();
-
-  const routerData = routerDoc.data();
-  if (!routerDoc.exists || !routerData) return null;
+  const [routerData] = await db()
+    .select()
+    .from(routers)
+    .where(and(eq(routers.tenantId, tenantId), eq(routers.id, locationData.routerId)));
+  if (!routerData) return null;
 
   return {
     config: {

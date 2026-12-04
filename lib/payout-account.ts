@@ -14,8 +14,7 @@
  * how a tenant's money would be taken.
  */
 import { randomUUID } from "crypto";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow, updateTenantRow } from "@/lib/tenant-row";
 import { knomadPay } from "@/lib/knomad-pay";
 import { ensureTenantPayee, type PayeeOutcome } from "@/lib/knomad-pay-payees";
 import { invalidateTenant } from "@/lib/tenant-cache";
@@ -52,8 +51,7 @@ export async function changePayoutAccount(input: {
   bankCode: string;
   accountNumber: string;
 }): Promise<{ ok: true; payeeReady: boolean; accountName: string; bankName: string } | { ok: false; status: number; error: string }> {
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(input.tenantId);
-  const tenant = (await tenantRef.get()).data();
+  const tenant = await readTenantRow(input.tenantId);
   if (!tenant) return { ok: false, status: 404, error: "Tenant not found" };
 
   const pay = knomadPay();
@@ -96,13 +94,12 @@ export async function changePayoutAccount(input: {
   const decision = decidePayoutChange(hasWorkingPayee, outcome);
   if (!decision.save) return { ok: false, status: decision.status, error: decision.error };
 
-  await tenantRef.update({
+  await updateTenantRow(input.tenantId, {
     bankName: bank.name,
     bankCode: bank.code,
     accountNumber: input.accountNumber,
     accountName,
     knomadPayeeReference: decision.payeeReference,
-    updatedAt: new Date(),
   });
   invalidateTenant(tenant.slug);
   console.info(`[payout] ${tenant.slug} changed payout account; payee ${decision.payeeReference ?? "pending"}`);

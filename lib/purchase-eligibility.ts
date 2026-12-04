@@ -10,13 +10,13 @@
  * used to be checked only after the charge.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantFields } from "@/lib/tenant-row";
+import { readRouterRow } from "@/lib/fleet-rows";
 import {
   getTenantCustomer,
   getActiveCustomerCount,
-  parseLocation,
-  parsePlan,
+  getTenantLocation,
+  getTenantPlan,
 } from "@/lib/firestore-helpers";
 import { getBillingPlanById } from "@/lib/billing-plans";
 import { noteCustomerLimitRefusal } from "@/lib/customer-limit-notice";
@@ -71,7 +71,7 @@ async function startOverflowAtLimit(
     const outcome = await startOverflowWithNotice({ tenantId: tenant.id });
     if (outcome.status !== "sent" && outcome.status !== "already") return null;
     // Read back what was written, by this call or a buyer a moment before.
-    const fresh = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenant.id).get()).data();
+    const fresh = await readTenantFields(tenant.id);
     if (!fresh) return null;
     const context = await resolveOverflowContext({ tenant: fresh, billingPlan });
     return context && sellsBeyondLimit(context.state) ? context : null;
@@ -101,15 +101,10 @@ export async function checkPurchaseEligibility(args: {
   let location: Location | null = null;
 
   if (args.planId && args.locationId) {
-    const [planDoc, locationDoc] = await Promise.all([
-      adminDb.collection(TENANT_COLLECTIONS.plans(tenant.id)).doc(args.planId).get(),
-      adminDb
-        .collection(TENANT_COLLECTIONS.locations(tenant.id))
-        .doc(args.locationId)
-        .get(),
+    [plan, location] = await Promise.all([
+      getTenantPlan(tenant.id, args.planId),
+      getTenantLocation(tenant.id, args.locationId),
     ]);
-    plan = parsePlan(planDoc);
-    location = parseLocation(locationDoc);
 
     // A plan belongs to exactly one location; buying it "at" another one
     // would provision it on a router it was never configured for.
@@ -120,11 +115,8 @@ export async function checkPurchaseEligibility(args: {
       return { ok: false, status: 404, reason: UNAVAILABLE };
     }
 
-    const routerDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.routers(tenant.id))
-      .doc(location.routerId)
-      .get();
-    if (!routerDoc.exists || !routerDoc.data()?.active) {
+    const router = await readRouterRow(tenant.id, location.routerId);
+    if (!router?.active) {
       return { ok: false, status: 503, reason: UNAVAILABLE };
     }
   }

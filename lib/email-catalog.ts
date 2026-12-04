@@ -83,11 +83,22 @@ export const EMAIL_CATALOG = [
     name: "Reset your password",
     audience: "account",
     description:
-      "The link to choose a new password, for any account, customer or owner. Sent by us rather than by Firebase so it looks like everything else and lands on our own /auth/action page. If our send fails, Firebase sends its own instead, so a reset never silently goes nowhere.",
+      "The link to choose a new password, for any account, customer or owner. Lands on our own /auth/action page; the link works once and for an hour.",
     trigger: "POST /api/auth/password-reset, from the forgot-password form",
     status: "wired",
     alwaysOn: true,
     variables: ["email", "reset_url"],
+  },
+  {
+    key: "account.email_changed",
+    name: "Your email address was changed",
+    audience: "account",
+    description:
+      "Sent to the OLD address once a change of email has gone through. The old address is told, never asked: not controlling it is the commonest reason to change it (lib/email-identity.ts). Takes over the notice Firebase used to send itself.",
+    trigger: "POST /api/auth/action, when a change-email link is spent",
+    status: "wired",
+    alwaysOn: true,
+    variables: ["previous_email", "new_email"],
   },
 
   // ---------------------------------------------------------------- customer
@@ -96,8 +107,8 @@ export const EMAIL_CATALOG = [
     name: "Welcome / account created",
     audience: "customer",
     description:
-      "Sent once, the first time an account is created. Only fires on genuine first registration - /api/auth/register is also called on every subsequent sign-in to re-sync claims and reconcile a changed email, and that path must never re-send it.",
-    trigger: "POST /api/auth/register, only when the user document is created",
+      "Sent once, the first time an account is created: only by the request whose profile row lands, so a retried signup never sends it twice.",
+    trigger: "POST /api/auth/signup, when the profile row is created",
     status: "wired",
     variables: ["customer_email", "app_url"],
   },

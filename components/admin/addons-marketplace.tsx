@@ -16,7 +16,6 @@ import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { leaveForCheckout } from "@/lib/checkout-return"
 import { RENEW_WINDOW_MS } from "@/lib/billing-periods"
-import { auth } from "@/lib/firebase"
 import { formatNaira } from "@/lib/utils"
 
 export interface MarketplaceAddon {
@@ -67,12 +66,10 @@ export function AddonsMarketplace({ addons }: AddonsMarketplaceProps) {
     setBusy(addon.key)
     setError("")
     try {
-      const token = await auth?.currentUser?.getIdToken()
       // The amount comes from the server, never from this component, and the payment is
       // applied from the server's own record of it (lib/billing-charges.ts).
       const prepared = await fetch(`/api/admin/addons/${addon.key}/checkout`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       }).then((r) => r.json())
       if (!prepared.success) {
         setError(prepared.error || "Could not start checkout.")

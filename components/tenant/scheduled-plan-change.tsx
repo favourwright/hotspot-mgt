@@ -7,7 +7,6 @@ import { CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "@/components/ui/toast";
-import { useAuth } from "@/providers/auth-provider";
 import { formatDay } from "@/lib/utils";
 
 /**
@@ -31,17 +30,14 @@ export function ScheduledPlanChangeNotice({
   canManage: boolean;
 }) {
   const router = useRouter();
-  const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const day = formatDay(new Date(effectiveAt));
 
   const keepCurrent = async () => {
     setBusy(true);
     try {
-      const token = await user?.getIdToken();
       const response = await fetch("/api/admin/billing/plan", {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
       });
       const json = await response.json();
       if (!json.success) throw new Error(json.error || "Couldn't cancel the change");

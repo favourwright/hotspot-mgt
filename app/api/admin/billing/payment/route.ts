@@ -18,8 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyOwnerWithTenant, handleAuthError } from "@/lib/auth-helpers";
 import { getPlanFeeState } from "@/lib/fee-waivers";
 import { startBillingCharge } from "@/lib/billing-charges";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantFields } from "@/lib/tenant-row";
 import { formatDay } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +33,7 @@ export async function POST(request: NextRequest) {
     if (!state.quote) {
       return NextResponse.json({ success: false, error: "There is nothing to pay right now." }, { status: 409 });
     }
-    const tenant = (await adminDb.collection(COLLECTIONS.TENANTS).doc(caller.tenantId).get()).data();
+    const tenant = await readTenantFields(caller.tenantId);
 
     const started = await startBillingCharge({
       kind: "plan",

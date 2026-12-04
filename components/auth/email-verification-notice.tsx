@@ -63,10 +63,8 @@ export function EmailVerificationNotice({
   async function send() {
     setSending(true);
     try {
-      const token = await user!.getIdToken();
       const response = await fetch("/api/auth/send-verification", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
       if (!data.success) throw new Error(data.error);

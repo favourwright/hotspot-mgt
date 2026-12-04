@@ -1,16 +1,16 @@
 /**
  * "Was this helpful?" on /developers, counted per section.
  *
- * One document per section with two counters, incremented in place, never a
- * document per click: the answers carry nothing but yes or no, and a public
- * endpoint that wrote a document per press would be a way to spend the
- * project's write quota. Only ids of sections that exist are accepted, so
- * nobody can create documents with names of their choosing.
+ * One row per section with two counters, incremented in place, never a row
+ * per click: the answers carry nothing but yes or no, and a public endpoint
+ * that wrote a row per press would be a way to fill the database. Only ids
+ * of sections that exist are accepted, so nobody can create rows with names
+ * of their choosing.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
+import { desc, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { docsFeedback } from "@/lib/db-schema";
 import { docsView } from "@/lib/docs-view";
 
 let known: Map<string, { title: string; group: string; href: string }> | null = null;
@@ -24,19 +24,30 @@ export function docsSectionIds(): Map<string, { title: string; group: string; hr
 export async function recordDocsFeedback(sectionId: string, helpful: boolean): Promise<boolean> {
   const section = docsSectionIds().get(sectionId);
   if (!section) return false;
-  await adminDb
-    .collection(COLLECTIONS.DOCS_FEEDBACK)
-    .doc(sectionId)
-    .set(
-      {
+  const now = new Date();
+  await db()
+    .insert(docsFeedback)
+    .values({
+      id: sectionId,
+      title: section.title,
+      group: section.group,
+      yes: helpful ? 1 : 0,
+      no: helpful ? 0 : 1,
+      lastYesAt: helpful ? now : null,
+      lastNoAt: helpful ? null : now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: docsFeedback.id,
+      set: {
         title: section.title,
         group: section.group,
-        [helpful ? "yes" : "no"]: FieldValue.increment(1),
-        [helpful ? "lastYesAt" : "lastNoAt"]: new Date(),
-        updatedAt: new Date(),
+        ...(helpful
+          ? { yes: sql`${docsFeedback.yes} + 1`, lastYesAt: now }
+          : { no: sql`${docsFeedback.no} + 1`, lastNoAt: now }),
+        updatedAt: now,
       },
-      { merge: true }
-    );
+    });
   return true;
 }
 
@@ -50,19 +61,18 @@ export interface DocsFeedbackRow {
 }
 
 export async function listDocsFeedback(): Promise<DocsFeedbackRow[]> {
-  const snap = await adminDb.collection(COLLECTIONS.DOCS_FEEDBACK).limit(500).get();
-  return snap.docs
-    .map((d) => {
-      const x = d.data();
-      const updated = x.updatedAt?.toDate?.() ?? (x.updatedAt instanceof Date ? x.updatedAt : null);
-      return {
-        id: d.id,
-        title: x.title ?? d.id,
-        group: x.group ?? "",
-        yes: typeof x.yes === "number" ? x.yes : 0,
-        no: typeof x.no === "number" ? x.no : 0,
-        updatedAt: updated ? updated.toISOString() : null,
-      };
-    })
-    .sort((a, b) => b.no - a.no || b.yes + b.no - (a.yes + a.no));
+  // Most "no" first, then most answered: the sections that need work.
+  const rows = await db()
+    .select()
+    .from(docsFeedback)
+    .orderBy(desc(docsFeedback.no), desc(sql`${docsFeedback.yes} + ${docsFeedback.no}`))
+    .limit(500);
+  return rows.map((x) => ({
+    id: x.id,
+    title: x.title,
+    group: x.group,
+    yes: x.yes,
+    no: x.no,
+    updatedAt: x.updatedAt.toISOString(),
+  }));
 }

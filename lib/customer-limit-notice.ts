@@ -39,7 +39,6 @@
  * through here, so it is always seen after the reset it needs.
  */
 
-import { FieldValue } from "firebase-admin/firestore";
 import { CUSTOMER_LIMIT_WARNING_SHARE } from "@/lib/active-customers";
 import { planUsageState } from "@/lib/plan-limit-catalog";
 
@@ -141,28 +140,30 @@ async function applyCustomerLimitNotice(
   count: number,
   send: CustomerLimitSender
 ): Promise<CustomerLimitEmail | null> {
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const { COLLECTIONS } = await import("@/lib/firebase-collections");
-  const ref = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
+  const { sql } = await import("drizzle-orm");
+  const { db } = await import("@/lib/db");
+  const { tenants } = await import("@/lib/db-schema");
+  const { lockTenantFields, setTenantFields } = await import("@/lib/tenant-row");
 
-  const outcome = await adminDb.runTransaction(async (tx) => {
-    const snapshot = await tx.get(ref);
-    if (!snapshot.exists) return null;
-    const stored = parseCustomerLimitNotice(snapshot.data()?.customerLimitNotice);
+  // The tenant row is locked for the decision, so two sales crossing the
+  // limit at once send one email, not two.
+  const outcome = await db().transaction(async (tx) => {
+    const tenant = await lockTenantFields(tx, tenantId);
+    if (!tenant) return null;
+    const stored = parseCustomerLimitNotice(tenant.customerLimitNotice);
     const decision = decideCustomerLimitNotice(count, limit, stored, new Date());
     const { write } = decision;
-    if (write.kind === "clear") tx.update(ref, { customerLimitNotice: null });
+    if (write.kind === "clear") await setTenantFields(tx, tenantId, { customerLimitNotice: null });
     if (write.kind === "set") {
-      tx.update(ref, {
-        customerLimitNotice: {
-          level: write.level,
-          limit: write.limit,
-          sentAt: FieldValue.serverTimestamp(),
-          reminded: false,
-        },
+      await setTenantFields(tx, tenantId, {
+        customerLimitNotice: { level: write.level, limit: write.limit, sentAt: new Date(), reminded: false },
       });
     }
-    if (write.kind === "remind") tx.update(ref, { "customerLimitNotice.reminded": true });
+    if (write.kind === "remind") {
+      await setTenantFields(tx, tenantId, {
+        customerLimitNotice: sql`jsonb_set(${tenants.customerLimitNotice}, '{reminded}', 'true'::jsonb)`,
+      } as never);
+    }
     return decision.send ? { email: decision.send, reachedSince: stored?.sentAt ?? null } : null;
   });
 
@@ -237,12 +238,11 @@ async function sellsBeyondLimitNow(tenantId: string) {
     const { getPlatformConfig } = await import("@/lib/platform-config");
     const { overflowBilling } = await getPlatformConfig();
     if (overflowBilling !== "live" && overflowBilling !== "suspended") return null;
-    const { adminDb } = await import("@/lib/firebase-admin");
-    const { COLLECTIONS } = await import("@/lib/firebase-collections");
+    const { readTenantFields } = await import("@/lib/tenant-row");
     const { getBillingPlanById } = await import("@/lib/billing-plans");
     const { resolveOverflowContext } = await import("@/lib/customer-seats");
     const { sellsBeyondLimit } = await import("@/lib/overflow");
-    const tenant = (await adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId).get()).data();
+    const tenant = await readTenantFields(tenantId);
     if (!tenant?.planId) return null;
     const context = await resolveOverflowContext({ tenant, billingPlan: await getBillingPlanById(tenant.planId) });
     return context && sellsBeyondLimit(context.state) ? context : null;

@@ -19,12 +19,13 @@
  * it: it is where a tenant goes when a customer has paid and got nothing.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { parseVouchers } from "@/lib/firestore-helpers";
+import { and, count, desc, eq, gte, lte, type SQL } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { vouchers } from "@/lib/db-schema";
+import { byteOrder, keysetBefore, parseRow } from "@/lib/db-rows";
+import { VoucherSchema } from "@/types/schemas";
 import { startOfTodayInDisplayZone } from "@/lib/utils";
 import { Voucher } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
 
 type VoucherStatus = Voucher["status"];
 
@@ -65,7 +66,7 @@ function encodeCursor(voucher: Voucher): string {
 
 function decodeCursor(
   cursor: string
-): { createdAt: Timestamp; id: string } | null {
+): { createdAt: Date; id: string } | null {
   const separator = cursor.indexOf("_");
   if (separator <= 0) return null;
 
@@ -73,18 +74,24 @@ function decodeCursor(
   const id = cursor.slice(separator + 1);
   if (!Number.isFinite(millis) || !id) return null;
 
-  return { createdAt: Timestamp.fromMillis(millis), id };
+  return { createdAt: new Date(millis), id };
 }
 
-function applyFilters(
-  query: FirebaseFirestore.Query,
-  filters: VoucherFilters
-): FirebaseFirestore.Query {
-  let next = query;
-  if (filters.status) next = next.where("status", "==", filters.status);
-  if (filters.from) next = next.where("createdAt", ">=", filters.from);
-  if (filters.to) next = next.where("createdAt", "<=", filters.to);
-  return next;
+function applyFilters(tenantId: string, filters: VoucherFilters, extra?: SQL): SQL | undefined {
+  return and(
+    eq(vouchers.tenantId, tenantId),
+    filters.status ? eq(vouchers.status, filters.status) : undefined,
+    filters.from ? gte(vouchers.createdAt, filters.from) : undefined,
+    filters.to ? lte(vouchers.createdAt, filters.to) : undefined,
+    extra
+  );
+}
+
+const toVoucher = (r: typeof vouchers.$inferSelect) => parseRow(VoucherSchema, "vouchers", r) as Voucher;
+
+async function countVouchers(where: SQL | undefined): Promise<number> {
+  const [row] = await db().select({ n: count() }).from(vouchers).where(where);
+  return row.n;
 }
 
 export interface VoucherPage {
@@ -101,36 +108,30 @@ export async function queryVouchers(params: {
 }): Promise<VoucherPage> {
   const pageSize = params.pageSize ?? VOUCHERS_PAGE_SIZE;
 
-  const collection = adminDb.collection(
-    TENANT_COLLECTIONS.vouchers(params.tenantId)
-  );
-
-  let query = applyFilters(collection, params.filters)
-    .orderBy("createdAt", "desc")
-    // The tiebreaker the cursor depends on. Two vouchers bought in the same
-    // second is ordinary on a busy portal, and without this a cursor that
-    // cannot break the tie repeats a row or skips one.
-    .orderBy("__name__", "desc");
-
-  if (params.cursor) {
-    const decoded = decodeCursor(params.cursor);
-    if (decoded) {
-      // A DocumentReference, not the bare id: `__name__` orders by full
-      // resource path, so an id alone never matches a position and "Next"
-      // returns page one for ever.
-      query = query.startAfter(decoded.createdAt, collection.doc(decoded.id));
-    }
-  }
-
-  const snapshot = await query.limit(pageSize + 1).get();
-  const vouchers = parseVouchers(snapshot.docs.slice(0, pageSize));
-  const hasMore = snapshot.docs.length > pageSize;
+  const decoded = params.cursor ? decodeCursor(params.cursor) : null;
+  // The id is the tiebreaker the cursor depends on. Two vouchers bought in
+  // the same second is ordinary on a busy portal, and without it a cursor
+  // that cannot break the tie repeats a row or skips one.
+  const rows = await db()
+    .select()
+    .from(vouchers)
+    .where(
+      applyFilters(
+        params.tenantId,
+        params.filters,
+        decoded ? keysetBefore(vouchers.createdAt, vouchers.id, decoded.createdAt, decoded.id) : undefined
+      )
+    )
+    .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+    .limit(pageSize + 1);
+  const page = rows.slice(0, pageSize).map(toVoucher);
+  const hasMore = rows.length > pageSize;
 
   return {
-    vouchers,
+    vouchers: page,
     nextCursor:
-      hasMore && vouchers.length > 0
-        ? encodeCursor(vouchers[vouchers.length - 1])
+      hasMore && page.length > 0
+        ? encodeCursor(page[page.length - 1])
         : null,
   };
 }
@@ -165,29 +166,20 @@ export async function getVoucherTotals(params: {
   tenantId: string;
   filters: VoucherFilters;
 }): Promise<VoucherTotals> {
-  const collection = adminDb.collection(
-    TENANT_COLLECTIONS.vouchers(params.tenantId)
-  );
   const todayStart = startOfTodayInDisplayZone();
 
   const activeApplies =
     params.filters.status === null || params.filters.status === "active";
 
   const [filtered, active, today] = await Promise.all([
-    applyFilters(collection, params.filters).count().get(),
+    countVouchers(applyFilters(params.tenantId, params.filters)),
     activeApplies
-      ? applyFilters(collection, { ...params.filters, status: "active" })
-          .count()
-          .get()
-      : null,
-    collection.where("createdAt", ">=", todayStart).count().get(),
+      ? countVouchers(applyFilters(params.tenantId, { ...params.filters, status: "active" }))
+      : 0,
+    countVouchers(and(eq(vouchers.tenantId, params.tenantId), gte(vouchers.createdAt, todayStart))),
   ]);
 
-  return {
-    count: filtered.data().count,
-    activeCount: active ? active.data().count : 0,
-    todayCount: today.data().count,
-  };
+  return { count: filtered, activeCount: active, todayCount: today };
 }
 
 /** Just the row count, for the failed queue - it has no other figure. */
@@ -195,13 +187,7 @@ export async function getVoucherCount(params: {
   tenantId: string;
   filters: VoucherFilters;
 }): Promise<number> {
-  const snapshot = await applyFilters(
-    adminDb.collection(TENANT_COLLECTIONS.vouchers(params.tenantId)),
-    params.filters
-  )
-    .count()
-    .get();
-  return snapshot.data().count;
+  return countVouchers(applyFilters(params.tenantId, params.filters));
 }
 
 /**
@@ -226,28 +212,26 @@ export async function lookupVouchers(params: {
   const term = params.term.trim();
   if (!term) return [];
 
-  const collection = adminDb.collection(
-    TENANT_COLLECTIONS.vouchers(params.tenantId)
-  );
-
+  const mine = eq(vouchers.tenantId, params.tenantId);
   const [byUsername, byEmail] = await Promise.all([
-    collection.where("username", "==", term).limit(25).get(),
-    collection
-      .where("userEmail", "==", term.toLowerCase())
-      .orderBy("createdAt", "desc")
-      .limit(25)
-      .get(),
+    db().select().from(vouchers).where(and(mine, eq(vouchers.username, term))).orderBy(byteOrder(vouchers.id)).limit(25),
+    db()
+      .select()
+      .from(vouchers)
+      .where(and(mine, eq(vouchers.userEmail, term.toLowerCase())))
+      .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+      .limit(25),
   ]);
 
   // A username and an email can both match when someone pastes something
   // that is somehow each, so the ids are deduped rather than assumed
   // disjoint.
   const seen = new Set<string>();
-  const docs = [...byUsername.docs, ...byEmail.docs].filter((doc) => {
-    if (seen.has(doc.id)) return false;
-    seen.add(doc.id);
-    return true;
-  });
-
-  return parseVouchers(docs);
+  return [...byUsername, ...byEmail]
+    .filter((row) => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    })
+    .map(toVoucher);
 }

@@ -2,16 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import {
-  applyActionCode,
-  checkActionCode,
-  confirmPasswordReset,
-  verifyPasswordResetCode,
-} from "@firebase/auth";
 import { CircleCheck, TriangleAlert } from "lucide-react";
 
-import { auth } from "@/lib/firebase";
 import { safeRedirect } from "@/lib/safe-redirect";
+import { refreshSession } from "@/lib/session-client";
 import { Button } from "@/components/system/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,20 +19,12 @@ import {
 } from "@/components/system/surface-card";
 
 /**
- * Handles every Firebase email action link.
+ * Handles every link we email: confirm an address, change it, reset a
+ * password (lib/email-identity.ts). The server spends the code
+ * (/api/auth/action); this page only asks and says what happened.
  *
- * **Every** is load-bearing. Pointing a template at this page takes Firebase's
- * own handler out of the loop for that template, and the one already in
- * production is password reset (`forgot-password-form.tsx`). A handler that
- * only knew about email verification would leave resets landing on a page
- * that shrugged - the email still sending, the link still valid, and nobody
- * able to finish. So `resetPassword` is implemented here in full, new-password
- * form and all, and anything unrecognised says so plainly instead of
- * rendering nothing.
- *
- * `recoverEmail` matters for the same reason and is easier to miss: Firebase
- * sends it to the OLD address when an email changes, and it is the only way
- * back if a change was not the owner's doing.
+ * Links Firebase sent before the move carry codes the server does not know,
+ * and get "expired or already used", which is true enough: ask for a new one.
  */
 
 type Phase =
@@ -57,11 +43,45 @@ const DONE_COPY: Record<string, { title: string; body: string }> = {
     title: "Email address updated",
     body: "Your account now uses this address. Sign in with it from now on.",
   },
-  recoverEmail: {
-    title: "Email change reversed",
-    body: "Your account is back on its previous address. If you did not request that change, change your password now.",
-  },
 };
+
+class ActionError extends Error {
+  constructor(public title: string, message: string) {
+    super(message);
+  }
+}
+
+/**
+ * One request per code per page load. Spending a code is one-way, and React
+ * runs effects twice in development, so a second POST would report the
+ * first one's success as "already used".
+ */
+const inFlight = new Map<string, Promise<{ email: string }>>();
+
+function postAction(body: Record<string, unknown>): Promise<{ email: string }> {
+  const key = JSON.stringify(body);
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const request = (async () => {
+    const response = await fetch("/api/auth/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    if (!response) {
+      throw new ActionError("We couldn't reach the server", "Check your connection and open the link again.");
+    }
+    const json = await response.json().catch(() => null);
+    if (response.ok && json?.success) return json.data as { email: string };
+    const message = json?.error ?? "We couldn't complete that. Ask for a new link and try again.";
+    if (response.status === 410) throw new ActionError("This link has expired or was already used", message);
+    if (response.status === 409) throw new ActionError("That address is taken", message);
+    if (response.status === 400) throw new ActionError("This link is incomplete", message);
+    throw new ActionError("Something went wrong", message);
+  })();
+  inFlight.set(key, request);
+  return request;
+}
 
 /** A mode this page handles. Own keys only: `"constructor" in DONE_COPY` is true. */
 function isKnownMode(mode: string): boolean {
@@ -84,17 +104,11 @@ export function AuthAction() {
   // lib/safe-redirect.ts exists to close on the sign-in page.
   const continueUrl = safeRedirect(params.get("continueUrl"));
 
-  // What can be said from the URL alone, before asking Firebase anything.
+  // What can be said from the URL alone, before asking the server anything.
   // Worked out during render rather than set from the effect below, so a
   // broken link shows its error on the first paint instead of after a
-  // "working" flash, and the effect only ever sets what Firebase answers.
-  const urlError: Phase | null = !auth
-    ? {
-        kind: "error",
-        title: "Something went wrong",
-        body: "We could not start up properly. Reload the page and try again.",
-      }
-    : !mode || !oobCode
+  // "working" flash, and the effect only ever sets what the server answers.
+  const urlError: Phase | null = !mode || !oobCode
       ? {
           kind: "error",
           title: "This link is incomplete",
@@ -110,7 +124,7 @@ export function AuthAction() {
   const phase = urlError ?? answered;
 
   useEffect(() => {
-    if (!auth || !mode || !oobCode) return;
+    if (!mode || !oobCode) return;
     if (!(isKnownMode(mode))) return;
 
     let cancelled = false;
@@ -120,31 +134,18 @@ export function AuthAction() {
         if (mode === "resetPassword") {
           // Resolves the account the code belongs to, and fails here rather
           // than after they have typed a new password twice.
-          const email = await verifyPasswordResetCode(auth!, oobCode);
+          const { email } = await postAction({ mode, code: oobCode, check: true });
           if (!cancelled) setPhase({ kind: "password", email });
           return;
         }
 
-        if (
-          mode === "verifyEmail" ||
-          mode === "verifyAndChangeEmail" ||
-          mode === "recoverEmail"
-        ) {
-          // Inspected before being spent: an expired code should produce
-          // "ask for another" rather than a raw failure, and applying it is
-          // one-way.
-          await checkActionCode(auth!, oobCode);
-          await applyActionCode(auth!, oobCode);
-
-          // Our own copies of the address follow Firebase's. Best effort and
-          // only when signed in on this device - the authoritative catch-up
-          // runs on the next sign-in (app/api/auth/register).
-          await syncEmail();
-
-          if (!cancelled) {
-            setPhase({ kind: "done", ...DONE_COPY[mode], continueUrl });
-          }
-          return;
+        // Our copies of the address follow on the server, in the same request.
+        await postAction({ mode, code: oobCode });
+        // A signed-in tab on this device shows the new address or the
+        // cleared notice without a reload.
+        void refreshSession();
+        if (!cancelled) {
+          setPhase({ kind: "done", ...DONE_COPY[mode], continueUrl });
         }
       } catch (error) {
         if (cancelled) return;
@@ -174,7 +175,7 @@ export function AuthAction() {
 
       setSubmitting(true);
       try {
-        await confirmPasswordReset(auth!, oobCode!, password);
+        await postAction({ mode: "resetPassword", code: oobCode!, newPassword: password });
         setPhase({
           kind: "done",
           title: "Password changed",
@@ -297,68 +298,9 @@ export function AuthAction() {
   );
 }
 
-/**
- * Tells the server to bring our copies of the address in line.
- *
- * Only possible when the person happens to be signed in on the device they
- * opened the email on. Silent when they are not - the reconcile also runs on
- * the next sign-in, which is the path that actually guarantees it.
- */
-async function syncEmail(): Promise<void> {
-  try {
-    const user = auth?.currentUser;
-    if (!user) return;
-    // Forced refresh: the change just committed, so the cached token still
-    // carries the old address.
-    const token = await user.getIdToken(true);
-    await fetch("/api/auth/register", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ uid: user.uid, email: user.email ?? "" }),
-    });
-  } catch (error) {
-    console.error("Email sync after action failed:", error);
-  }
-}
-
-/** Firebase error codes, as a sentence rather than a code. */
+/** What went wrong, as a title and a sentence. */
 function describe(error: unknown): { title: string; body: string } {
-  const code = (error as { code?: string })?.code ?? "";
-
-  if (code.includes("expired-action-code")) {
-    return {
-      title: "This link has expired",
-      body: "Links are only good for a short while. Ask for a new one and it will work.",
-    };
-  }
-  if (code.includes("invalid-action-code")) {
-    return {
-      title: "This link has already been used",
-      body: "Each link works once. If you still need to finish this, ask for a new one.",
-    };
-  }
-  if (code.includes("user-disabled")) {
-    return {
-      title: "This account is disabled",
-      body: "Get in touch with support and we'll sort it out.",
-    };
-  }
-  if (code.includes("user-not-found")) {
-    return {
-      title: "We couldn't find that account",
-      body: "It may have been removed. Get in touch with support if that's unexpected.",
-    };
-  }
-  if (code.includes("weak-password")) {
-    return {
-      title: "Pick a stronger password",
-      body: "Use at least 6 characters.",
-    };
-  }
-
+  if (error instanceof ActionError) return { title: error.title, body: error.message };
   console.error("Auth action failed:", error);
   return {
     title: "Something went wrong",

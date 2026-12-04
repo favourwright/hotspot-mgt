@@ -15,7 +15,6 @@ import {
 } from "@/components/system/dialog"
 import { Panel } from "@/components/system/surface-card"
 import { leaveForCheckout } from "@/lib/checkout-return"
-import { useAuth } from "@/providers/auth-provider"
 import { describeFeeDiscount, formatDay, formatNaira } from "@/lib/utils"
 import type { PlanFeeStatus } from "@/lib/billing-periods"
 
@@ -44,7 +43,6 @@ interface PlanPaymentProps {
  * cancel. What can be paid, and for how much, is decided by the server (`quote`).
  */
 export function PlanPayment({ status, monthlyFee, planName, quote, locked, canManage }: PlanPaymentProps) {
-  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -54,10 +52,8 @@ export function PlanPayment({ status, monthlyFee, planName, quote, locked, canMa
     setBusy(true)
     setError(null)
     try {
-      const token = await user?.getIdToken()
       const response = await fetch("/api/admin/billing/payment", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       })
       const json = await response.json()
       if (!json.success) throw new Error(json.error || "Could not start the payment")

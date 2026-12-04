@@ -67,7 +67,6 @@ import {
 } from "lucide-react"
 import { Location, Plan, Router } from "@/types/schemas"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 
 interface LocationsTableProps {
   initialLocations: Location[]
@@ -173,14 +172,10 @@ export function LocationsTable({
     setPortalBusy(locationId)
     setPortalAction(action)
     try {
-      if (!auth || !auth.currentUser) {
-        throw new Error("Not authenticated")
-      }
-      const token = await auth.currentUser.getIdToken()
 
       const response = await fetch(
         `/api/admin/locations/${locationId}/${action}-portal`,
-        { method: "POST", headers: { Authorization: `Bearer ${token}` } }
+        { method: "POST" }
       )
 
       const result = await response.json()
@@ -235,18 +230,11 @@ export function LocationsTable({
   const handleSetupExpiry = async (locationId: string) => {
     setSettingUpExpiry(locationId)
     try {
-      if (!auth || !auth.currentUser) {
-        throw new Error("Not authenticated")
-      }
-      const token = await auth.currentUser.getIdToken()
 
       const response = await fetch(
         `/api/admin/locations/${locationId}/setup-expiry-system`,
         {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
         }
       )
 

@@ -22,8 +22,10 @@
  */
 
 import { routerLogin } from "@/lib/router-credentials";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { hooks, locations } from "@/lib/db-schema";
+import { readRouterRow } from "@/lib/fleet-rows";
 import {
   WALLED_GARDEN_HOOK_COMMENT,
   syncWalledGardenComment,
@@ -64,21 +66,17 @@ export function syncRouterHookGarden(config: RouterConfig, host: string | null) 
 export async function syncTenantHookGarden(tenantId: string): Promise<HookGardenSync> {
   const host = await hookGardenHost(tenantId);
 
-  const locations = await adminDb
-    .collection(TENANT_COLLECTIONS.locations(tenantId))
-    .limit(200)
-    .get();
-  const installed = locations.docs.filter((d) => d.data().portalInstalledAt);
+  const installed = await db()
+    .select({ id: locations.id, name: locations.name, routerId: locations.routerId })
+    .from(locations)
+    .where(and(eq(locations.tenantId, tenantId), isNotNull(locations.portalInstalledAt)))
+    .limit(200);
 
   let synced = 0;
   const failed: string[] = [];
   for (const location of installed) {
-    const name = (location.data().name as string) || location.id;
-    const routerId = location.data().routerId as string | undefined;
-    const router = routerId
-      ? await adminDb.collection(TENANT_COLLECTIONS.routers(tenantId)).doc(routerId).get()
-      : null;
-    const r = router?.data();
+    const name = location.name || location.id;
+    const r = location.routerId ? await readRouterRow(tenantId, location.routerId) : null;
     if (!r) {
       failed.push(name);
       continue;
@@ -104,8 +102,7 @@ export async function syncTenantHookGarden(tenantId: string): Promise<HookGarden
   }
 
   const outcome: HookGardenSync = { at: new Date().toISOString(), host, synced, failed };
-  const hooks = await adminDb.collection(TENANT_COLLECTIONS.hooks(tenantId)).limit(20).get();
-  await Promise.all(hooks.docs.map((d) => d.ref.update({ walledGardenSync: outcome })));
+  await db().update(hooks).set({ walledGardenSync: outcome }).where(eq(hooks.tenantId, tenantId));
   invalidateTenantHooks(tenantId);
   return outcome;
 }

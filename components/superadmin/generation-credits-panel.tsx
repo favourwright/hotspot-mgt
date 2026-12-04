@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 import { formatDate, formatNaira } from "@/lib/utils"
 
 interface Quota {
@@ -32,13 +31,10 @@ interface LedgerEntry {
 }
 
 async function authedFetch(url: string, init?: RequestInit) {
-  if (!auth?.currentUser) throw new Error("Not authenticated")
-  const token = await auth.currentUser.getIdToken()
   const response = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
       ...(init?.headers ?? {}),
     },
   })

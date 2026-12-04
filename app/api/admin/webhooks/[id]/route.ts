@@ -9,7 +9,7 @@ import { verifyOwnerWithTenant } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
 import { assertHookUrl, checkHookHostResolves } from "@/lib/safe-fetch";
-import { endpointRef, endpointView, invalidateTenantEndpoints, listTenantEndpoints } from "@/lib/webhooks";
+import { deleteEndpoint, endpointView, invalidateTenantEndpoints, listTenantEndpoints, updateEndpoint } from "@/lib/webhooks";
 import { loadOwnedEndpoint, updateEndpointSchema } from "@/lib/webhook-admin";
 import { badRequest, hookErrorResponse } from "@/lib/decision-hook-admin";
 
@@ -29,7 +29,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
     if (!(await loadOwnedEndpoint(owner.tenantId, id))) return badRequest("Endpoint not found", 404);
 
-    const update: Record<string, unknown> = { updatedAt: new Date() };
+    const update: Parameters<typeof updateEndpoint>[2] = {};
     if (input.url !== undefined) {
       const url = assertHookUrl(input.url).toString();
       await checkHookHostResolves(url);
@@ -45,7 +45,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       }
     }
 
-    await endpointRef(owner.tenantId, id).update(update);
+    await updateEndpoint(owner.tenantId, id, update);
     invalidateTenantEndpoints(owner.tenantId);
     const updated = (await listTenantEndpoints(owner.tenantId)).find((e) => e.id === id);
     return NextResponse.json({ success: true, data: updated ? endpointView(updated) : null });
@@ -59,7 +59,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     const { id } = await params;
     const owner = await verifyOwnerWithTenant(request.headers.get("authorization"));
     if (!(await loadOwnedEndpoint(owner.tenantId, id))) return badRequest("Endpoint not found", 404);
-    await endpointRef(owner.tenantId, id).delete();
+    await deleteEndpoint(owner.tenantId, id);
     invalidateTenantEndpoints(owner.tenantId);
     // Its pending deliveries cancel themselves on their next attempt.
     return NextResponse.json({ success: true, data: null });

@@ -15,10 +15,10 @@
  * hard cap included, is left alone.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { db } from "@/lib/db";
+import { lockTenantFields, readTenantFields } from "@/lib/tenant-row";
 import { getAllBillingPlans, getBillingPlanById } from "@/lib/billing-plans";
-import { overflowMonthRef } from "@/lib/customer-seats";
+import { readOverflowMonth } from "@/lib/customer-seats";
 import { writeOverflowTerms } from "@/lib/overflow-terms";
 import { notifyOverflowNotice } from "@/lib/notifications";
 import {
@@ -41,8 +41,7 @@ export async function startOverflowWithNotice(input: {
   now?: Date;
 }): Promise<NoticeOutcome> {
   const now = input.now ?? new Date();
-  const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(input.tenantId);
-  const tenant = (await tenantRef.get()).data();
+  const tenant = await readTenantFields(input.tenantId);
   if (!tenant) return { status: "skipped", reason: "no_tenant" };
   const existing = parseOverflowTerms(tenant.overflow);
   if (existing) return { status: "already", startsAt: existing.startsAt };
@@ -67,10 +66,11 @@ export async function startOverflowWithNotice(input: {
   // Their numbers since the start of last month, from the shadow tallies.
   const months = lagosMonths(now);
   const [prev, curr] = await Promise.all([
-    overflowMonthRef(input.tenantId, months.previous).get(),
-    overflowMonthRef(input.tenantId, months.current).get(),
+    readOverflowMonth(input.tenantId, months.previous),
+    readOverflowMonth(input.tenantId, months.current),
   ]);
-  const sum = (field: string) => Number(prev.get(field) ?? 0) + Number(curr.get(field) ?? 0);
+  const sum = (field: "shadowCommissionKobo" | "shadowSales" | "refusals") =>
+    Number(prev?.[field] ?? 0) + Number(curr?.[field] ?? 0);
   const wouldBe = sum("shadowCommissionKobo");
   const shadowSummary = shadowSummaryNote({
     periodLabel: months.sinceLabel,
@@ -85,10 +85,10 @@ export async function startOverflowWithNotice(input: {
     next: next ? { name: next.name, monthlyFee: next.monthlyFee, extraFeeKobo: next.monthlyFee - plan.monthlyFee } : null,
   });
 
-  const written = await adminDb.runTransaction(async (tx) => {
-    // Re-read: another buyer at the limit may have started it a moment ago.
-    if (parseOverflowTerms((await tx.get(tenantRef)).data()?.overflow)) return false;
-    writeOverflowTerms(tx, input.tenantId, { terms, source: "auto", by: "system", at: now });
+  const written = await db().transaction(async (tx) => {
+    // Re-read, locked: another buyer at the limit may have started it a moment ago.
+    if (parseOverflowTerms((await lockTenantFields(tx, input.tenantId))?.overflow)) return false;
+    await writeOverflowTerms(tx, input.tenantId, { terms, source: "auto", by: "system", at: now });
     return true;
   });
   if (!written) return { status: "already", startsAt: null };

@@ -12,20 +12,14 @@
  * anything the browser said about a code.
  */
 
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { desc, eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { coupons } from "@/lib/db-schema";
 import { Coupon, DiscountType } from "@/types/schemas";
-import { Timestamp } from "firebase-admin/firestore";
-
-function toDate(value: unknown): Date | null {
-  if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
-  return null;
-}
 
 /**
  * Codes are matched case- and whitespace-insensitively, because they are
- * typed by hand off an ad. The normalised form is the document id, so this
+ * typed by hand off an ad. The normalised form is the primary key, so this
  * function is the only definition of what "the same code" means.
  */
 /**
@@ -39,42 +33,31 @@ export function normalizeCouponCode(raw: string): string {
   return raw.trim().toUpperCase();
 }
 
-function parseCoupon(doc: FirebaseFirestore.DocumentSnapshot): Coupon | null {
-  const data = doc.data();
-  if (!data) return null;
-
+function parseCoupon(row: typeof coupons.$inferSelect): Coupon {
   return {
-    code: doc.id,
-    description: data.description ?? "",
-    discountType: data.discountType === "amount" ? "amount" : "percent",
-    discountValue: data.discountValue ?? 100,
-    durationDays: data.durationDays ?? 0,
-    maxRedemptions: data.maxRedemptions ?? null,
-    timesRedeemed: data.timesRedeemed ?? 0,
-    expiresAt: toDate(data.expiresAt),
-    active: data.active ?? false,
-    createdBy: data.createdBy ?? null,
-    createdAt: toDate(data.createdAt) ?? new Date(0),
-    updatedAt: toDate(data.updatedAt) ?? new Date(0),
+    code: row.code,
+    description: row.description,
+    discountType: row.discountType === "amount" ? "amount" : "percent",
+    discountValue: row.discountValue,
+    durationDays: row.durationDays,
+    maxRedemptions: row.maxRedemptions,
+    timesRedeemed: row.timesRedeemed,
+    expiresAt: row.expiresAt,
+    active: row.active,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
 }
 
 export async function getCoupon(code: string): Promise<Coupon | null> {
-  const doc = await adminDb
-    .collection(COLLECTIONS.COUPONS)
-    .doc(normalizeCouponCode(code))
-    .get();
-  return doc.exists ? parseCoupon(doc) : null;
+  const [row] = await db().select().from(coupons).where(eq(coupons.code, normalizeCouponCode(code)));
+  return row ? parseCoupon(row) : null;
 }
 
 export async function listCoupons(): Promise<Coupon[]> {
-  const snapshot = await adminDb
-    .collection(COLLECTIONS.COUPONS)
-    .orderBy("createdAt", "desc")
-    .get();
-  return snapshot.docs
-    .map(parseCoupon)
-    .filter((c): c is Coupon => c !== null);
+  const rows = await db().select().from(coupons).orderBy(desc(coupons.createdAt), coupons.code);
+  return rows.map(parseCoupon);
 }
 
 /**
@@ -166,8 +149,9 @@ export async function validateCoupon(
 /**
  * Claim one redemption, or fail.
  *
- * In a transaction, because `maxRedemptions` is otherwise a check-then-act
- * that two simultaneous signups both pass. Everything the caller needs to
+ * In a transaction with the coupon's row locked, because `maxRedemptions` is
+ * otherwise a check-then-act that two simultaneous signups both pass: the
+ * second waits for the first, then sees its redemption. Everything the caller needs to
  * write the waiver comes back from here, so the duration can never be taken
  * from the request body.
  *
@@ -189,23 +173,21 @@ export async function redeemCoupon(
     }
   | { ok: false; reason: CouponRejection }
 > {
-  const ref = adminDb
-    .collection(COLLECTIONS.COUPONS)
-    .doc(normalizeCouponCode(code));
+  const key = normalizeCouponCode(code);
 
-  return adminDb.runTransaction(async (tx) => {
-    const doc = await tx.get(ref);
-    const coupon = doc.exists ? parseCoupon(doc) : null;
+  return db().transaction(async (tx) => {
+    const [row] = await tx.select().from(coupons).where(eq(coupons.code, key)).for("update");
+    const coupon = row ? parseCoupon(row) : null;
 
     const check = checkCoupon(coupon, now);
     if (!check.valid || !coupon) {
       return { ok: false as const, reason: check.reason ?? "not-found" };
     }
 
-    tx.update(ref, {
-      timesRedeemed: coupon.timesRedeemed + 1,
-      updatedAt: now,
-    });
+    await tx
+      .update(coupons)
+      .set({ timesRedeemed: sql`${coupons.timesRedeemed} + 1`, updatedAt: now })
+      .where(eq(coupons.code, key));
 
     return {
       ok: true as const,

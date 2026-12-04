@@ -32,9 +32,9 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { customerLinks, hookLinkStates } from "@/lib/db-schema";
 
 /** How long a customer has to finish verifying on the tenant's site. */
 export const LINK_STATE_TTL_MS = 15 * 60 * 1000;
@@ -88,14 +88,13 @@ export async function createLinkState(args: {
 }): Promise<string> {
   const state = randomBytes(24).toString("hex");
   const now = Date.now();
-  await adminDb
-    .collection(COLLECTIONS.HOOK_LINK_STATES)
-    .doc(state)
-    .create({
+  await db()
+    .insert(hookLinkStates)
+    .values({
       ...args,
+      state,
       expiresAt: new Date(now + LINK_STATE_TTL_MS),
       usedAt: null,
-      createdAt: FieldValue.serverTimestamp(),
       // Purged with the other short-lived records by the reconcile cron.
       deleteAt: new Date(now + 24 * 60 * 60 * 1000),
     });
@@ -104,9 +103,8 @@ export async function createLinkState(args: {
 
 export async function readLinkState(state: string): Promise<LinkState | null> {
   if (!/^[0-9a-f]{48}$/.test(state)) return null;
-  const snap = await adminDb.collection(COLLECTIONS.HOOK_LINK_STATES).doc(state).get();
-  if (!snap.exists) return null;
-  return fromData(snap.data()!);
+  const [row] = await db().select().from(hookLinkStates).where(eq(hookLinkStates.state, state));
+  return row ? fromRow(row) : null;
 }
 
 /**
@@ -119,50 +117,44 @@ export async function completeLink(args: {
   uid: string;
   externalId: string;
 }): Promise<{ ok: true; link: LinkState } | { ok: false; problem: LinkStateProblem }> {
-  const stateRef = adminDb.collection(COLLECTIONS.HOOK_LINK_STATES).doc(args.state);
-
-  return adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(stateRef);
-    const state = snap.exists ? fromData(snap.data()!) : null;
+  return db().transaction(async (tx) => {
+    // Locked, so a state is used once even if its callback arrives twice.
+    const [row] = await tx
+      .select()
+      .from(hookLinkStates)
+      .where(eq(hookLinkStates.state, args.state))
+      .for("update");
+    const state = row ? fromRow(row) : null;
     const problem = checkLinkState(state, args.uid, new Date());
     if (problem || !state) return { ok: false as const, problem: problem ?? "missing" };
 
-    tx.update(stateRef, { usedAt: FieldValue.serverTimestamp() });
-    tx.set(
-      adminDb.collection(TENANT_COLLECTIONS.customerLinks(state.tenantId)).doc(args.uid),
-      {
-        externalId: args.externalId,
-        hookId: state.hookId,
-        linkedAt: FieldValue.serverTimestamp(),
-      }
-    );
+    const now = new Date();
+    await tx.update(hookLinkStates).set({ usedAt: now }).where(eq(hookLinkStates.state, args.state));
+    const link = { externalId: args.externalId, hookId: state.hookId, linkedAt: now };
+    await tx
+      .insert(customerLinks)
+      .values({ tenantId: state.tenantId, uid: args.uid, ...link })
+      .onConflictDoUpdate({ target: [customerLinks.tenantId, customerLinks.uid], set: link });
     return { ok: true as const, link: state };
   });
 }
 
 /** The tenant's id for this customer, if the tenant has vouched for one. */
 export async function getExternalId(tenantId: string, uid: string): Promise<string | null> {
-  const snap = await adminDb.collection(TENANT_COLLECTIONS.customerLinks(tenantId)).doc(uid).get();
-  const value = snap.data()?.externalId;
-  return typeof value === "string" ? value : null;
+  const [row] = await db()
+    .select({ externalId: customerLinks.externalId })
+    .from(customerLinks)
+    .where(and(eq(customerLinks.tenantId, tenantId), eq(customerLinks.uid, uid)));
+  return row?.externalId ?? null;
 }
 
-function fromData(d: FirebaseFirestore.DocumentData): LinkState {
+function fromRow(r: typeof hookLinkStates.$inferSelect): LinkState {
   return {
-    tenantId: d.tenantId,
-    hookId: d.hookId,
-    uid: d.uid,
-    returnTo: d.returnTo ?? "/",
-    expiresAt: toDate(d.expiresAt) ?? new Date(0),
-    usedAt: toDate(d.usedAt),
+    tenantId: r.tenantId,
+    hookId: r.hookId,
+    uid: r.uid,
+    returnTo: r.returnTo || "/",
+    expiresAt: r.expiresAt,
+    usedAt: r.usedAt,
   };
-}
-
-function toDate(value: unknown): Date | null {
-  if (!value) return null;
-  if (value instanceof Date) return value;
-  if (typeof (value as { toDate?: unknown }).toDate === "function") {
-    return (value as { toDate(): Date }).toDate();
-  }
-  return null;
 }

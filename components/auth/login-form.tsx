@@ -3,11 +3,7 @@
 import { useErrorState } from "@/components/system/use-error-state";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { signInWithEmailAndPassword } from "@firebase/auth";
-import { auth } from "@/lib/firebase";
-import { fetchAccountSummary } from "@/lib/account-client";
-import { beginSignIn, establishSession } from "@/lib/session-client";
-import { normalizeRole } from "@/lib/auth-claims";
+import { signIn, SignInError } from "@/lib/session-client";
 import { goToPostLoginDestination } from "@/lib/post-login-destination";
 import { safeRedirect } from "@/lib/safe-redirect";
 import { Button } from "@/components/ui/button";
@@ -38,62 +34,16 @@ export function LoginForm({
     setError("");
     setLoading(true);
 
-    if (!auth) {
-      setError("Authentication not initialized");
-      setLoading(false);
-      return;
-    }
-
-    // Marks the gap between Firebase creating the credential and the cookie
-    // existing. `onIdTokenChanged` fires inside it, and without this the
-    // reconciliation there would see a signed-in browser with no session
-    // and sign the user out of the sign-in they are in the middle of.
-    const signInDone = beginSignIn();
-
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
-
-      // Mint the server-readable session cookie so admin/superadmin pages
-      // can verify this login server-side, not just in client state. This
-      // comes before the role lookup: the cookie is what actually gates the
-      // app, so it must not depend on a lookup that can fail.
-      const tokenResult = await userCredential.user.getIdTokenResult();
-      await establishSession(tokenResult.token);
-
-      // Idempotent, and deliberately not awaited for its result: it re-syncs
-      // custom claims for accounts that predate them and reconciles our
-      // copies of the email address after a change committed elsewhere. It
-      // creates nothing and sends no welcome mail on this path - that branch
-      // only runs when the user document did not already exist. A failure
-      // here must never block a sign-in that has already succeeded.
-      fetch("/api/auth/register", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${tokenResult.token}`,
-        },
-        body: JSON.stringify({
-          uid: userCredential.user.uid,
-          email: userCredential.user.email ?? email,
-        }),
-      }).catch((error) => console.error("Post-login sync failed:", error));
-
-      // The role is only a redirect hint - every page re-checks it on the
-      // server. Claims carry it for free; older accounts need one read.
-      let userRole = normalizeRole(tokenResult.claims.role);
-      if (!userRole) {
-        try {
-          const account = await fetchAccountSummary(tokenResult.token);
-          userRole = account?.role ?? "customer";
-        } catch (lookupError) {
-          console.error("Role lookup failed, defaulting to customer:", lookupError);
-          userRole = "customer";
-        }
-      }
+      // Sets the session cookie, which is all that gates the app, and
+      // answers with the role for the redirect below - only a hint: every
+      // page re-checks it on the server.
+      const account = await signIn(email, password);
 
       if (onSuccess) {
         onSuccess();
-      } else {
+        return;
+      }
       // A `?next=` set by the captive portal (or any page that needed a
       // sign-in first) wins over the role-based destination. Validated, not
       // trusted: an unchecked value here is an open redirect off the back of
@@ -107,26 +57,13 @@ export function LoginForm({
         return;
       }
 
-        // Shared with the gate on `/auth`, which bounces an
-        // already-signed-in visitor to the same place this sends them.
-        // One function so "where you would have landed" stays one answer.
-        await goToPostLoginDestination(router, {
-          role: userRole,
-        });
-      }
+      // Shared with the gate on `/auth`, which bounces an already-signed-in
+      // visitor to the same place this sends them.
+      await goToPostLoginDestination(router, { role: account.role, tenantSlug: account.tenantSlug });
     } catch (err: unknown) {
       console.error("Login error:", err);
-      // Firebase auth errors carry a string `code`; anything else has none.
-      const code = (err as { code?: unknown } | null)?.code;
-      if (code === "auth/user-not-found" || code === "auth/wrong-password") {
-        setError("Invalid email or password");
-      } else if (code === "auth/invalid-credential") {
-        setError("Invalid email or password");
-      } else {
-        setError("Failed to login. Please try again.");
-      }
+      setError(err instanceof SignInError ? err.message : "Failed to login. Please try again.");
     } finally {
-      signInDone();
       setLoading(false);
     }
   };

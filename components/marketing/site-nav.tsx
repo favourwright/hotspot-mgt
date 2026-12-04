@@ -49,9 +49,7 @@ export function SiteNav() {
    * only the left-hand slot waits.
    */
   const { user, userRole, tenant, loading } = useAuthStore();
-  // The shared logout, which clears the server session cookie as well as
-  // the Firebase one. A bare signOut leaves the cookie and the client
-  // bootstrap trades it straight back - see `tenant-nav.tsx`.
+  // The shared logout: ends the server session, which is the sign-out.
   const { logout } = useAuth();
 
   // The same destination signing in would have produced. Null while an
@@ -120,7 +118,6 @@ export function SiteNav() {
             user={
               user
                 ? {
-                    name: user.displayName,
                     email: user.email,
                     avatarUrl: getAvatarUrl(user.uid),
                   }

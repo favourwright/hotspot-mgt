@@ -32,7 +32,6 @@ import { Button as SystemButton } from "@/components/system/button"
 import { ChevronDown } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { AlertCircle } from "lucide-react"
-import { auth } from "@/lib/firebase"
 import { Addon, BillingModel, BillingPlan } from "@/types/schemas"
 import { limitLabel } from "@/lib/plan-limit-catalog"
 
@@ -212,8 +211,6 @@ export function BillingPlanDialog({
 
     setSaving(true)
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
 
       const payload = {
         name: form.name.trim(),
@@ -281,7 +278,6 @@ export function BillingPlanDialog({
         method: mode === "create" ? "POST" : "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       })

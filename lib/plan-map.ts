@@ -22,11 +22,24 @@
 
 import { listHotspotUsers, writePortalFile, RouterConfig } from "@/lib/mikrotik";
 import { parseRouterExpiryComment } from "@/lib/hotspot-users";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { vouchers } from "@/lib/db-schema";
+import { byteOrder } from "@/lib/db-rows";
 import { PLAN_MAP_FILE, PlanMapEntry, buildPlanMap } from "@/lib/hotspot-portal";
-import { Timestamp } from "firebase-admin/firestore";
 import type { HotspotUser } from "@/lib/mikrotik";
+
+/** The fields of an active voucher that router-health and the map read. */
+export interface ActiveVoucher {
+  id: string;
+  username: string;
+  locationId: string;
+  status: string;
+  expiresAt: Date | null;
+  createdAt: Date;
+  routerUserReapedAt: Date | null;
+  routerUserMissingSince: Date | null;
+}
 
 export interface PlanMapResult {
   success: boolean;
@@ -44,7 +57,7 @@ export interface PlanMapResult {
  * Two sources for the expiry, in priority order. The router's comment wins
  * because it is what the router will actually enforce, and a voucher whose
  * `expiresAt` we optimistically stamped at purchase can disagree with it.
- * Firestore fills the gap for a voucher bought but not yet logged in, where
+ * Our record fills the gap for a voucher bought but not yet logged in, where
  * the on-login script has not written a comment at all. The quota has one
  * source only: the router.
  */
@@ -56,20 +69,12 @@ export async function planEntriesFor(
    * router-health does, for its missing-login check, and passing them here
    * keeps that check from doubling the reads of every tick.
    */
-  activeVouchers?: FirebaseFirestore.QueryDocumentSnapshot[]
+  activeVouchers?: ActiveVoucher[]
 ): Promise<Map<string, PlanMapEntry>> {
   const entries = new Map<string, PlanMapEntry>();
 
-  const docs = activeVouchers ?? (await readActiveVouchers(tenantId));
-
-  for (const doc of docs) {
-    const data = doc.data();
-    const raw = data.expiresAt;
-    const expiry =
-      raw instanceof Timestamp ? raw.toDate() : raw ? new Date(raw) : null;
-    if (data.username && expiry && !Number.isNaN(expiry.getTime())) {
-      entries.set(data.username, { expiry });
-    }
+  for (const v of activeVouchers ?? (await readActiveVouchers(tenantId))) {
+    if (v.username && v.expiresAt) entries.set(v.username, { expiry: v.expiresAt });
   }
 
   for (const user of users) {
@@ -92,15 +97,24 @@ export async function planEntriesFor(
  * A tenant's active vouchers, bounded. The one read `planEntriesFor` makes,
  * exported so router-health can make it once and share it.
  */
-export async function readActiveVouchers(
-  tenantId: string
-): Promise<FirebaseFirestore.QueryDocumentSnapshot[]> {
-  const snapshot = await adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .where("status", "==", "active")
-    .limit(500)
-    .get();
-  return snapshot.docs;
+export async function readActiveVouchers(tenantId: string): Promise<ActiveVoucher[]> {
+  // Id order, which is the order Firestore returned these in, so the same 500
+  // are read when a tenant has more.
+  return db()
+    .select({
+      id: vouchers.id,
+      username: vouchers.username,
+      locationId: vouchers.locationId,
+      status: vouchers.status,
+      expiresAt: vouchers.expiresAt,
+      createdAt: vouchers.createdAt,
+      routerUserReapedAt: vouchers.routerUserReapedAt,
+      routerUserMissingSince: vouchers.routerUserMissingSince,
+    })
+    .from(vouchers)
+    .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.status, "active")))
+    .orderBy(byteOrder(vouchers.id))
+    .limit(500);
 }
 
 /**

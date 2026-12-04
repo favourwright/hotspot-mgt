@@ -106,23 +106,23 @@ export async function lastVoucherForDevice(
   if (!mac) return null;
 
   try {
-    const { adminDb } = await import("@/lib/firebase-admin");
-    const { TENANT_COLLECTIONS } = await import("@/lib/firebase-collections");
+    const { and, desc, eq } = await import("drizzle-orm");
+    const { db } = await import("@/lib/db");
+    const { vouchers } = await import("@/lib/db-schema");
+    const { byteOrder } = await import("@/lib/db-rows");
 
-    const snapshot = await adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .where("deviceMac", "==", mac)
-      .orderBy("createdAt", "desc")
-      .limit(1)
-      .get();
+    const [data] = await db()
+      .select({ planName: vouchers.planName, status: vouchers.status, createdAt: vouchers.createdAt })
+      .from(vouchers)
+      .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.deviceMac, mac)))
+      .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+      .limit(1);
 
-    if (snapshot.empty) return null;
-
-    const data = snapshot.docs[0].data();
+    if (!data) return null;
     return {
       planName: data.planName ?? "",
       status: data.status ?? "",
-      createdAt: data.createdAt?.toDate?.() ?? null,
+      createdAt: data.createdAt ?? null,
     };
   } catch (error) {
     console.error("Device voucher lookup failed:", error);

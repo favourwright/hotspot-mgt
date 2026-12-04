@@ -85,11 +85,13 @@ was actually being delivered.
 Mailtrap drops anything past its daily sending limit and nothing resends it
 (see `docs/open-items.md`), so `/superadmin/emails` shows today's count against
 that limit, the way a tenant sees their customers against their plan. Every
-send adds to `emailUsage/{YYYY-MM-DD}` (UTC day), one per recipient because that
+send adds to the `email_usage` row for its UTC day (one upsert, so sends at the
+same moment both count), one per recipient because that
 is how the provider counts: `sent`, `dropped` (refused for the daily limit) or
 `failed` (any other refusal). Emails skipped before sending (switched off, opted
 out) are not counted. The limit itself is typed in on the page from the Mailtrap
-plan (`dailySendLimit` in `emailConfig/settings`); nothing reads it but the meter.
+plan (`daily_send_limit` on the `settings` row of `email_config`); nothing reads it but the meter.
+Production on Firestore kept the same counts in `emailUsage/{day}`, which the cutover copy carries over.
 `lib/email-usage.ts`.
 
 ## Recipients

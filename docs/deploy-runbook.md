@@ -257,6 +257,11 @@ curl -s -o /dev/null -w "%{http_code}\n" https://superadmin.ogawifi.online/
 
 A deploy isn't done until `BUILD_ID` matches and every one of those returns `200`.
 
+**Any deploy can be done behind maintenance mode** (`npm run maintenance --
+on|off|status`, `vps/maintenance/README.md`) when it must not serve a half-way
+state, such as a data migration: check the new build from the VPS on
+`127.0.0.1:3000`, then turn maintenance off and run the external checks.
+
 Nothing above signs in, and development shares the live Firebase project, so the
 flows that depend on `/api/auth/me` and `/api/voucher/*` need a person, once, after
 any change to them: sign in as an owner (lands on the dashboard, name in the nav)
@@ -300,12 +305,12 @@ unable to sign in or buy vouchers, with nothing in the UI saying why.
 Before changing an addon from free to paid, always:
 
 ```bash
-npm run addons:seed -- --grandfather
+npm run addons:seed -- --target production --grandfather
 ```
 
 That grants a permanent entitlement to tenants already using the feature, so
 charging starts with new customers instead of taking something away. The plain
-`npm run addons:seed` is the safe-by-default version and creates any
+`npm run addons:seed -- --target production` is the safe-by-default version and creates any
 unconfigured addon as **free**, which is what keeps the deploy that introduces a
 gate from being the thing that breaks production.
 
@@ -338,40 +343,32 @@ ssh -i ~/.ssh/ssh-key-2026-06-06.key ubuntu@193.123.183.184 \
 
 A failing job returns 200 and alerts nobody, by design. → `docs/cron-jobs.md`
 
-## 5d. Firebase console - the action URL, only when touching auth emails
+## 5d. Login secrets - once, before the deploy that ships Better Auth
 
-Every link we send ourselves (verification, email change, password reset) is
-already moved onto `/auth/action` by `lib/action-link.ts`, whatever this is
-set to. The setting still decides where Firebase's own mail lands: the
-`recoverEmail` undo link, and a password reset on the fallback path. It is one
-project-wide value, not a per-template one,
-however the console's "customize action URL" control makes it look - so there
-is no way to move one flow at a time, which is why the handler covers all four
-modes.
+Sign-in is Better Auth (`lib/auth.ts`). A production server without
+`BETTER_AUTH_SECRET` refuses to start its auth, so set these **before** that
+deploy, each with the user's sign-off like any credential:
 
-```bash
-npm run auth:action-url                      # read what is set now
-npm run auth:action-url -- --set custom      # point at /auth/action
-npm run auth:action-url -- --set default     # roll back to Firebase's page
-```
+1. `BETTER_AUTH_SECRET`: `openssl rand -base64 32`, into `.env.production`
+   only (development has its own). Changing it later signs everyone out.
+2. `FIREBASE_HASH_SIGNER_KEY`, `FIREBASE_HASH_SALT_SEPARATOR`,
+   `FIREBASE_HASH_ROUNDS`, `FIREBASE_HASH_MEM_COST`: Firebase console,
+   Authentication > Users > the menu > Password hash parameters. Into both
+   env files (the same project's values). Without them no imported account
+   can sign in.
+3. `npm run env:check`, then `npm run env:push -- BETTER_AUTH_SECRET
+   FIREBASE_HASH_SIGNER_KEY FIREBASE_HASH_SALT_SEPARATOR FIREBASE_HASH_ROUNDS
+   FIREBASE_HASH_MEM_COST`.
+4. Import the accounts, in the same window as the database copy:
+   `firebase auth:export <file outside the repo> --format=json --project hotspot-mgt`,
+   then `npm run auth:import -- --target production <file> --dry-run`, the
+   same without `--dry-run`, and delete the file. It holds every password
+   hash.
+5. After the deploy: sign in with an account that existed before (its hash
+   is replaced on the way), sign out, and check `/api/auth/me` answers
+   `data: null`.
 
-**Google currently refuses this change** with
-`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`, through both the console and the API, and
-it is not a misconfiguration at our end - see `docs/open-items.md`. Links keep
-landing on Firebase's own handler, which works; only the branding is blocked.
-The script reports the reason in one line and changes nothing when refused.
-
-It also refuses to set `custom` unless the page already returns 200 and its
-host is an authorized domain, and reads the value back afterwards.
-
-**Flipping it before the page is live breaks every action link at once,
-including password resets already sitting in someone's inbox.** Order is:
-deploy, confirm the page externally, then set it.
-
-The handler must keep covering `verifyEmail`, `verifyAndChangeEmail`,
-`recoverEmail` and `resetPassword`. Dropping one does not fail anywhere - the
-email still sends and the link still resolves, it just lands on a page that
-cannot finish the job. → `docs/auth-and-security.md`
+Firebase's action URL setting no longer matters: every account link is ours.
 
 ## 5e. Overflow billing rollout - once, after the deploy that ships it
 
@@ -410,8 +407,8 @@ upgrades, book downgrades" at `/superadmin/config`: new requests move at once as
    by hand.
 8. **Your own business first, if you can.** Fill an internal tenant to its limit and buy
    past it with real money: check the split, the ledger, the "Beyond limit" badge and
-   `npm run overflow:reconcile`.
-9. **From then,** run `npm run overflow:reconcile` daily (it exits 1 on any disagreement),
+   `npm run overflow:reconcile -- --target production`.
+9. **From then,** run `npm run overflow:reconcile -- --target production` daily (it exits 1 on any disagreement),
    and check `/superadmin/overflow`, a read-only view of who is being charged.
 
 To stop charging at any point: **Suspended**, never Off. Suspended keeps everyone who was
@@ -425,6 +422,54 @@ email it ships off (`docs/emails.md`), and until it is on, a payment provider ou
 only `[alert]` lines in the journal. Send yourself the test send from the same page
 first: the sending account has been hitting its daily limit (2026-11-28 onwards), and an
 alert that cannot be delivered is no alert.
+
+## 5g. Cutover: Firestore to Postgres and Better Auth - once
+
+The one-time move of `docs/plans/supabase-migration.md` (phases 5 and 7).
+About 20 minutes, at a quiet hour, with the user's go-ahead for that hour.
+Before the window: steps 0 and 1 above (env check, `deps:check`, the
+`NEXT_PUBLIC_*` diff, a clean local build) and `npm run db:check -- --target
+production` against the still-empty production database.
+
+1. **Maintenance on.** `npm run maintenance -- on` (it fails unless the site
+   then answers 503). Routers keep working; buying and dashboards pause;
+   webhooks and cron calls get the 503 and retry. From here nothing writes
+   Firestore.
+2. **Copy the data**, once, about 2,400 Firestore reads:
+   `npm run pg:copy -- --target production`. It refuses a non-empty target,
+   writes in one transaction and runs three checks. **Any failure: stop,
+   `npm run maintenance -- off`, and you are still on Firestore**, nothing lost.
+3. **Copy the logins.** A fresh export (anyone who signed up since a
+   rehearsal is in it), outside the repo:
+   `firebase auth:export <file> --format=json --project hotspot-mgt`, then
+   `npm run auth:import -- --target production <file> --dry-run`, the same
+   without `--dry-run`, and delete the file. The dry run also counts logins
+   with no profile yet; those get one at their first sign-in.
+4. **Push the new server values** (step 5d):
+   `npm run env:push -- DATABASE_URL BETTER_AUTH_SECRET FIREBASE_HASH_SIGNER_KEY FIREBASE_HASH_SALT_SEPARATOR FIREBASE_HASH_ROUNDS FIREBASE_HASH_MEM_COST`.
+   It restarts the old build, which ignores them.
+5. **Deploy** the build: steps 2 to 4 above, except that the external curls
+   now answer 503. Check the new build from the VPS itself instead:
+   ```bash
+   ssh -i ~/.ssh/ssh-key-2026-06-06.key ubuntu@193.123.183.184 '
+     for p in / /auth /onboarding "/api/auth/check-slug?slug=deploy-check" /api/auth/me; do
+       printf "%s %s\n" "$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000$p")" "$p"
+     done'
+   ```
+   Every line 200, and `BUILD_ID` matches. **Up to here, rollback is
+   redeploying the previous build and `maintenance off`: nothing is lost.**
+6. **Maintenance off**, `npm run maintenance -- off`, then the external curls
+   of step 4, all 200.
+7. **A person checks:** sign in with an account from before (its Firebase
+   hash is replaced on the way), as owner and superadmin; one real purchase
+   on a test location with a real router.
+8. **Watch** the first `payment-reconcile` and `router-health` ticks in
+   `journalctl -u hotspot-mgt`. Reconcile picks up any payment made during
+   the window.
+
+After step 6, new writes exist only in Postgres. Rolling back then needs
+`npm run pg:copy-back` for the rows written since: a decision, not an
+emergency. Firestore stays untouched and read-only for 30 days either way.
 
 ## 6. WireGuard manager - separate from everything above, only when `vps/wg-manager/app.py` changed
 

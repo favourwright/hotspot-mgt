@@ -26,9 +26,10 @@
 
 import { randomBytes } from "node:crypto";
 import { after } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
+import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { hookCalls, hooks } from "@/lib/db-schema";
+import { newId } from "@/lib/db-rows";
 import { createDocCache } from "@/lib/doc-cache";
 import { rateLimit } from "@/lib/rate-limit";
 import { safeFetch, SafeFetchError, type SafeFetchResponse, type SafeFetchOptions } from "@/lib/safe-fetch";
@@ -168,8 +169,8 @@ const hooksCache = createDocCache<DecisionHook[]>(60_000);
 
 export async function listTenantHooks(tenantId: string): Promise<DecisionHook[]> {
   return hooksCache.get(tenantId, async () => {
-    const snap = await adminDb.collection(TENANT_COLLECTIONS.hooks(tenantId)).limit(20).get();
-    return snap.docs.map((d) => hookFromData(d.id, tenantId, d.data()));
+    const rows = await db().select().from(hooks).where(eq(hooks.tenantId, tenantId)).orderBy(hooks.id).limit(20);
+    return rows.map((r) => hookFromData(r.id, tenantId, r));
   });
 }
 
@@ -181,7 +182,9 @@ export function invalidateTenantHooks(tenantId: string): void {
 export function hookFromData(
   id: string,
   tenantId: string,
-  d: FirebaseFirestore.DocumentData
+  // A hooks row. Typed loosely and read defensively, as the documents were.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  d: Record<string, any>
 ): DecisionHook {
   return {
     id,
@@ -544,53 +547,52 @@ export interface HookCallLog {
 const CALL_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 async function writeHookCall(entry: HookCallLog): Promise<void> {
-  await adminDb.collection(COLLECTIONS.HOOK_CALLS).add({
+  await db().insert(hookCalls).values({
     ...entry,
+    id: newId(),
     error: entry.error?.slice(0, 300) ?? null,
-    createdAt: FieldValue.serverTimestamp(),
     deleteAt: new Date(Date.now() + CALL_LOG_RETENTION_MS),
   });
 }
 
 /**
  * Emailed once per trip, not once per failure and not once per restart:
- * the stamp is in Firestore and the email goes only on the transition.
+ * the stamp is in the database and the email goes only on the transition.
  */
 async function alertBreakerTripped(hook: DecisionHook, lastError: string): Promise<void> {
-  const ref = adminDb.collection(TENANT_COLLECTIONS.hooks(hook.tenantId)).doc(hook.id);
-  const first = await adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists || snap.data()?.breakerAlertedAt) return false;
-    tx.update(ref, { breakerAlertedAt: FieldValue.serverTimestamp() });
-    return true;
-  });
+  // Conditional on the stamp being unset, so of two processes tripping at
+  // once only one sees a row come back.
+  const stamped = await db()
+    .update(hooks)
+    .set({ breakerAlertedAt: new Date() })
+    .where(and(eq(hooks.tenantId, hook.tenantId), eq(hooks.id, hook.id), isNull(hooks.breakerAlertedAt)))
+    .returning({ id: hooks.id });
+  const first = stamped.length > 0;
   invalidateTenantHooks(hook.tenantId);
   if (first) await notifyHookFailing({ tenantId: hook.tenantId, hookName: hook.name, failStrategy: hook.failStrategy, lastError });
 }
 
 async function alertBreakerClosed(hook: DecisionHook): Promise<void> {
-  const ref = adminDb.collection(TENANT_COLLECTIONS.hooks(hook.tenantId)).doc(hook.id);
-  const wasAlerted = await adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists || !snap.data()?.breakerAlertedAt) return false;
-    tx.update(ref, { breakerAlertedAt: null });
-    return true;
-  });
+  const cleared = await db()
+    .update(hooks)
+    .set({ breakerAlertedAt: null })
+    .where(and(eq(hooks.tenantId, hook.tenantId), eq(hooks.id, hook.id), isNotNull(hooks.breakerAlertedAt)))
+    .returning({ id: hooks.id });
+  const wasAlerted = cleared.length > 0;
   invalidateTenantHooks(hook.tenantId);
   if (wasAlerted) await notifyHookRecovered({ tenantId: hook.tenantId, hookName: hook.name });
 }
 
 export async function listHookCalls(hookId: string, limit = 50) {
-  const snap = await adminDb
-    .collection(COLLECTIONS.HOOK_CALLS)
-    .where("hookId", "==", hookId)
-    .orderBy("createdAt", "desc")
-    .limit(Math.min(limit, 100))
-    .get();
-  return snap.docs.map((d) => {
-    const data = d.data();
+  const rows = await db()
+    .select()
+    .from(hookCalls)
+    .where(eq(hookCalls.hookId, hookId))
+    .orderBy(desc(hookCalls.createdAt))
+    .limit(Math.min(limit, 100));
+  return rows.map((data) => {
     return {
-      id: d.id,
+      id: data.id,
       requestId: data.requestId as string,
       outcome: data.outcome as HookOutcome,
       httpStatus: (data.httpStatus as number | null) ?? null,

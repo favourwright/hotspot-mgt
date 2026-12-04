@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { readVoucherRow } from "@/lib/fleet-rows";
 import { verifyAuthenticated, handleAuthError } from "@/lib/auth-helpers";
 import { getRouterForLocation } from "@/lib/router-config";
 import {
@@ -64,13 +63,9 @@ export async function GET(
       );
     }
 
-    const voucherDoc = await adminDb
-      .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-      .doc(voucherId)
-      .get();
-    const voucher = voucherDoc.data();
+    const voucher = await readVoucherRow(tenantId, voucherId);
 
-    if (!voucherDoc.exists || !voucher || voucher.userId !== user.uid) {
+    if (!voucher || voucher.userId !== user.uid) {
       return NextResponse.json(
         { success: false, error: "Voucher not found" },
         { status: 404 }

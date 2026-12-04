@@ -13,9 +13,9 @@
 
 import type { FeeBearer } from "@/lib/processing-fees";
 import { randomBytes } from "crypto";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
+import { eq, gte } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { pendingPurchases } from "@/lib/db-schema";
 import { newPurchaseReference, type CommissionBasis } from "@/lib/charge-authority";
 import type { PurchaseIntent } from "@/lib/voucher-renewal";
 import type { OverflowDecision } from "@/lib/customer-seats";
@@ -86,12 +86,13 @@ export async function createPendingPurchase(
   const now = Date.now();
   // create(), not set(): a reference is minted once, and a collision would
   // mean two checkouts sharing one record.
-  await adminDb
-    .collection(COLLECTIONS.PENDING_PURCHASES)
-    .doc(record.reference)
-    .create({
+  // A plain insert: a second record under the same reference fails on the
+  // primary key, as create() did.
+  await db()
+    .insert(pendingPurchases)
+    .values({
       ...record,
-      createdAt: FieldValue.serverTimestamp(),
+      createdAt: new Date(now),
       expiresAt: new Date(now + CHECKOUT_WINDOW_MS),
       deleteAt: new Date(now + RETENTION_MS),
     });
@@ -103,27 +104,34 @@ export async function createPendingPurchase(
  * two fields ever change on a record: what was agreed never does.
  */
 export async function markStartUnclear(reference: string, code: string): Promise<void> {
-  await adminDb.collection(COLLECTIONS.PENDING_PURCHASES).doc(reference).update({
-    startUnclearAt: FieldValue.serverTimestamp(),
-    startUnclearCode: code,
-  });
+  await updatePending(reference, { startUnclearAt: new Date(), startUnclearCode: code });
 }
 
 /** A resumed start that got its checkout: no longer resumable. */
 export async function clearStartUnclear(reference: string): Promise<void> {
-  await adminDb.collection(COLLECTIONS.PENDING_PURCHASES).doc(reference).update({
-    startUnclearAt: null,
-    startUnclearCode: null,
-  });
+  await updatePending(reference, { startUnclearAt: null, startUnclearCode: null });
+}
+
+/** Firestore's update() threw on a missing record; so does this. */
+async function updatePending(
+  reference: string,
+  values: { startUnclearAt: Date | null; startUnclearCode: string | null }
+): Promise<void> {
+  const updated = await db()
+    .update(pendingPurchases)
+    .set(values)
+    .where(eq(pendingPurchases.reference, reference))
+    .returning({ reference: pendingPurchases.reference });
+  if (updated.length === 0) throw new Error(`pending purchase ${reference} not found`);
 }
 
 /** The pending purchases started since `sinceMs`, for reconciliation. */
 export async function listRecentPendingPurchases(sinceMs: number): Promise<PendingPurchase[]> {
-  const snap = await adminDb
-    .collection(COLLECTIONS.PENDING_PURCHASES)
-    .where("createdAt", ">=", new Date(sinceMs))
-    .get();
-  return snap.docs.map((doc) => fromStored(doc.data()));
+  const rows = await db()
+    .select()
+    .from(pendingPurchases)
+    .where(gte(pendingPurchases.createdAt, new Date(sinceMs)));
+  return rows.map(fromStored);
 }
 
 export async function getPendingPurchase(
@@ -133,16 +141,12 @@ export async function getPendingPurchase(
   // not be a valid document id anyway.
   if (!/^hs_\d+_[0-9a-f]{16}$/.test(reference)) return null;
 
-  const doc = await adminDb
-    .collection(COLLECTIONS.PENDING_PURCHASES)
-    .doc(reference)
-    .get();
-  if (!doc.exists) return null;
-
-  return fromStored(doc.data()!);
+  const [row] = await db().select().from(pendingPurchases).where(eq(pendingPurchases.reference, reference));
+  return row ? fromStored(row) : null;
 }
 
-function fromStored(d: Record<string, unknown>): PendingPurchase {
+function fromStored(row: typeof pendingPurchases.$inferSelect): PendingPurchase {
+  const d = row as unknown as Record<string, unknown>;
   return {
     ...(d as unknown as PendingPurchase),
     // Absent on records from before they were stored: null, never undefined,

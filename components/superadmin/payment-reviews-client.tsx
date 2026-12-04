@@ -37,7 +37,6 @@ import {
 } from "@/components/system/empty-state"
 import { PageHeader } from "@/components/system/page-header"
 import { toast } from "@/components/ui/toast"
-import { auth } from "@/lib/firebase"
 import { formatDate, formatNaira } from "@/lib/utils"
 
 interface PaymentReviewsClientProps {
@@ -47,13 +46,10 @@ interface PaymentReviewsClientProps {
 type Action = "fulfil" | "refunded"
 
 async function authedFetch(url: string, init?: RequestInit) {
-  if (!auth?.currentUser) throw new Error("Not authenticated")
-  const token = await auth.currentUser.getIdToken()
   const response = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
       ...(init?.headers ?? {}),
     },
   })

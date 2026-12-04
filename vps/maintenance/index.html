@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Back shortly - OgaWiFi</title>
+<!--
+  Served by nginx while maintenance mode is on (vps/maintenance/README.md).
+  Self-contained on purpose: behind a hotspot's paywall nothing else is
+  reachable, and the app that would serve assets is the thing being changed.
+-->
+<style>
+  :root { color-scheme: light dark; --primary: oklch(0.525 0.223 3.958); --bg: #fff; --fg: oklch(0.148 0.004 228.8); --muted: #6b7280; }
+  @media (prefers-color-scheme: dark) { :root { --primary: oklch(0.65 0.2 3.9); --bg: oklch(0.148 0.004 228.8); --fg: oklch(0.987 0.002 197.1); --muted: #9ca3af; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+         background: var(--bg); color: var(--fg);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 420px; text-align: center; }
+  .mark { width: 56px; height: 56px; margin: 0 auto 20px; border-radius: 16px; background: var(--primary);
+          display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 22px; }
+  h1 { font-size: 1.5rem; margin: 0 0 8px; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  button { margin-top: 8px; border: 0; border-radius: 999px; padding: 10px 22px; font: inherit; font-weight: 600;
+           background: var(--primary); color: #fff; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true">O</div>
+  <h1>We'll be back shortly</h1>
+  <p>OgaWiFi is being upgraded. This usually takes a few minutes.</p>
+  <p>If you are already connected, you stay connected, and your existing code still works.</p>
+  <button type="button" onclick="location.reload()">Try again</button>
+</main>
+</body>
+</html>

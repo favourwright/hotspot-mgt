@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { getAddon, getEntitlementState } from "@/lib/entitlements";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { entitlements } from "@/lib/db-schema";
 import { quoteAddonPeriod } from "@/lib/billing-periods";
 import { startBillingCharge } from "@/lib/billing-charges";
 import { formatDay } from "@/lib/utils";
@@ -52,10 +53,11 @@ export async function POST(
         // Free for everyone, or bundled with their plan: nothing to buy.
         return NextResponse.json({ success: false, error: "You already have this addon." }, { status: 409 });
       }
-      const entitlement = (
-        await adminDb.collection(TENANT_COLLECTIONS.entitlements(tenantId)).doc(key).get()
-      ).data();
-      const paidThrough = entitlement?.currentPeriodEnd?.toDate?.() ?? null;
+      const [entitlement] = await db()
+        .select({ currentPeriodEnd: entitlements.currentPeriodEnd })
+        .from(entitlements)
+        .where(and(eq(entitlements.tenantId, tenantId), eq(entitlements.addonKey, key)));
+      const paidThrough = entitlement?.currentPeriodEnd ?? null;
       const period = quoteAddonPeriod({
         now: new Date(),
         paidThrough,

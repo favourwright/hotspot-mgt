@@ -23,6 +23,8 @@ const ROOT = ".next/static";
 const FORBIDDEN: Array<[string, string]> = [
   // The browser has no database access. See firestore.rules.
   ["the Firestore client SDK", "firestore.googleapis.com"],
+  // Sign-in is our own server's (lib/auth.ts); the browser holds no credential.
+  ["the Firebase Auth client SDK", "identitytoolkit.googleapis.com"],
   ["the Admin SDK", "firebase-admin"],
   ["custom token minting", "createCustomToken"],
   // Router and portal internals: generated on the server, sent to routers.

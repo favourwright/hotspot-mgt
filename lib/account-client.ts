@@ -11,23 +11,26 @@ export interface TenantSummary {
   monthlyFee: number | null;
 }
 
+/** The signed-in login, as the browser sees it. */
+export interface SessionUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
 export interface AccountSummary {
+  user: SessionUser;
   role: UserRole;
   tenantId: string | null;
   tenant: TenantSummary | null;
 }
 
 /**
- * Asks the server who this token belongs to. `null` means the account does not
- * exist yet, a normal answer mid-registration. Throws on anything else, so that
- * callers cannot read an outage as "this person has no role".
+ * Asks the server who is signed in. `null` means nobody is. Throws on
+ * anything else, so that callers cannot read an outage as "signed out".
  */
-export async function fetchAccountSummary(
-  idToken: string
-): Promise<AccountSummary | null> {
-  const response = await fetch("/api/auth/me", {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
+export async function fetchAccountSummary(): Promise<AccountSummary | null> {
+  const response = await fetch("/api/auth/me", { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Account lookup failed with HTTP ${response.status}`);
   }

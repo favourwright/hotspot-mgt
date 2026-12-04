@@ -2,24 +2,27 @@
  * Sets tenants up with a payee at Knomad Pay (a Monnify sub-account there), from the
  * bank details on their records (lib/knomad-pay-payees.ts), and reports each one.
  *
- *   npm run knomad-pay:payees                     # every tenant, dry run: checks, creates nothing
- *   npm run knomad-pay:payees -- --tenant <slug>  # one tenant
- *   npm run knomad-pay:payees -- --apply          # create the payees that check out
+ *   npm run knomad-pay:payees -- --target production                  # every tenant, dry run
+ *   npm run knomad-pay:payees -- --target production --tenant <slug>  # one tenant
+ *   npm run knomad-pay:payees -- --target production --apply          # create the payees that check out
  *
  * A dry run still asks Knomad Pay (the bank list, name enquiries), which reads nothing
  * of the tenant's and moves no money. Account numbers are printed masked. A tenant whose
  * bank cannot be matched, or whose bank names someone else, is listed to re-pick their
  * bank in settings; nothing is created for them.
  *
- * Talks to the live Firebase project and the Knomad Pay named by KNOMAD_PAY_URL, like
- * every maintenance script (scripts/load-env.mts).
+ * Talks to the named database (scripts/db-target.mts) and the Knomad Pay named by
+ * KNOMAD_PAY_URL, like every maintenance script (scripts/load-env.mts).
  */
 import { loadScriptEnv } from "./load-env.mjs";
+import { pointAtTarget, targetFromArgs } from "./db-target.mjs";
 
 loadScriptEnv();
+pointAtTarget(targetFromArgs());
 
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS } = await import("../lib/firebase-collections");
+const { eq } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { tenants } = await import("../lib/db-schema");
 const { knomadPay } = await import("../lib/knomad-pay");
 const { ensureTenantPayee } = await import("../lib/knomad-pay-payees");
 
@@ -35,18 +38,16 @@ if (!listed.ok) {
   process.exit(1);
 }
 
-let query = adminDb.collection(COLLECTIONS.TENANTS) as FirebaseFirestore.Query;
-if (only) query = query.where("slug", "==", only);
-const snap = await query.get();
-if (snap.empty) {
+const rows = await db().select().from(tenants).where(only ? eq(tenants.slug, only) : undefined);
+if (rows.length === 0) {
   console.error(only ? `No tenant with slug ${only}` : "No tenants");
   process.exit(1);
 }
 
-console.log(`${apply ? "APPLY" : "DRY RUN"}: ${snap.size} tenant(s), ${process.env.KNOMAD_PAY_URL}\n`);
+console.log(`${apply ? "APPLY" : "DRY RUN"}: ${rows.length} tenant(s), ${process.env.KNOMAD_PAY_URL}\n`);
 const tally: Record<string, number> = {};
-for (const doc of snap.docs) {
-  const t = { id: doc.id, ...(doc.data() as Record<string, unknown>) } as Parameters<typeof ensureTenantPayee>[0] & { slug?: string };
+for (const row of rows) {
+  const t = row as unknown as Parameters<typeof ensureTenantPayee>[0] & { slug?: string };
   const outcome = await ensureTenantPayee(t, { dryRun: !apply, banks: listed.data });
   tally[outcome.kind] = (tally[outcome.kind] ?? 0) + 1;
   const detail =
@@ -65,3 +66,4 @@ for (const doc of snap.docs) {
 }
 console.log(`\n${Object.entries(tally).map(([k, n]) => `${k}: ${n}`).join(", ")}`);
 if (!apply) console.log("Dry run: nothing was created. Run again with --apply.");
+process.exit(0);

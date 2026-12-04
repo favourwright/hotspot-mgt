@@ -19,8 +19,6 @@
  * `.routerPass` anywhere else.
  */
 
-import { FieldValue } from "firebase-admin/firestore";
-
 import { decodeSecretKey, open, seal } from "@/lib/secret-box";
 
 const KEY_VERSION = 1;
@@ -73,16 +71,11 @@ export function routerPasswordFields(plaintext: string): Record<string, unknown>
 }
 
 /**
- * Fields that replace the password on an existing router, removing whichever form
- * it is not stored in. `set` rejects these deletes, so they are kept apart from
- * routerPasswordFields.
+ * Fields that replace the password on an existing router, clearing whichever
+ * form it is not stored in.
  */
 export function routerPasswordUpdateFields(plaintext: string): Record<string, unknown> {
   return currentKey()
-    ? { ...routerPasswordFields(plaintext), routerPass: FieldValue.delete() }
-    : {
-        routerPass: plaintext,
-        routerPassCiphertext: FieldValue.delete(),
-        routerPassKeyVersion: FieldValue.delete(),
-      };
+    ? { ...routerPasswordFields(plaintext), routerPass: null }
+    : { routerPass: plaintext, routerPassCiphertext: null, routerPassKeyVersion: null };
 }

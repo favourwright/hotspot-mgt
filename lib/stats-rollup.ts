@@ -24,9 +24,9 @@
  * snapshot counts, one write per tenant; the platform adds 5 per day and 4
  * snapshot figures. Every aggregation bills one read per 1000 entries.
  */
-import { AggregateField, FieldValue } from "firebase-admin/firestore";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS, TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, count, eq, gte, lt, sql, type AnyColumn } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { payments, platformRevenue, platformStatsMonthly, statsMonthly, tenants, vouchers } from "@/lib/db-schema";
 import type { RevenueSource } from "@/lib/platform-revenue";
 import { displayZoneDateKey, endOfDisplayZoneDate, startOfDisplayZoneDate } from "@/lib/utils";
 import { addDays, dayKey, dayOfMonth, monthKeyOf, type MonthDays, type MonthKey } from "@/lib/stats-period";
@@ -83,6 +83,11 @@ const INCOME_SOURCE: Record<PlatformIncomeField, RevenueSource> = {
 
 /* ----------------------------------------------------------------- queries */
 
+/** A sum that is 0 over no rows, as Firestore's was. */
+function sumOf(column: AnyColumn) {
+  return sql<number>`coalesce(sum(${column}), 0)`.mapWith(Number);
+}
+
 /**
  * A tenant's sales from `start` up to `end` (exclusive), or up to now.
  *
@@ -97,34 +102,34 @@ export async function tenantFlowBetween(
   start: Date,
   end: Date | null
 ): Promise<TenantFlow> {
-  let payments = adminDb
-    .collection(TENANT_COLLECTIONS.payments(tenantId))
-    .where("status", "==", "success")
-    .where("createdAt", ">=", start);
-  let vouchers = adminDb
-    .collection(TENANT_COLLECTIONS.vouchers(tenantId))
-    .where("createdAt", ">=", start);
-  if (end) {
-    payments = payments.where("createdAt", "<", end);
-    vouchers = vouchers.where("createdAt", "<", end);
-  }
-
-  // The count is its own query, never beside the `sum("cashSaleKobo")`. In
-  // one aggregation Firestore answers from the index on the summed field,
-  // which holds only the documents that have it, so the count came back as
-  // generated codes alone: 126 of a tenant's 278 vouchers, on the live
-  // dashboard, for as long as the two shared a query.
-  const [online, cash, sold] = await Promise.all([
-    payments.aggregate({ total: AggregateField.sum("amount") }).get(),
-    vouchers.aggregate({ cash: AggregateField.sum("cashSaleKobo") }).get(),
-    vouchers.count().get(),
+  // In Firestore the voucher count had to be its own query: beside a sum it
+  // saw only the documents with the summed field. In SQL count(*) counts
+  // every row whatever sum() skips, so the two share one.
+  const [[online], [sold]] = await Promise.all([
+    db()
+      .select({ total: sumOf(payments.amount) })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.status, "success"),
+          gte(payments.createdAt, start),
+          end ? lt(payments.createdAt, end) : undefined
+        )
+      ),
+    db()
+      .select({ cash: sumOf(vouchers.cashSaleKobo), n: count() })
+      .from(vouchers)
+      .where(
+        and(
+          eq(vouchers.tenantId, tenantId),
+          gte(vouchers.createdAt, start),
+          end ? lt(vouchers.createdAt, end) : undefined
+        )
+      ),
   ]);
 
-  return {
-    onlineKobo: online.data().total ?? 0,
-    cashKobo: cash.data().cash ?? 0,
-    vouchersSold: sold.data().count,
-  };
+  return { onlineKobo: online.total, cashKobo: sold.cash, vouchersSold: sold.n };
 }
 
 /**
@@ -136,102 +141,109 @@ export async function platformIncomeBetween(
   start: Date,
   end: Date | null
 ): Promise<PlatformIncome> {
-  const ledger = adminDb.collection(COLLECTIONS.PLATFORM_REVENUE);
-  const entries = await Promise.all(
-    PLATFORM_INCOME_FIELDS.map(async (field) => {
-      let q = ledger
-        .where("source", "==", INCOME_SOURCE[field])
-        .where("occurredAt", ">=", start);
-      if (end) q = q.where("occurredAt", "<", end);
-      const snap = await q.aggregate({ total: AggregateField.sum("amountKobo") }).get();
-      return [field, snap.data().total ?? 0] as const;
-    })
-  );
-  return Object.fromEntries(entries) as PlatformIncome;
+  const rows = await db()
+    .select({ source: platformRevenue.source, total: sumOf(platformRevenue.amountKobo) })
+    .from(platformRevenue)
+    .where(and(gte(platformRevenue.occurredAt, start), end ? lt(platformRevenue.occurredAt, end) : undefined))
+    .groupBy(platformRevenue.source);
+  const bySource = new Map(rows.map((r) => [r.source, r.total]));
+  return Object.fromEntries(
+    PLATFORM_INCOME_FIELDS.map((field) => [field, bySource.get(INCOME_SOURCE[field]) ?? 0])
+  ) as PlatformIncome;
 }
 
 /** Tenants created in the window. Single-field range, no composite index. */
 export async function newTenantsBetween(start: Date, end: Date | null): Promise<number> {
-  let q = adminDb.collection(COLLECTIONS.TENANTS).where("createdAt", ">=", start);
-  if (end) q = q.where("createdAt", "<", end);
-  return (await q.count().get()).data().count;
+  const [row] = await db()
+    .select({ n: count() })
+    .from(tenants)
+    .where(and(gte(tenants.createdAt, start), end ? lt(tenants.createdAt, end) : undefined));
+  return row.n;
 }
 
 export async function tenantSnapshot(tenantId: string): Promise<TenantSnapshot> {
-  const vouchers = adminDb.collection(TENANT_COLLECTIONS.vouchers(tenantId));
-  const [active, failed] = await Promise.all([
-    vouchers.where("status", "==", "active").count().get(),
-    vouchers.where("status", "==", "failed").count().get(),
-  ]);
-  return { activeVouchers: active.data().count, failedVouchers: failed.data().count };
+  const [row] = await db()
+    .select({
+      active: sql<number>`count(*) filter (where ${vouchers.status} = 'active')`.mapWith(Number),
+      failed: sql<number>`count(*) filter (where ${vouchers.status} = 'failed')`.mapWith(Number),
+    })
+    .from(vouchers)
+    .where(eq(vouchers.tenantId, tenantId));
+  return { activeVouchers: row.active, failedVouchers: row.failed };
 }
 
 export async function platformSnapshot(): Promise<PlatformSnapshot> {
-  const tenants = adminDb.collection(COLLECTIONS.TENANTS);
-  const [total, active, mrr, suspended, vouchers] = await Promise.all([
-    tenants.count().get(),
-    // Separate, as in `tenantFlowBetween`: a count beside a sum sees only
-    // the documents that have the summed field.
-    tenants.where("status", "==", "active").count().get(),
-    tenants.where("status", "==", "active").aggregate({ mrr: AggregateField.sum("monthlyFee") }).get(),
-    tenants.where("status", "==", "suspended").count().get(),
-    adminDb.collectionGroup("vouchers").where("status", "==", "active").count().get(),
-  ]);
+  const [[t], activeVouchers] = await Promise.all([tenantCounts(), countActiveVouchers()]);
   return {
-    totalTenants: total.data().count,
-    activeTenants: active.data().count,
-    suspendedTenants: suspended.data().count,
-    mrrKobo: mrr.data().mrr ?? 0,
-    activeVouchers: vouchers.data().count,
+    totalTenants: t.total,
+    activeTenants: t.active,
+    suspendedTenants: t.suspended,
+    mrrKobo: t.mrr,
+    activeVouchers,
   };
+}
+
+/** Tenants by status, and the monthly fees of the active ones, in one pass. */
+export function tenantCounts() {
+  const where = (status: string) => sql`count(*) filter (where ${tenants.status} = ${status})`;
+  return db()
+    .select({
+      total: count(),
+      active: sql<number>`${where("active")}`.mapWith(Number),
+      suspended: sql<number>`${where("suspended")}`.mapWith(Number),
+      pending: sql<number>`${where("pending")}`.mapWith(Number),
+      mrr: sql<number>`coalesce(sum(${tenants.monthlyFee}) filter (where ${tenants.status} = 'active'), 0)`.mapWith(Number),
+    })
+    .from(tenants);
+}
+
+/** Active vouchers across every tenant. */
+export async function countActiveVouchers(): Promise<number> {
+  const [row] = await db().select({ n: count() }).from(vouchers).where(eq(vouchers.status, "active"));
+  return row.n;
 }
 
 /* ------------------------------------------------------- month documents */
 
-function tenantMonthRef(tenantId: string, month: MonthKey) {
-  return adminDb.collection(TENANT_COLLECTIONS.statsMonthly(tenantId)).doc(month);
-}
-
-function platformMonthRef(month: MonthKey) {
-  return adminDb.collection(COLLECTIONS.PLATFORM_STATS_MONTHLY).doc(month);
-}
-
-async function readDays<T>(ref: FirebaseFirestore.DocumentReference): Promise<MonthDays<T>> {
-  const snap = await ref.get();
-  const days = snap.exists ? snap.get("days") : null;
+function asDays<T>(days: unknown): MonthDays<T> {
   return days && typeof days === "object" ? (days as MonthDays<T>) : {};
 }
 
-/** One read. A month never rolled up reads as no days at all. */
-export function readTenantMonth(tenantId: string, month: MonthKey) {
-  return readDays<TenantDay>(tenantMonthRef(tenantId, month));
+export async function readTenantMonth(tenantId: string, month: MonthKey): Promise<MonthDays<TenantDay>> {
+  const [row] = await db()
+    .select({ days: statsMonthly.days })
+    .from(statsMonthly)
+    .where(and(eq(statsMonthly.tenantId, tenantId), eq(statsMonthly.month, month)));
+  return asDays(row?.days);
 }
 
-export function readPlatformMonth(month: MonthKey) {
-  return readDays<PlatformDay>(platformMonthRef(month));
+export async function readPlatformMonth(month: MonthKey): Promise<MonthDays<PlatformDay>> {
+  const [row] = await db()
+    .select({ days: platformStatsMonthly.days })
+    .from(platformStatsMonthly)
+    .where(eq(platformStatsMonthly.month, month));
+  return asDays(row?.days);
 }
 
 /**
- * Writes days into their month documents, one write per month touched.
- *
- * `merge` deep-merges the `days` map, so recomputing a day's flow figures
- * leaves the snapshot fields recorded beside them, and other days, alone.
+ * Merged as the Firestore merge write did: other days are kept, and a day
+ * keeps any field this write does not carry (its snapshot figures, when the
+ * day is rewritten without them).
  */
-async function writeDays<T extends object>(
-  refFor: (month: MonthKey) => FirebaseFirestore.DocumentReference,
-  days: Array<{ dateKey: string; figures: T }>
-): Promise<void> {
+function mergeDays(stored: unknown, fresh: Record<string, object>): Record<string, object> {
+  const out = { ...asDays<object>(stored) } as Record<string, object>;
+  for (const [day, figures] of Object.entries(fresh)) out[day] = { ...(out[day] ?? {}), ...figures };
+  return out;
+}
+
+function groupByMonth<T extends object>(days: Array<{ dateKey: string; figures: T }>): Map<MonthKey, Record<string, T>> {
   const byMonth = new Map<MonthKey, Record<string, T>>();
   for (const { dateKey, figures } of days) {
     const month = monthKeyOf(dateKey);
     if (!byMonth.has(month)) byMonth.set(month, {});
     byMonth.get(month)![dayKey(dayOfMonth(dateKey))] = figures;
   }
-  await Promise.all(
-    [...byMonth].map(([month, map]) =>
-      refFor(month).set({ days: map, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
-    )
-  );
+  return byMonth;
 }
 
 /** Lagos midnight to Lagos midnight for one calendar date. */
@@ -245,18 +257,34 @@ export function dayBounds(dateKey: string): { start: Date; end: Date } {
 /* ------------------------------------------------------------------ writers */
 
 /** Stores computed days for a tenant. One write per month touched. */
-export function writeTenantDays(
+export async function writeTenantDays(
   tenantId: string,
   days: Array<{ dateKey: string; figures: TenantDay }>
 ): Promise<void> {
-  return writeDays<TenantDay>((month) => tenantMonthRef(tenantId, month), days);
+  for (const [month, fresh] of groupByMonth(days)) {
+    const theMonth = and(eq(statsMonthly.tenantId, tenantId), eq(statsMonthly.month, month));
+    await db().transaction(async (tx) => {
+      // Created empty first so there is always a row to lock, and two
+      // writers of one month merge one after the other.
+      await tx.insert(statsMonthly).values({ tenantId, month, days: {} }).onConflictDoNothing();
+      const [row] = await tx.select({ days: statsMonthly.days }).from(statsMonthly).where(theMonth).for("update");
+      await tx.update(statsMonthly).set({ days: mergeDays(row.days, fresh), updatedAt: new Date() }).where(theMonth);
+    });
+  }
 }
 
 /** Stores computed days for the platform. One write per month touched. */
-export function writePlatformDays(
+export async function writePlatformDays(
   days: Array<{ dateKey: string; figures: PlatformDay }>
 ): Promise<void> {
-  return writeDays<PlatformDay>(platformMonthRef, days);
+  for (const [month, fresh] of groupByMonth(days)) {
+    const theMonth = eq(platformStatsMonthly.month, month);
+    await db().transaction(async (tx) => {
+      await tx.insert(platformStatsMonthly).values({ month, days: {} }).onConflictDoNothing();
+      const [row] = await tx.select({ days: platformStatsMonthly.days }).from(platformStatsMonthly).where(theMonth).for("update");
+      await tx.update(platformStatsMonthly).set({ days: mergeDays(row.days, fresh), updatedAt: new Date() }).where(theMonth);
+    });
+  }
 }
 
 /**

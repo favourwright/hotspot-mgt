@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
 import { encryptHookSecret, generateHookSecret } from "@/lib/hook-secrets";
-import { endpointRef, invalidateTenantEndpoints } from "@/lib/webhooks";
+import { invalidateTenantEndpoints, updateEndpoint } from "@/lib/webhooks";
 import { loadOwnedEndpoint } from "@/lib/webhook-admin";
 import { badRequest, hookErrorResponse } from "@/lib/decision-hook-admin";
 
@@ -18,13 +18,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const secret = generateHookSecret();
     const encrypted = encryptHookSecret(secret);
-    await endpointRef(owner.tenantId, id).update({
+    await updateEndpoint(owner.tenantId, id, {
       previousSecretCiphertext: endpoint.secretCiphertext,
       previousSecretKeyVersion: endpoint.secretKeyVersion,
       previousSecretExpiresAt: new Date(Date.now() + 24 * 3600_000),
       secretCiphertext: encrypted.ciphertext,
       secretKeyVersion: encrypted.keyVersion,
-      updatedAt: new Date(),
     });
     invalidateTenantEndpoints(owner.tenantId);
     return NextResponse.json({ success: true, data: { secret } });

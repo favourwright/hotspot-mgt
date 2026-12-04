@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { AuthError } from "@/lib/auth-helpers";
-import {
-  reconcileEmail,
-  tenantIdForUser,
-  verificationLink,
-  verifyCaller,
-} from "@/lib/email-identity";
+import { AuthError, verifyAuthenticated } from "@/lib/auth-helpers";
+import { loginById, tenantIdForUser, verificationLink } from "@/lib/email-identity";
 import { notifyVerifyEmail } from "@/lib/notifications";
-import { adminAuth } from "@/lib/firebase-admin";
 
 /**
  * Sends (or resends) the "confirm your email" link to the address an account
@@ -29,31 +23,28 @@ export const dynamic = "force-dynamic";
 /**
  * How often one account may ask for a link.
  *
- * In memory rather than Firestore: this process is the only thing serving the
- * route, a restart costing someone an early retry is harmless, and a write
- * per click to rate-limit a click is the wrong shape. The real backstop is
- * Firebase's own quota on link generation.
+ * In memory rather than in the database: this process is the only thing
+ * serving the route, a restart costing someone an early retry is harmless,
+ * and a write per click to rate-limit a click is the wrong shape.
  */
 const lastSentAt = new Map<string, number>();
 const RESEND_INTERVAL_MS = 60 * 1000;
 
 export async function POST(request: NextRequest) {
   try {
-    const caller = await verifyCaller(request.headers.get("authorization"));
+    const caller = await verifyAuthenticated(request.headers.get("authorization"));
 
-    // Truth about the address and its verified state lives in Firebase Auth,
-    // not in the token the caller handed us - which may predate a change made
-    // on another device.
-    const user = await adminAuth.getUser(caller.uid);
+    // Read fresh: the address may have changed or been confirmed on another
+    // device since this page loaded.
+    const user = await loginById(caller.uid);
 
-    if (!user.email) {
+    if (!user?.email) {
       throw new AuthError("This account has no email address", 400);
     }
 
     if (user.emailVerified) {
       // Not an error. A second tab, or a stale banner, and the honest answer
       // is that there is nothing left to do.
-      await reconcileEmail(caller.uid);
       return NextResponse.json({
         success: true,
         data: { alreadyVerified: true, email: user.email },
@@ -75,7 +66,7 @@ export async function POST(request: NextRequest) {
 
     const outcome = await notifyVerifyEmail({
       email: user.email,
-      verifyUrl: await verificationLink(user.email),
+      verifyUrl: await verificationLink(caller.uid, user.email),
       tenantId: await tenantIdForUser(caller.uid),
     });
 

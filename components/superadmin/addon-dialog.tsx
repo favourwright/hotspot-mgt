@@ -25,7 +25,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/system/dropdown-menu"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { auth } from "@/lib/firebase"
 import { Addon, AddonPricingModel } from "@/types/schemas"
 
 const PRICING_MODELS = [
@@ -103,14 +102,11 @@ export function AddonDialog({
     setSaving(true)
     setError("")
     try {
-      if (!auth?.currentUser) throw new Error("Not authenticated")
-      const token = await auth.currentUser.getIdToken()
 
       const response = await fetch("/api/superadmin/addons", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           [addon.key]: {

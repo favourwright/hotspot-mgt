@@ -1,4 +1,6 @@
-import { adminDb } from "@/lib/firebase-admin";
+import { and, eq, type SQL } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { billingPlans, plans } from "@/lib/db-schema";
 
 /**
  * Writing the order a person dragged a list into. The rules for reading it
@@ -22,55 +24,54 @@ export class StaleOrderError extends Error {
 export const MAX_ORDERED_ITEMS = 200;
 
 /**
- * Give every document `scope` matches its position in `ids`.
+ * The Postgres versions, for tables that have moved off Firestore
+ * (docs/plans/supabase-migration.md). Tenant plans still use the Firestore
+ * versions above until they move; these then replace them.
  *
- * `scope` is the whole list being ordered - a location's plans, the active
- * billing plans - and `ids` must name exactly those documents, each once.
- * Read and written in one transaction, so an add or delete landing between
- * the check and the write retries rather than slipping through. Only
- * documents whose position actually changed are written.
+ * A scope is a table with an `id` and a `sortOrder`, and the condition that
+ * picks out the list being ordered.
  */
-export async function writeDisplayOrder(
-  scope: FirebaseFirestore.Query,
-  ids: readonly string[]
-): Promise<void> {
-  if (new Set(ids).size !== ids.length) throw new StaleOrderError();
-
-  await adminDb.runTransaction(async (tx) => {
-    const snapshot = await tx.get(scope);
-    if (snapshot.size !== ids.length) throw new StaleOrderError();
-
-    const byId = new Map(snapshot.docs.map((doc) => [doc.id, doc]));
-    if (ids.some((id) => !byId.has(id))) throw new StaleOrderError();
-
-    ids.forEach((id, index) => {
-      const doc = byId.get(id)!;
-      if (doc.get("sortOrder") !== index) {
-        tx.update(doc.ref, { sortOrder: index });
-      }
-    });
-  });
+export interface OrderScope {
+  table: typeof plans | typeof billingPlans;
+  where: SQL | undefined;
 }
 
 /**
- * The position for a document joining the end of `scope`'s list: one past
- * the highest there, or 0 for an empty list.
- *
- * `null` when any document in the list has no position yet - a list nobody
- * has reordered. Unplaced documents sort after every placed one, so a
- * newcomer given a number would jump to the top of such a list; left
- * unplaced, it takes its fallback place among the others until the owner
- * first reorders, which places everything.
+ * Give every row `scope` matches its position in `ids`, under the same rules
+ * as `writeDisplayOrder`. The rows are locked for the check and the write, so
+ * an edit landing in between waits rather than slipping through. Only rows
+ * whose position actually changed are written.
  */
-export async function nextDisplayPosition(
-  scope: FirebaseFirestore.Query
-): Promise<number | null> {
-  const snapshot = await scope.get();
+export async function writeDisplayOrder(scope: OrderScope, ids: readonly string[]): Promise<void> {
+  if (new Set(ids).size !== ids.length) throw new StaleOrderError();
+  const { table } = scope;
+
+  await db().transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: table.id, sortOrder: table.sortOrder })
+      .from(table)
+      .where(scope.where)
+      .for("update");
+    if (rows.length !== ids.length) throw new StaleOrderError();
+
+    const byId = new Map(rows.map((r) => [r.id, r.sortOrder]));
+    if (ids.some((id) => !byId.has(id))) throw new StaleOrderError();
+
+    for (const [index, id] of ids.entries()) {
+      if (byId.get(id) !== index) {
+        await tx.update(table).set({ sortOrder: index }).where(and(eq(table.id, id), scope.where));
+      }
+    }
+  });
+}
+
+/** The Postgres `nextDisplayPosition`: one past the highest, 0 when empty, null when any row is unplaced. */
+export async function nextDisplayPosition(scope: OrderScope): Promise<number | null> {
+  const rows = await db().select({ sortOrder: scope.table.sortOrder }).from(scope.table).where(scope.where);
   let highest = -1;
-  for (const doc of snapshot.docs) {
-    const value = doc.get("sortOrder");
-    if (typeof value !== "number") return null;
-    if (value > highest) highest = value;
+  for (const { sortOrder } of rows) {
+    if (sortOrder === null) return null;
+    if (sortOrder > highest) highest = sortOrder;
   }
   return highest + 1;
 }

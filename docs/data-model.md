@@ -48,6 +48,7 @@ There's a legacy `"admin"` role value some old accounts might still have in Fire
   scheduledPlanChange,      // { planId, planName, effectiveAt, requestedAt, requestedBy, acceptFrozenLimits } | null: a move to a cheaper plan waiting for the paid time to run out (lib/plan-change-apply.ts)
   overflow,                 // { mode: "overflow"|"hard_cap", feePercent, maxCustomers, termsVersion, startsAt } | absent: the overflow terms this tenant was given (lib/overflow-terms.ts)
   planFeeLockNotifiedAt,    // send-once stamp for the "sales paused" email
+  planPeriodEndingNotifiedFor, planPeriodDueNotifiedFor, // paid-through ms each plan-period email went for
   customerLimitNotice,      // { level, limit, sentAt, reminded }: last customer-limit email, once per crossing (lib/customer-limit-notice.ts)
   knomadPayeeReference,     // their payee at Knomad Pay; null until made, and sales are refused
   bankName, bankCode, accountNumber, accountName,
@@ -300,7 +301,7 @@ One record per honoured voucher sale, written as the last step of fulfilment, so
   updatedAt,
 }
 ```
-One document per Lagos month, one entry per finished Lagos day. Derived, never a source of truth: each day is an aggregation of `payments`, `vouchers` and `platformRevenue`, written by the `sales-digest` cron for the two days before today and by `npm run stats:backfill` for anything older, and recomputing a day overwrites it with the same answer. The snapshot fields are the exception - what was true when the job ran, about 07:00 Lagos the morning after - and exist only for days the job ran on. Server-only by rule. Shapes in `lib/stats-rollup.ts`.
+One document per Lagos month, one entry per finished Lagos day. Derived, never a source of truth: each day is an aggregation of `payments`, `vouchers` and `platformRevenue`, written by the `sales-digest` cron for the two days before today and by `npm run stats:backfill -- --target production` for anything older, and recomputing a day overwrites it with the same answer. The snapshot fields are the exception - what was true when the job ran, about 07:00 Lagos the morning after - and exist only for days the job ran on. Server-only by rule. Shapes in `lib/stats-rollup.ts`.
 
 ### Fulfilment ledgers, pending purchases and payment reviews
 Three top-level collections, all server-only by rule:
@@ -325,7 +326,7 @@ webhookDeliveries/{eventId}_{endp}   one per endpoint per event: status, attempt
 
 A pending purchase is written by `/api/purchase/initiate` and holds the tenant, plan, location, buyer, intent, device, and the agreed amount with its price and fee parts and the split sent to Knomad Pay. Fulfilment takes all of those from it. `expiresAt` (30 minutes) is informational only: a late payment that matches is still honoured. `deleteAt` (90 days) is purged by the reconcile cron. Shape in `lib/pending-purchases.ts`.
 
-A ledger holds the decision (`intent`: mint, revive or extend, voucher id, username, password, and for a renewal the exact RouterOS patch), a lease (`leaseUntil`, `attempts`), and one progress flag per step (`bookkeepingApplied`, `router`, `voucherWritten`, `paymentWritten`, `state`, `notifiedAt`). It carries `deleteAt` (90 days); the `payment-reconcile` cron deletes ledgers past it, because the project is on Spark and Firestore TTL policies need Blaze. The payment document is the permanent record. A payment with no ledger is a sale fulfilled before the ledger existed and is read exactly as before. Shapes in `lib/fulfilment-runner.ts`; why in `docs/billing-and-payments.md`.
+A ledger holds the decision (`intent`: mint, revive or extend, voucher id, username, password, and for a renewal the exact RouterOS patch), a lease (`leaseUntil`, `attempts`), and one progress flag per step (`bookkeepingApplied`, `router`, `voucherWritten`, `paymentWritten`, `state`, `notifiedAt`). It carries `deleteAt` (90 days); the `payment-reconcile` cron deletes ledgers past it. The payment document is the permanent record. A payment with no ledger is a sale fulfilled before the ledger existed and is read exactly as before. Shapes in `lib/fulfilment-runner.ts`; why in `docs/billing-and-payments.md`.
 
 ### `PlatformConfig`
 A single document at `platform/config`:

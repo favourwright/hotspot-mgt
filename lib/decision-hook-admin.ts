@@ -8,8 +8,9 @@
 
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { hooks } from "@/lib/db-schema";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { ApiAccessRequiredError } from "@/lib/api-access";
 import { SafeFetchError } from "@/lib/safe-fetch";
@@ -38,16 +39,29 @@ export const updateHookSchema = createHookSchema.partial().extend({
   active: z.boolean().optional(),
 });
 
-export function hookRef(tenantId: string, hookId: string) {
-  return adminDb.collection(TENANT_COLLECTIONS.hooks(tenantId)).doc(hookId);
+function ownedHook(tenantId: string, hookId: string) {
+  return and(eq(hooks.tenantId, tenantId), eq(hooks.id, hookId));
+}
+
+/** Changes some of a tenant's hook's fields, stamping updatedAt. */
+export async function updateHook(
+  tenantId: string,
+  hookId: string,
+  values: Partial<Omit<typeof hooks.$inferInsert, "id" | "tenantId">>
+): Promise<void> {
+  await db().update(hooks).set({ ...values, updatedAt: new Date() }).where(ownedHook(tenantId, hookId));
+}
+
+export async function deleteHook(tenantId: string, hookId: string): Promise<void> {
+  await db().delete(hooks).where(ownedHook(tenantId, hookId));
 }
 
 export async function loadOwnedHook(
   tenantId: string,
   hookId: string
 ): Promise<DecisionHook | null> {
-  const snap = await hookRef(tenantId, hookId).get();
-  return snap.exists ? hookFromData(snap.id, tenantId, snap.data()!) : null;
+  const [row] = await db().select().from(hooks).where(ownedHook(tenantId, hookId));
+  return row ? hookFromData(row.id, tenantId, row) : null;
 }
 
 /** Empty lists mean "everything", stored as null so there is one way to say it. */

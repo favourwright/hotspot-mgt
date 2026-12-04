@@ -1,8 +1,9 @@
-import { adminDb } from "@/lib/firebase-admin";
-import { TENANT_COLLECTIONS } from "@/lib/firebase-collections";
+import { and, eq } from "drizzle-orm";
+import { plans } from "@/lib/db-schema";
 import {
   nextDisplayPosition,
   writeDisplayOrder,
+  type OrderScope,
 } from "@/lib/display-order-server";
 import { invalidateTenantPlans } from "@/lib/plans-cache";
 
@@ -11,13 +12,8 @@ import { invalidateTenantPlans } from "@/lib/plans-cache";
  * included: switching a plan off and on again should not lose its place.
  * Reading the order back: `sortPlans` in lib/display-order.ts.
  */
-function locationPlans(
-  tenantId: string,
-  locationId: string
-): FirebaseFirestore.Query {
-  return adminDb
-    .collection(TENANT_COLLECTIONS.plans(tenantId))
-    .where("locationId", "==", locationId);
+function locationPlans(tenantId: string, locationId: string): OrderScope {
+  return { table: plans, where: and(eq(plans.tenantId, tenantId), eq(plans.locationId, locationId)) };
 }
 
 /**

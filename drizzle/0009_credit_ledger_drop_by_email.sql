@@ -1,0 +1,1 @@
+ALTER TABLE "app"."credit_ledger" DROP COLUMN "by_email";

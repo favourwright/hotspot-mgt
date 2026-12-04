@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
 
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow, updateTenantRow } from "@/lib/tenant-row";
 import { invalidateTenant } from "@/lib/tenant-cache";
 import { normalizeNigerianPhone } from "@/lib/phone";
 
@@ -68,16 +66,15 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const snapshot = await tenantRef.get();
-    if (!snapshot.exists) {
+    const current = await readTenantRow(tenantId);
+    if (!current) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
       );
     }
 
-    await tenantRef.update({
+    const slug = await updateTenantRow(tenantId, {
       portalMacNotice: parsed.data.portalMacNotice,
       portalAutoLogin: parsed.data.portalAutoLogin,
       supportPhone,
@@ -87,13 +84,11 @@ export async function PATCH(request: NextRequest) {
       supportPhoneIsWhatsapp: supportPhone
         ? parsed.data.supportPhoneIsWhatsapp
         : false,
-      updatedAt: FieldValue.serverTimestamp(),
     });
 
     // The portal reads the tenant document through getCachedTenantBySlug, so
     // without this the owner saves, reloads their portal and sees the old
     // value for up to the cache TTL - which reads as the save not working.
-    const slug = snapshot.data()?.slug;
     if (slug) invalidateTenant(slug);
 
     return NextResponse.json({

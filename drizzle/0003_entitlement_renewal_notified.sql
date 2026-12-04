@@ -1,0 +1,1 @@
+ALTER TABLE "app"."entitlements" ADD COLUMN "renewal_notified_for" bigint;

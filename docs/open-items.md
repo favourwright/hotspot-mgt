@@ -68,13 +68,6 @@ The fixes are in code; these need a person, once.
    2026-10-03 at `10.10.10.11`, moved by hand to `10.20.0.11` in the subnet
    fix). Removed with `wg set ... remove` and `wg-quick save`; the ten
    `10.10.10.x` peers belong to the other product and were left alone.
-3. **`npm run test:capacity-race` and `test:customer-limit` locally need Java 21**
-   (firebase-tools refuses 20, which is the default here). Homebrew's
-   `openjdk@21` is installed, so prefix either with
-   `JAVA_HOME=/opt/homebrew/opt/openjdk@21 PATH=/opt/homebrew/opt/openjdk@21/bin:$PATH`.
-   CI installs it. Without that it runs against the emulator jar
-   started by hand: `java -jar ~/.cache/firebase/emulators/cloud-firestore-emulator-*.jar --port 8085`
-   and `FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 npx tsx scripts/test-capacity-race.mts`.
 
 Still accepted rather than fixed: `maxCustomers` is checked when a checkout
 starts, so a burst of brand-new buyers at once can go a few past it (refusing
@@ -167,40 +160,6 @@ sales have stopped. Until it is on, a tenant whose grace window closes finds
 out when a customer fails to buy. The two warnings before it
 (`owner.plan_fee_ending`, `owner.plan_fee_due`) are already on, but they both
 promise a deadline that then passes in silence.
-
-## Google will not let us brand the auth email landing page
-
-*Confirmed 2026-10-14. Blocked on Google, not on us. Mostly worked around
-2026-11-27: every link we send is rewritten onto `/auth/action` by
-`lib/action-link.ts`, so this now affects only mail Firebase sends itself (the
-`recoverEmail` undo link, and the password-reset fallback).*
-
-`/auth/action` is built, deployed and returning 200, but the project setting
-that would send links to it is refused:
-
-```
-EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED   (400 INVALID_ARGUMENT)
-```
-
-Every candidate cause was checked and cleared: `ogawifi.online` is an
-authorized domain, the page is live, and the credential can write the field -
-a no-op PATCH of the identical value succeeds, and only a real change is
-rejected. The Firebase console calls the same API and fails the same way,
-reporting "An error occurred updating action URL".
-
-**Nothing is broken and nothing is waiting on this.** Links land on Firebase's
-own handler, which verifies emails, completes changes and resets passwords
-exactly as before. The only loss is that one page is not ours.
-
-Retry any time with:
-
-```bash
-npm run auth:action-url -- --set custom
-```
-
-If it ever needs escalating, other projects report the same refusal on the
-same field with no public resolution, so it is a Firebase support case rather
-than something to debug here.
 
 ## The digest's "yesterday" is an hour out of phase with WAT
 

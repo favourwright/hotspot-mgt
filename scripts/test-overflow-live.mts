@@ -6,35 +6,25 @@
  * booked PAYE move caps the rate; each sale is tallied once in its month; the
  * notice gives terms once; the statement goes once; and the usage line and
  * limit emails count seats. The rules alone are in test-overflow-classify.mts.
- * Runs against the emulator and refuses to run anywhere else.
+ * Runs on PGlite (scripts/test-db.mts): nothing here needs a second
+ * connection, and the statement run walks every tenant, which on a shared
+ * database would touch real ones.
  *
  *   npm run test:overflow-live
  */
-import { generateKeyPairSync } from "node:crypto";
+import { startTestDb } from "./test-db.mjs";
 
-if (!process.env.FIRESTORE_EMULATOR_HOST) {
-  console.error("Refusing to run: FIRESTORE_EMULATOR_HOST is not set. Use `npm run test:overflow-live`.");
-  process.exit(1);
-}
-
-process.env.FIREBASE_ADMIN_PROJECT_ID = "demo-overflow-live";
-process.env.FIREBASE_ADMIN_CLIENT_EMAIL = "test@demo-overflow-live.iam.gserviceaccount.com";
-process.env.FIREBASE_ADMIN_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
 delete process.env.MAILTRAP_API_TOKEN;
 delete process.env.MAILTRAP_SENDER_EMAIL;
+await startTestDb();
 
-await fetch(
-  `http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-overflow-live/databases/(default)/documents`,
-  { method: "DELETE" }
-);
-
-const { adminDb } = await import("../lib/firebase-admin");
-const { COLLECTIONS, TENANT_COLLECTIONS } = await import("../lib/firebase-collections");
+const { eq } = await import("drizzle-orm");
+const { db } = await import("../lib/db");
+const { billingPlans, billingTermsLog, customers, overflowMonths, tenants } = await import("../lib/db-schema");
+const { readTenantFields } = await import("../lib/tenant-row");
 const { DEFAULT_PLATFORM_CONFIG, setPlatformConfig } = await import("../lib/platform-config");
 const { checkPurchaseEligibility } = await import("../lib/purchase-eligibility");
-const { decideOverflow, chargedCommission, overflowMonthRef, shadowMonth } = await import("../lib/customer-seats");
+const { decideOverflow, chargedCommission, readOverflowMonth, shadowMonth } = await import("../lib/customer-seats");
 const { applyCustomerBookkeeping } = await import("../lib/voucher-fulfilment");
 const { startOverflowWithNotice } = await import("../lib/overflow-notice");
 const { sendDueOverflowStatements } = await import("../lib/overflow-statement");
@@ -57,7 +47,8 @@ const PRICE = 50_000;
 const LIMIT = 3;
 
 async function plan(id: string, fields: Record<string, unknown>) {
-  await adminDb.collection(COLLECTIONS.BILLING_PLANS).doc(id).set({
+  await db().insert(billingPlans).values({
+    id,
     name: id,
     description: "",
     billingModel: "flat",
@@ -77,7 +68,7 @@ async function plan(id: string, fields: Record<string, unknown>) {
     createdAt: now,
     updatedAt: now,
     ...fields,
-  });
+  } as typeof billingPlans.$inferInsert);
 }
 await plan("starter", {});
 await plan("growth", { monthlyFee: 1_100_000, limits: { maxCustomers: 300, maxRouters: null, maxLocations: null, maxGeneratedVouchers: 0 } });
@@ -85,9 +76,11 @@ await plan("paye", { monthlyFee: 0, platformFeePercent: 10, billingModel: "usage
 
 /** A tenant on Starter, paid ahead, full: LIMIT seated active customers. */
 async function fullTenant(id: string, extra: Record<string, unknown> = {}) {
-  await adminDb.collection(COLLECTIONS.TENANTS).doc(id).set({
+  await db().insert(tenants).values({
+    id,
     slug: id,
     businessName: `Business ${id}`,
+    ownerUid: `${id}-owner`,
     ownerEmail: "owner@example.com",
     status: "active",
     planId: "starter",
@@ -98,20 +91,20 @@ async function fullTenant(id: string, extra: Record<string, unknown> = {}) {
     createdAt: days(-90),
     updatedAt: now,
     ...extra,
-  });
-  const batch = adminDb.batch();
-  for (let i = 0; i < LIMIT; i++) {
-    batch.set(adminDb.collection(TENANT_COLLECTIONS.customers(id)).doc(`c${i}`), {
-      uid: `c${i}`, email: `c${i}@example.com`, totalVouchers: 1, totalSpent: PRICE,
-      joinedAt: days(-20), lastPurchaseAt: days(-2), seatHeld: true,
-    });
-  }
-  await batch.commit();
+  } as typeof tenants.$inferInsert);
+  await db()
+    .insert(customers)
+    .values(
+      Array.from({ length: LIMIT }, (_, i) => ({
+        tenantId: id, uid: `c${i}`, email: `c${i}@example.com`, totalVouchers: 1, totalSpent: PRICE,
+        joinedAt: days(-20), lastPurchaseAt: days(-2), seatHeld: true,
+      }))
+    );
 }
 const terms = (over: Record<string, unknown> = {}) => ({
   mode: "overflow", feePercent: 12, maxCustomers: LIMIT, termsVersion: "v", startsAt: days(-1), ...over,
 });
-const tenantDoc = async (id: string) => (await adminDb.collection(COLLECTIONS.TENANTS).doc(id).get()).data()!;
+const tenantDoc = async (id: string) => (await readTenantFields(id))!;
 const eligible = async (id: string, uid = "newcomer") => {
   const t = await tenantDoc(id);
   return checkPurchaseEligibility({
@@ -136,16 +129,16 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
     check("live: split at the overflow rate", c.platformFeePercent === 12 && c.commissionBasis === "overflow", JSON.stringify(c));
 
     // 8. Bookkeeping tallies it once, as charged, and the fresh code.
-    await adminDb.runTransaction((tx) =>
+    await db().transaction((tx) =>
       applyCustomerBookkeeping(tx, {
         tenantId: "live", buyer: { uid: "newcomer", email: "n@example.com" }, amountKobo: PRICE,
         seat: d.seatAfter, decision: d, charged: true,
       })
     );
-    const tally = (await overflowMonthRef("live", shadowMonth(now)).get()).data();
+    const tally = await readOverflowMonth("live", shadowMonth(now));
     check("tally: one charged overflow sale", tally?.overflowSales === 1 && tally?.overflowCommissionKobo === 6000, JSON.stringify(tally));
     check("tally: counted as bought for somebody else", tally?.freshSales === 1);
-    check("tally: nothing counted as recorded-only", tally?.shadowSales === undefined);
+    check("tally: nothing counted as recorded-only", tally?.shadowSales === 0);
   }
 }
 
@@ -215,12 +208,12 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   await fullTenant("auto");
   const first = await eligible("auto", "first-beyond");
   const t = await tenantDoc("auto");
-  const startsAt = t.overflow?.startsAt?.toDate?.() as Date | undefined;
+  const startsAt = t.overflow?.startsAt as Date | undefined;
   check("at the limit: the new customer is let in", first.ok === true, JSON.stringify(first));
   check("at the limit: overflow is now live for them", first.ok && first.overflow?.state === "live");
   check("at the limit: their plan's rate and limit", t.overflow?.mode === "overflow" && t.overflow?.feePercent === 15 && t.overflow?.maxCustomers === LIMIT);
   check("at the limit: in force at once", startsAt !== undefined && Math.abs(startsAt.getTime() - Date.now()) < 60_000);
-  const log = async () => (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog("auto")).get()).docs.map((d) => d.data());
+  const log = async () => db().select().from(billingTermsLog).where(eq(billingTermsLog.tenantId, "auto"));
   const after = await log();
   check("at the limit: logged as automatic", after.length === 1 && after[0].source === "auto" && after[0].by === "system");
 
@@ -230,7 +223,7 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   // Two buyers arriving together at a tenant never started: one start.
   await fullTenant("auto-race");
   const both = await Promise.all([eligible("auto-race", "x"), eligible("auto-race", "y")]);
-  const raceLog = (await adminDb.collection(TENANT_COLLECTIONS.billingTermsLog("auto-race")).get()).size;
+  const raceLog = (await db().select().from(billingTermsLog).where(eq(billingTermsLog.tenantId, "auto-race"))).length;
   check("two at once: both let in", both.every((e) => e.ok));
   check("two at once: started once", raceLog === 1, String(raceLog));
 }
@@ -247,19 +240,24 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
   const capped = await eligible("capped");
   check("chose the hard cap: still turned away, nothing restarted", capped.ok === false && (await tenantDoc("capped")).overflow?.mode === "hard_cap");
 
-  await adminDb.collection(COLLECTIONS.TENANTS).doc("on-paye").set({ slug: "on-paye", planId: "paye", businessName: "P" });
+  await db().insert(tenants).values({
+    id: "on-paye", slug: "on-paye", planId: "paye", businessName: "P", ownerUid: "on-paye-owner",
+    ownerEmail: "p@example.com", status: "active", platformFeePercent: 10, monthlyFee: 0,
+  });
   check("no customer limit: nothing to start", (await startOverflowWithNotice({ tenantId: "on-paye" })).status === "skipped");
 }
 
 // 10. The statement: last month's, once.
 {
-  await overflowMonthRef("live", lagosMonths(now).previous).set({ overflowSales: 2, overflowCommissionKobo: 12_000 });
+  await db()
+    .insert(overflowMonths)
+    .values({ tenantId: "live", month: lagosMonths(now).previous, overflowSales: 2, overflowCommissionKobo: 12_000 });
   const errors: string[] = [];
   const first = await sendDueOverflowStatements(now, errors);
   const second = await sendDueOverflowStatements(now, errors);
   check("statement: sent for last month", first === 1, `${first} ${JSON.stringify(errors)}`);
   check("statement: not sent twice", second === 0);
-  check("statement: stamped", (await overflowMonthRef("live", lagosMonths(now).previous).get()).data()?.statementSentAt !== undefined);
+  check("statement: stamped", ((await readOverflowMonth("live", lagosMonths(now).previous))?.statementSentAt ?? null) !== null);
 }
 
 // 11. Found in review: a booked move to the free plan does not drop the rate,
@@ -290,13 +288,13 @@ await setPlatformConfig({ ...DEFAULT_PLATFORM_CONFIG, overflowBilling: "live" })
     mode: "live" as const, basis: "overflow" as const, seat: "none" as const, seatAfter: false,
     limit: LIMIT, seatsTaken: LIMIT, feePercent: 12, wouldBeCommissionKobo: 6000, intent: "reuse" as const, failed: false,
   };
-  await adminDb.runTransaction((tx) =>
+  await db().transaction((tx) =>
     applyCustomerBookkeeping(tx, {
       tenantId: "live", buyer: { uid: "straddler", email: "s@example.com" }, amountKobo: PRICE,
       seat: false, decision, charged: true, month: "2026-01",
     })
   );
-  const jan = (await overflowMonthRef("live", "2026-01").get()).data();
+  const jan = await readOverflowMonth("live", "2026-01");
   check("tally: in the month fulfilment began", jan?.overflowSales === 1, JSON.stringify(jan));
   check("tally: the rate charged is recorded", Array.isArray(jan?.ratesCharged) && jan.ratesCharged[0] === 12);
 }

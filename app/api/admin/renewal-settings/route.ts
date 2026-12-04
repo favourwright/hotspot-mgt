@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
 
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
+import { readTenantRow, updateTenantRow } from "@/lib/tenant-row";
 import { invalidateTenant } from "@/lib/tenant-cache";
 
 /**
@@ -44,25 +42,22 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const tenantRef = adminDb.collection(COLLECTIONS.TENANTS).doc(tenantId);
-    const snapshot = await tenantRef.get();
-    if (!snapshot.exists) {
+    const current = await readTenantRow(tenantId);
+    if (!current) {
       return NextResponse.json(
         { success: false, error: "Tenant not found" },
         { status: 404 }
       );
     }
 
-    await tenantRef.update({
+    const slug = await updateTenantRow(tenantId, {
       renewalExpiryMode: parsed.data.renewalExpiryMode,
       renewalDataMode: parsed.data.renewalDataMode,
-      updatedAt: FieldValue.serverTimestamp(),
     });
 
     // The checkout preview reads the tenant through the same cache the
     // portal does, so without this an owner saves, reopens the dialog and
     // is still promised the old rule for up to the cache TTL.
-    const slug = snapshot.data()?.slug;
     if (slug) invalidateTenant(slug);
 
     return NextResponse.json({ success: true, data: parsed.data });

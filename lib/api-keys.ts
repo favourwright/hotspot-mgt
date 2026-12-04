@@ -29,9 +29,9 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { adminDb } from "@/lib/firebase-admin";
-import { COLLECTIONS } from "@/lib/firebase-collections";
-import { FieldValue } from "firebase-admin/firestore";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { apiKeys } from "@/lib/db-schema";
 import { createDocCache } from "@/lib/doc-cache";
 import { isRateLimited, rateLimit } from "@/lib/rate-limit";
 import { createWithinCapacity } from "@/lib/tenant-capacity";
@@ -162,38 +162,31 @@ export async function getApiKey(keyId: string): Promise<ApiKeyRecord | null> {
       console.warn("[api] key miss budget spent; refusing uncached key lookups");
       throw new KeyLookupThrottledError();
     }
-    const snap = await adminDb.collection(COLLECTIONS.API_KEYS).doc(keyId).get();
-    if (!snap.exists) rateLimit("api:key-miss", KEY_MISS_BUDGET);
-    return snap.exists ? fromData(keyId, snap.data()!) : null;
+    const [row] = await db().select().from(apiKeys).where(eq(apiKeys.keyId, keyId));
+    if (!row) rateLimit("api:key-miss", KEY_MISS_BUDGET);
+    return row ? fromRow(row) : null;
   });
 }
 
 /**
- * A tenant's keys that still work. What `MAX_ACTIVE_KEYS` counts. Its own
- * query rather than a filter over the tenant's keys, because revoked keys
- * are kept: a tenant who has made and revoked a hundred of them would
- * otherwise have the active ones fall outside whatever page was read.
+ * A tenant's keys that still work. What `MAX_ACTIVE_KEYS` counts.
  */
-function activeKeysQuery(tenantId: string) {
-  return adminDb
-    .collection(COLLECTIONS.API_KEYS)
-    .where("tenantId", "==", tenantId)
-    .where("revokedAt", "==", null);
+function activeKeys(tenantId: string) {
+  return and(eq(apiKeys.tenantId, tenantId), isNull(apiKeys.revokedAt));
 }
 
 export async function listTenantKeys(tenantId: string): Promise<ApiKeyRecord[]> {
-  // No orderBy: a where plus an orderBy on another field needs a composite
-  // index, and a tenant has at most a handful of keys to sort in memory.
-  // Every active key, always; revoked ones as history, up to a page of them.
-  const [active, all] = await Promise.all([
-    activeKeysQuery(tenantId).limit(MAX_ACTIVE_KEYS + 5).get(),
-    adminDb.collection(COLLECTIONS.API_KEYS).where("tenantId", "==", tenantId).limit(100).get(),
-  ]);
-  const byId = new Map<string, ApiKeyRecord>();
-  for (const d of [...active.docs, ...all.docs]) byId.set(d.id, fromData(d.id, d.data()));
-  return [...byId.values()].sort(
-    (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
-  );
+  // Every active key, always (they sort first, and there are at most
+  // MAX_ACTIVE_KEYS); revoked ones as history, up to a page of them.
+  const rows = await db()
+    .select()
+    .from(apiKeys)
+    .where(eq(apiKeys.tenantId, tenantId))
+    .orderBy(sql`${apiKeys.revokedAt} is null desc`, desc(apiKeys.createdAt))
+    .limit(MAX_ACTIVE_KEYS + 100);
+  return rows
+    .map(fromRow)
+    .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
 }
 
 export async function createApiKey(args: {
@@ -212,23 +205,23 @@ export async function createApiKey(args: {
     secretHash: hashSecret(secret),
     last4: secret.slice(-4),
     createdBy: args.createdBy,
-    createdAt: FieldValue.serverTimestamp(),
     revokedAt: null,
     lastUsedAt: null,
     requestCount: 0,
   };
-  const ref = adminDb.collection(COLLECTIONS.API_KEYS).doc(keyId);
   await createWithinCapacity({
     tenantId: args.tenantId,
     resource: "apiKeys",
     checks: [
       {
-        counted: activeKeysQuery(args.tenantId),
+        counted: { table: apiKeys, where: activeKeys(args.tenantId) },
         allowed: MAX_ACTIVE_KEYS,
         fullMessage: `You can have up to ${MAX_ACTIVE_KEYS} active keys. Revoke one first.`,
       },
     ],
-    write: (tx) => tx.create(ref, data),
+    write: async (tx) => {
+      await tx.insert(apiKeys).values({ ...data, keyId });
+    },
   });
   return {
     key: `ogw_live_${keyId}_${secret}`,
@@ -237,14 +230,11 @@ export async function createApiKey(args: {
 }
 
 export async function revokeApiKey(tenantId: string, keyId: string): Promise<boolean> {
-  const ref = adminDb.collection(COLLECTIONS.API_KEYS).doc(keyId);
-  const revoked = await adminDb.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    // Another tenant's key id is "not found", never "not yours".
-    if (!snap.exists || snap.data()?.tenantId !== tenantId) return false;
-    if (!snap.data()?.revokedAt) tx.update(ref, { revokedAt: FieldValue.serverTimestamp() });
-    return true;
-  });
+  // Another tenant's key id is "not found", never "not yours". Revoking
+  // twice keeps the first time.
+  const mine = and(eq(apiKeys.keyId, keyId), eq(apiKeys.tenantId, tenantId));
+  await db().update(apiKeys).set({ revokedAt: new Date() }).where(and(mine, isNull(apiKeys.revokedAt)));
+  const revoked = (await db().select({ keyId: apiKeys.keyId }).from(apiKeys).where(mine)).length > 0;
   keyCache.invalidate(keyId);
   return revoked;
 }
@@ -282,35 +272,26 @@ export function recordKeyUse(
   entry.pending = 0;
   entry.lastFlush = now;
   defer(async () => {
-    await adminDb
-      .collection(COLLECTIONS.API_KEYS)
-      .doc(keyId)
-      .update({ lastUsedAt: new Date(now), requestCount: FieldValue.increment(count) });
+    await db()
+      .update(apiKeys)
+      .set({ lastUsedAt: new Date(now), requestCount: sql`${apiKeys.requestCount} + ${count}` })
+      .where(eq(apiKeys.keyId, keyId));
   });
 }
 
-function fromData(keyId: string, d: FirebaseFirestore.DocumentData): ApiKeyRecord {
+function fromRow(r: typeof apiKeys.$inferSelect): ApiKeyRecord {
   return {
-    keyId,
-    tenantId: d.tenantId,
-    name: d.name ?? "",
-    scopes: (Array.isArray(d.scopes) ? d.scopes : []).filter(isApiScope),
+    keyId: r.keyId,
+    tenantId: r.tenantId,
+    name: r.name,
+    scopes: r.scopes.filter(isApiScope),
     environment: "live",
-    secretHash: d.secretHash ?? "",
-    last4: d.last4 ?? "",
-    createdBy: d.createdBy ?? "",
-    createdAt: toDate(d.createdAt),
-    revokedAt: toDate(d.revokedAt),
-    lastUsedAt: toDate(d.lastUsedAt),
-    requestCount: typeof d.requestCount === "number" ? d.requestCount : 0,
+    secretHash: r.secretHash,
+    last4: r.last4,
+    createdBy: r.createdBy,
+    createdAt: r.createdAt,
+    revokedAt: r.revokedAt,
+    lastUsedAt: r.lastUsedAt,
+    requestCount: r.requestCount,
   };
-}
-
-function toDate(value: unknown): Date | null {
-  if (!value) return null;
-  if (value instanceof Date) return value;
-  if (typeof (value as { toDate?: unknown }).toDate === "function") {
-    return (value as { toDate(): Date }).toDate();
-  }
-  return null;
 }

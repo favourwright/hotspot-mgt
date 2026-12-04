@@ -8,7 +8,6 @@
  */
 
 import { NextRequest, NextResponse, after } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 import { verifyOwnerWithTenant } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { requireApiAccess } from "@/lib/api-access";
@@ -22,7 +21,8 @@ import {
 import {
   badRequest,
   hookErrorResponse,
-  hookRef,
+  deleteHook,
+  updateHook,
   loadOwnedHook,
   normaliseIds,
   updateHookSchema,
@@ -51,7 +51,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const hook = await loadOwnedHook(owner.tenantId, id);
     if (!hook) return badRequest("Hook not found", 404);
 
-    const update: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
+    const update: Parameters<typeof updateHook>[2] = {};
     if (input.name !== undefined) update.name = input.name;
     if (input.url !== undefined) {
       const url = assertHookUrl(input.url).toString();
@@ -67,7 +67,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     if (input.locationIds !== undefined) update.locationIds = normaliseIds(input.locationIds);
     if (input.active !== undefined) update.active = input.active;
 
-    await hookRef(owner.tenantId, id).update(update);
+    await updateHook(owner.tenantId, id, update);
     // A changed or re-enabled hook gets a clean start rather than inheriting
     // failures from the URL it used to have.
     breaker.reset(id);
@@ -90,7 +90,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     const hook = await loadOwnedHook(owner.tenantId, id);
     if (!hook) return badRequest("Hook not found", 404);
 
-    await hookRef(owner.tenantId, id).delete();
+    await deleteHook(owner.tenantId, id);
     breaker.reset(id);
     invalidateTenantHooks(owner.tenantId);
     // Take its verification host back out of the walled garden.

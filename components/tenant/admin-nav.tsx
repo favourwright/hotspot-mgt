@@ -109,7 +109,6 @@ export function TenantAdminNav({
       items={items}
       overflow={overflow}
       user={{
-        name: user?.displayName,
         email: user?.email,
         avatarUrl: getAvatarUrl(user?.uid),
       }}
