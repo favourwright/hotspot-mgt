@@ -106,6 +106,15 @@ export function OverflowClient({ data }: { data: OverflowOverview }) {
         />
       </div>
 
+      {/* The filter sits above the card, as on every other list page; the card holds only the table. */}
+      <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
+        <TabsList className="sm:w-fit">
+          <TabsTrigger value="beyond">Beyond limit ({totals.beyondTenants})</TabsTrigger>
+          <TabsTrigger value="near">At or near ({totals.nearTenants})</TabsTrigger>
+          <TabsTrigger value="all">All ({rows.length})</TabsTrigger>
+        </TabsList>
+      </Tabs>
+
       <SurfaceCard>
         <SurfaceCardHeader>
           <SurfaceCardTitle>Businesses with a customer limit</SurfaceCardTitle>
@@ -114,15 +123,7 @@ export function OverflowClient({ data }: { data: OverflowOverview }) {
             business with live terms and customers past its limit is charging.
           </SurfaceCardDescription>
         </SurfaceCardHeader>
-        <SurfaceCardContent className="space-y-4">
-          <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
-            <TabsList className="sm:w-fit">
-              <TabsTrigger value="beyond">Beyond limit ({totals.beyondTenants})</TabsTrigger>
-              <TabsTrigger value="near">At or near ({totals.nearTenants})</TabsTrigger>
-              <TabsTrigger value="all">All ({rows.length})</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
+        <SurfaceCardContent>
           {shown.length === 0 ? (
             <Empty>
               <EmptyHeader>
