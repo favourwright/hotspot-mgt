@@ -1,6 +1,5 @@
 import { requireSuperAdmin } from "@/lib/server-auth";
-import { getCachedPlatformReport } from "@/lib/stats-cache";
-import { resolveReportMonth } from "@/lib/reports";
+import { getPlatformReport, resolveReportMonth } from "@/lib/reports";
 import { displayZoneDateKey } from "@/lib/utils";
 import { monthKeyOf } from "@/lib/stats-period";
 import { PlatformReportView } from "@/components/superadmin/report-view";
@@ -19,7 +18,7 @@ export default async function SuperAdminReportsPage({
   await requireSuperAdmin();
   const { month: requested } = await searchParams;
   const month = resolveReportMonth(requested);
-  const report = await getCachedPlatformReport(month);
+  const report = await getPlatformReport(month);
 
   return <PlatformReportView report={report} currentMonth={monthKeyOf(displayZoneDateKey())} />;
 }

@@ -1,5 +1,5 @@
 import { getAllTenants } from "@/lib/firestore-helpers";
-import { getCachedPlatformOverview } from "@/lib/stats-cache";
+import { getPlatformOverview } from "@/lib/dashboard-stats";
 import { requireSuperAdmin } from "@/lib/server-auth";
 import { SuperAdminStatsCards } from "@/components/superadmin/stats-cards";
 import { PlatformTrendCharts } from "@/components/superadmin/trend-charts";
@@ -12,7 +12,7 @@ export default async function SuperAdminPage() {
   await requireSuperAdmin();
 
   const [stats, recentTenants] = await Promise.all([
-    getCachedPlatformOverview(),
+    getPlatformOverview(),
     getAllTenants({ limit: 5 }),
   ]);
 

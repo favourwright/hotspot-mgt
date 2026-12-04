@@ -113,7 +113,6 @@ import {
 import type { PaymentReviewKind } from "@/lib/payment-review-kinds";
 import { getPendingPurchase } from "@/lib/pending-purchases";
 import { emitVoucherEvents } from "@/lib/webhooks";
-import { invalidateTenantStats } from "@/lib/stats-invalidate";
 import { agreedCommission, chargeAuthority, pendingMismatch } from "@/lib/charge-authority";
 import { releaseSeatHold, shadowMonth, tallyOverflowSale, type OverflowDecision } from "@/lib/customer-seats";
 import { UNKNOWN_STANDING, type PaymentStanding } from "@/lib/payment-standing";
@@ -1066,9 +1065,6 @@ function productionDeps(ledger: Ledger): RunnerDeps {
             .onConflictDoNothing();
         }
       });
-      // The last record of a sale: its voucher was written just before. The
-      // dashboard's month and today figures change here (lib/stats-cache.ts).
-      invalidateTenantStats(tenantId);
     },
 
     // Both sides of a failed activation get told. The customer is owed an

@@ -3,7 +3,7 @@ import {
   getTenantVouchers,
   getTenantPayments,
 } from "@/lib/firestore-helpers";
-import { getCachedTenantStats } from "@/lib/stats-cache";
+import { getTenantStats } from "@/lib/dashboard-stats";
 import { StatsCards } from "@/components/admin/stats-cards";
 import { TenantTrendCharts } from "@/components/admin/trend-charts";
 import { RecentPaymentsTable } from "@/components/admin/recent-payments-table";
@@ -30,7 +30,7 @@ export default async function TenantAdminPage({
   // up visible on this page and nowhere else. It now lives in the admin
   // layout's notice region - components/system/notice-stack.tsx.
   const [stats, latestPayments, latestFailed] = await Promise.all([
-    getCachedTenantStats(tenant.id),
+    getTenantStats(tenant.id),
     getTenantPayments(tenant.id, 10),
     getTenantVouchers(tenant.id, "failed", 5),
   ]);

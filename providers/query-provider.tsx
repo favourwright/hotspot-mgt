@@ -10,9 +10,15 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 5 * 60 * 1000, // 5 minutes
-            gcTime: 10 * 60 * 1000, // 10 minutes (formerly cacheTime)
-            refetchOnWindowFocus: false,
+            // Short, so a page shows what the database holds: remounting or
+            // tabbing back after this refetches. Not zero, so data a server
+            // component just rendered (initialData) is not fetched again on
+            // mount. It was 5 minutes with no refetch on focus while reads
+            // were Firestore's quota (docs/architecture.md, "Where data is
+            // cached").
+            staleTime: 15 * 1000,
+            gcTime: 10 * 60 * 1000,
+            refetchOnWindowFocus: true,
             retry: 1,
           },
           mutations: {

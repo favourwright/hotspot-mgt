@@ -7,7 +7,6 @@ export function useAdminStats(initialData?: AdminStats) {
   return useQuery({
     queryKey: STATS_QUERY_KEY,
     queryFn: statsService.get,
-    staleTime: 2 * 60 * 1000, // 2 minutes - stats don't need to be super fresh
     initialData,
   });
 }
