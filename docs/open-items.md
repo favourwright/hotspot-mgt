@@ -52,8 +52,9 @@ access the code does not have.
 *Added 2026-12-04.* Built and tested against the simulator; the RouterOS half
 is unproven on real hardware until this is done (`docs/cron-jobs.md`).
 
-1. Run `scripts/verify-router-expiry-scripts.mts` against one real router
-   (read-only). Every check must pass.
+1. ~~Run `scripts/verify-router-expiry-scripts.mts` against one real router.~~
+   Done 2026-12-04 on gex (RouterOS 7.25.2), all checks pass; it found
+   `gmt-offset` is seconds inside a script, fixed before shipping.
 2. Fix gex's router first (`10.20.0.3`, on Africa/Blantyre UTC+2 by
    autodetect): Winbox, System > Clock, untick Time Zone Autodetect, choose
    Africa/Lagos. The rollout tags running expiries at the offset in force on

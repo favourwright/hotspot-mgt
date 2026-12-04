@@ -347,7 +347,9 @@ check("only the new one is current", isCurrentProfileLoginScript(loginScriptV1("
 check("the new one is", isCurrentProfileLoginScript(profileLoginScriptSource("1d")), true);
 check("duration read back", JSON.stringify(loginScriptDuration(loginScriptV1("25d"))), '{"value":25,"unit":"d"}');
 check("hours too", JSON.stringify(loginScriptDuration(profileLoginScriptSource("12h"))), '{"value":12,"unit":"h"}');
-check("the tag is appended only when it reads as +hh:mm", profileLoginScriptSource("1d").includes(':set off ""'), true);
+check("the on-login converts the script's seconds into +hh:mm", profileLoginScriptSource("1d").includes("[:tonum $offRaw]"), true);
+check("and so does the sweeper", profileExpiryScriptSource("Daily").includes("[:tonum $nowOffRaw]"), true);
+check("the sweeper leaves tagged comments alone when its own offset is unknown", profileExpiryScriptSource("Daily").includes("($nowKnown or !$tagged)"), true);
 check("the sweeper hands :totime hh:mm:00", profileExpiryScriptSource("Daily").includes('. ":00")'), true);
 
 const rollNow = new Date("2026-12-04T18:00:00.000Z");

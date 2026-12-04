@@ -71,21 +71,68 @@ function routerString(value: string): string {
 export const EXPIRY_SCRIPTS_VERSION = 2;
 
 /**
+ * Sets the local `name` to the router's UTC offset as `+hh:mm`, or to ""
+ * when it cannot be read.
+ *
+ * Needed because a script does not see what REST does: REST reports
+ * `gmt-offset` as `+02:00`, but inside a script it is a number of seconds
+ * (`7200`, found on gex's RouterOS 7.25.2 by
+ * scripts/verify-router-expiry-scripts.mts before any of this shipped).
+ * A negative offset may come back as its unsigned 32-bit form, so anything
+ * above 2^31 is taken as negative. The `+hh:mm` form is accepted as is, in
+ * case a version reports that.
+ *
+ * `source` is a RouterOS expression, for the verify script to feed values.
+ */
+export function offsetSnippet(name: string, source = "[/system clock get gmt-offset]"): string {
+  const v = name;
+  const r = (suffix = "") => "$" + v + suffix;
+  return [
+    `:local ${v}Raw [:tostr ${source}]`,
+    `:local ${v} ""`,
+    `:if ([:typeof [:find ${r("Raw")} ":"]] != "nil") do={`,
+    `  :if ([:len ${r("Raw")}] = 6) do={ :set ${v} ${r("Raw")} }`,
+    `} else={`,
+    `  :local ${v}Sec [:tonum ${r("Raw")}]`,
+    `  :if ([:typeof ${r("Sec")}] = "num") do={`,
+    `    :if (${r("Sec")} > 2147483647) do={ :set ${v}Sec (${r("Sec")} - 4294967296) }`,
+    `    :local ${v}Sign "+"`,
+    `    :if (${r("Sec")} < 0) do={ :set ${v}Sign "-"; :set ${v}Sec (0 - ${r("Sec")}) }`,
+    `    :if (${r("Sec")} <= 50400) do={`,
+    `      :local ${v}H (${r("Sec")} / 3600)`,
+    `      :local ${v}M ((${r("Sec")} % 3600) / 60)`,
+    `      :if (${r("H")} < 10) do={ :set ${v}H ("0" . ${r("H")}) }`,
+    `      :if (${r("M")} < 10) do={ :set ${v}M ("0" . ${r("M")}) }`,
+    `      :set ${v} (${r("Sign")} . ${r("H")} . ":" . ${r("M")})`,
+    `    }`,
+    `  }`,
+    `}`,
+  ].join("\n");
+}
+
+function indent(source: string, by: string): string {
+  return source
+    .split("\n")
+    .map((line) => by + line)
+    .join("\n");
+}
+
+/**
  * The profile's `on-login` script: on a customer's first login, writes
  * `now + duration` into their comment, followed by the router's UTC offset.
  *
  * The expiry itself comes from a throwaway scheduler's `next-run`, the way
  * it always has: RouterOS has no date arithmetic, but it will tell you when
  * a scheduler with that interval next fires. The offset is appended only
- * when it reads as `+hh:mm`, so a router that reports it any other way gets
- * the untagged comment it got before rather than one nothing can parse.
+ * when it can be read (`offsetSnippet`), so a router that reports it some
+ * other way gets the untagged comment it got before rather than one nothing
+ * can parse.
  */
 export function profileLoginScriptSource(routerDuration: string): string {
   return `:local comment [/ip hotspot user get [/ip hotspot user find where name=$username] comment]
 :local ucode [:pick $comment 0 2]
 :if ($ucode = "vc" or $ucode = "up" or $comment = "") do={
-  :local off [:tostr [/system clock get gmt-offset]]
-  :if (!([:len $off] = 6 and [:pick $off 3 4] = ":")) do={ :set off "" }
+${indent(offsetSnippet("off"), "  ")}
   :local date [/system clock get date]
   :local year [:pick $date 7 11]
   :local month [:pick $date 0 3]
@@ -181,7 +228,9 @@ export function isCurrentProfileLoginScript(installed: string | undefined): bool
  * in. Expired means `exp - itsOffset < now - nowOffset`, which is compared
  * as `exp + nowOffset < now + itsOffset` so that nothing goes negative. A
  * comment with no offset is taken to be in the router's current one, which
- * is exactly what the previous sweeper did. `:totime` is given `hh:mm:00`,
+ * is exactly what the previous sweeper did. If the router's own offset
+ * cannot be read, tagged comments are left alone rather than compared
+ * against a guess; the platform's close-out still ends them on time. `:totime` is given `hh:mm:00`,
  * never a bare `hh:mm`, so it cannot be read as minutes and seconds.
  */
 export function profileExpiryScriptSource(profileName: string): string {
@@ -190,8 +239,9 @@ export function profileExpiryScriptSource(profileName: string): string {
 :local nowClock [/system clock get time]
 :local nowStr ("$nowDate $nowClock")
 :local nowTime [:totime $nowStr]
-:local nowOff [:tostr [/system clock get gmt-offset]]
-:if (!([:len $nowOff] = 6 and [:pick $nowOff 3 4] = ":")) do={ :set nowOff "+00:00" }
+:local nowKnown true
+${offsetSnippet("nowOff")}
+:if ($nowOff = "") do={ :set nowOff "+00:00"; :set nowKnown false }
 :local nowAbs [:totime ([:pick $nowOff 1 6] . ":00")]
 :foreach u in=[/ip hotspot user find profile="${profile}"] do={
   :local lu [:tostr [/ip hotspot user get $u limit-uptime]]
@@ -203,9 +253,11 @@ export function profileExpiryScriptSource(profileName: string): string {
       :local base $comment
       :local off $nowOff
       :local sign [:pick $comment ($len - 6) ($len - 5)]
+      :local tagged false
       :if (($sign = "+" or $sign = "-") and [:pick $comment ($len - 3) ($len - 2)] = ":") do={
         :set off [:pick $comment ($len - 6) $len]
         :set base [:pick $comment 0 ($len - 6)]
+        :set tagged true
       }
       :local expTime [:totime $base]
       :local offAbs [:totime ([:pick $off 1 6] . ":00")]
@@ -213,7 +265,7 @@ export function profileExpiryScriptSource(profileName: string): string {
       :local b $nowTime
       :if ([:pick $off 0 1] = "-") do={ :set a ($a + $offAbs) } else={ :set b ($b + $offAbs) }
       :if ([:pick $nowOff 0 1] = "-") do={ :set b ($b + $nowAbs) } else={ :set a ($a + $nowAbs) }
-      :if ($b > $a) do={
+      :if ($b > $a and ($nowKnown or !$tagged)) do={
         /ip hotspot user set limit-uptime=1s $u
       }
     }
