@@ -149,6 +149,19 @@ function isoOrNull(value: unknown): string | null {
   return null;
 }
 
+/**
+ * Whether seats disagree with the customers in a way that is not the normal
+ * lag. Seats are granted at purchase, so below the limit an active customer can
+ * lack one until their next sale, and that costs nothing. Not normal: more
+ * seats than active customers or the limit allow, or room below the limit
+ * while customers are already at it, which sells beyond-limit buyers at the
+ * plan rate.
+ */
+export function seatsOutOfStep(seatsHeld: number, active: number, limit: number): boolean {
+  if (seatsHeld > Math.min(active, limit)) return true;
+  return active >= limit && seatsHeld < limit;
+}
+
 function numOrNull(value: unknown): number | null {
   return typeof value === "number" ? value : null;
 }
@@ -289,7 +302,7 @@ export async function listOverflowTenants(
       beyond,
       standing,
       chargingNow: state === "live" && beyond > 0,
-      seatMismatch: config.overflowBilling !== "off" && seatsHeld !== Math.min(activeCustomers, limit),
+      seatMismatch: config.overflowBilling !== "off" && seatsOutOfStep(seatsHeld, activeCustomers, limit),
       month: {
         shadowSales: num(tally?.shadowSales),
         shadowCommissionKobo: num(tally?.shadowCommissionKobo),

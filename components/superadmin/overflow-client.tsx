@@ -271,9 +271,10 @@ function UsageCell({ row }: { row: OverflowTenantRow }) {
             Seats: {row.seatsHeld}, expected {Math.min(row.activeCustomers, row.limit)}
           </TooltipTrigger>
           <TooltipContent className="max-w-xs">
-            Seats held should equal active customers up to the limit. A short gap is normal after a business
-            drops back under its limit: a customer sold to beyond it gets a seat at their next purchase. A
-            lasting one is a bookkeeping fault; run overflow:reconcile.
+            Seats are granted at purchase, so fewer seats than active customers is normal while the business is
+            under its limit: a customer sold to beyond it gets a seat at their next purchase. This is flagged
+            because seats exceed what the customers allow, or customers are at the limit with seats free. If
+            it lasts, run seats:backfill -- --target production.
           </TooltipContent>
         </Tooltip>
       )}
