@@ -32,6 +32,8 @@ export type UserSource = "platform" | "router";
 /** Where a row's expiry date came from, since the two sources differ. */
 export type ExpirySource = "platform" | "router-comment" | null;
 
+export type RouterState = "present" | "absent" | "unknown";
+
 export type UserStatus =
   | "active"
   | "expired"
@@ -54,6 +56,13 @@ export interface MergedHotspotUser {
    */
   note: string | null;
   onRouter: boolean;
+  /**
+   * What we know about this login on the router. "unknown" means the router
+   * could not be asked, which is not the same as "absent": status then comes
+   * from the platform's own records alone and nothing router-dependent
+   * (drift, "not on router") is claimed.
+   */
+  routerState: RouterState;
   profile: string | null;
   comment: string | null;
   limitUptime: string | null;
@@ -377,9 +386,15 @@ export function buildRow(
   routerUser: HotspotUser | null,
   voucher: Voucher | null,
   now: Date,
-  plan: Pick<Plan, "routerDurationValue" | "routerDurationUnit"> | null = null
+  plan: Pick<Plan, "routerDurationValue" | "routerDurationUnit"> | null = null,
+  routerKnown = true
 ): MergedHotspotUser {
   const onRouter = routerUser !== null;
+  const routerState: RouterState = onRouter
+    ? "present"
+    : routerKnown
+      ? "absent"
+      : "unknown";
   const disabledOnRouter = isTrue(routerUser?.disabled);
   const limitUptime = routerUser?.["limit-uptime"] ?? null;
   const expiredOnRouter = limitUptime === ROUTER_EXPIRED_MARKER;
@@ -408,7 +423,13 @@ export function buildRow(
   const removedOnPurpose = !onRouter && Boolean(voucher?.routerUserReapedAt);
 
   let status: UserStatus;
-  if (endedAndGone) {
+  if (routerState === "unknown") {
+    // We could not ask, so say only what our own records establish: a plan
+    // past its date, or already closed out, is expired whatever the router
+    // says. Anything else is shown as active, with the router left unverified.
+    status =
+      voucher?.status === "expired" || expiredByDate ? "expired" : "active";
+  } else if (endedAndGone) {
     status = "expired";
   } else if (!onRouter) {
     status = "missing-on-router";
@@ -422,7 +443,9 @@ export function buildRow(
 
   let drift: string | null = null;
   let note: string | null = null;
-  if (voucher && !onRouter) {
+  if (routerState === "unknown") {
+    // Nothing to reconcile against: no drift, no note.
+  } else if (voucher && !onRouter) {
     // Only a plan that is still running, or one whose login never landed,
     // is someone who paid and cannot connect. Everything else here is a
     // removal nobody needs to act on, so it is explained rather than
@@ -468,6 +491,7 @@ export function buildRow(
     drift,
     note,
     onRouter,
+    routerState,
     profile: routerUser?.profile ?? null,
     comment: routerUser?.comment ?? null,
     limitUptime,
@@ -590,13 +614,9 @@ export async function getMergedHotspotUsers(
     // change their mind.
     if (voucher.routerUserReapedAt && voucher.status === "expired") continue;
 
-    const row = buildRow(null, voucher, now, planFor(voucher));
-    if (!routerResult.success) {
-      row.status = "active";
-      row.drift = null;
-      row.note = null;
-    }
-    users.push(row);
+    users.push(
+      buildRow(null, voucher, now, planFor(voucher), routerResult.success)
+    );
   }
 
   users.sort((a, b) => a.username.localeCompare(b.username));

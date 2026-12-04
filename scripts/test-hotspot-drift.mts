@@ -221,6 +221,23 @@ check(
   "null"
 );
 
+// Router could not be asked: status comes from our own records, and nothing
+// router-dependent is claimed.
+const dueUnknown = buildRow(null, voucher({ status: "active", expiresAt: new Date(NOW.getTime() - 60 * MINUTE) }), NOW, DAILY, false);
+check("unreachable router: a plan past its date", dueUnknown.status, "expired");
+check("...claims no drift", dueUnknown.drift, "null");
+check("...and the router state is unknown", dueUnknown.routerState, "unknown");
+check(
+  "unreachable router: a plan still running",
+  buildRow(null, voucher({ status: "active", expiresAt: new Date(NOW.getTime() + 60 * MINUTE) }), NOW, DAILY, false).status,
+  "active"
+);
+check(
+  "unreachable router: an already closed-out plan",
+  buildRow(null, voucher({ status: "expired" }), NOW, DAILY, false).status,
+  "expired"
+);
+
 if (failed > 0) {
   console.error(`\n${failed} of ${total} failed.`);
   process.exit(1);

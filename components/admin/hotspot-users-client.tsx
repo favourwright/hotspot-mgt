@@ -91,6 +91,7 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "expired", label: "Expired" },
   { value: "disabled", label: "Disabled" },
   { value: "missing-on-router", label: "Not on router" },
+  { value: "attention", label: "Needs attention" },
 ]
 
 const STATUS_LABEL: Record<UserStatus, string> = {
@@ -218,6 +219,7 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
   )
   const [expiresTo, setExpiresTo] = useState(() => searchParams.get("to") ?? "")
   const [detailUsername, setDetailUsername] = useState<string | null>(null)
+  const [attentionOpen, setAttentionOpen] = useState(false)
   const [disconnectMode, setDisconnectMode] = useState(false)
   const [sessionToDisconnect, setSessionToDisconnect] =
     useState<ActiveSession | null>(null)
@@ -255,7 +257,9 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
   const filteredUsers = useMemo(() => {
     let filtered = data?.users ?? []
 
-    if (statusFilter !== "all") {
+    if (statusFilter === "attention") {
+      filtered = filtered.filter((u) => u.drift !== null)
+    } else if (statusFilter !== "all") {
       filtered = filtered.filter((u) => u.status === statusFilter)
     }
 
@@ -540,11 +544,66 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
                 <Alert>
                   <AlertTriangle className="size-4" />
                   <AlertDescription>
-                    {data.counts.needsAttention}{" "}
-                    {data.counts.needsAttention === 1
-                      ? "user needs"
-                      : "users need"}{" "}
-                    attention - the platform and the router disagree about them.
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {data.counts.needsAttention}{" "}
+                        {data.counts.needsAttention === 1
+                          ? "user needs"
+                          : "users need"}{" "}
+                        attention - the platform and the router disagree about
+                        them.
+                      </span>
+                      <span className="flex gap-2">
+                        <Button
+                          tone="ghost"
+                          scale="sm"
+                          onClick={() => setAttentionOpen((o) => !o)}
+                          aria-expanded={attentionOpen}
+                        >
+                          {attentionOpen ? "Hide" : "Review"}
+                          <ChevronDown
+                            className={cn(
+                              "transition-transform",
+                              attentionOpen && "rotate-180"
+                            )}
+                          />
+                        </Button>
+                        <Button
+                          tone="ghost"
+                          scale="sm"
+                          onClick={() => setStatusFilter("attention")}
+                        >
+                          Filter table
+                        </Button>
+                      </span>
+                    </div>
+                    {attentionOpen && (
+                      <ul className="mt-3 flex flex-col divide-y border-t">
+                        {data.users
+                          .filter((u) => u.drift !== null)
+                          .map((u) => (
+                            <li
+                              key={u.username}
+                              className="flex items-center justify-between gap-3 py-2"
+                            >
+                              <span className="min-w-0">
+                                <span className="font-medium">{u.username}</span>
+                                <span className="block text-xs text-muted-foreground">
+                                  {u.drift}
+                                </span>
+                              </span>
+                              <Button
+                                tone="ghost"
+                                scale="sm"
+                                onClick={() => setDetailUsername(u.username)}
+                              >
+                                <Eye />
+                                Open
+                              </Button>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
                   </AlertDescription>
                 </Alert>
               )}
@@ -798,6 +857,11 @@ function UsersTable({
                 <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                   <AlertTriangle className="size-3 shrink-0" />
                   {user.drift}
+                </span>
+              )}
+              {!user.drift && !user.note && user.routerState === "unknown" && (
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Router not checked
                 </span>
               )}
               {!user.drift && user.note && (
