@@ -63,6 +63,7 @@ import { toast } from "@/components/ui/toast"
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronRight,
   Eye,
   RefreshCw,
   Search,
@@ -541,59 +542,66 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
               )}
 
               {data.counts.needsAttention > 0 && (
-                <Alert>
-                  <AlertTriangle className="size-4" />
-                  <AlertDescription>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        {data.counts.needsAttention}{" "}
-                        {data.counts.needsAttention === 1
-                          ? "user needs"
-                          : "users need"}{" "}
-                        attention - the platform and the router disagree about
-                        them.
-                      </span>
-                      <span className="flex gap-2">
-                        <Button
-                          tone="ghost"
-                          scale="sm"
-                          onClick={() => setAttentionOpen((o) => !o)}
-                          aria-expanded={attentionOpen}
-                        >
-                          {attentionOpen ? "Hide" : "Review"}
-                          <ChevronDown
-                            className={cn(
-                              "transition-transform",
-                              attentionOpen && "rotate-180"
-                            )}
-                          />
-                        </Button>
-                        <Button
-                          tone="ghost"
-                          scale="sm"
-                          onClick={() => setStatusFilter("attention")}
-                        >
-                          Filter table
-                        </Button>
-                      </span>
+                <SurfaceCard>
+                  <SurfaceCardContent className="flex flex-col gap-3">
+                    <div className="flex items-center gap-3">
+                      <Button
+                        tone="raised"
+                        scale="icon-sm"
+                        onClick={() => setAttentionOpen((o) => !o)}
+                        aria-expanded={attentionOpen}
+                        aria-label={
+                          attentionOpen
+                            ? "Hide users needing attention"
+                            : "Show users needing attention"
+                        }
+                      >
+                        <ChevronDown
+                          className={cn(
+                            "transition-transform",
+                            attentionOpen && "rotate-180"
+                          )}
+                        />
+                      </Button>
+                      <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2">
+                        <span className="font-medium">
+                          {data.counts.needsAttention}{" "}
+                          {data.counts.needsAttention === 1
+                            ? "user needs"
+                            : "users need"}{" "}
+                          attention
+                        </span>
+                        <span className="text-sm text-muted-foreground">
+                          The platform and the router disagree about them.
+                        </span>
+                      </div>
+                      <Button
+                        tone="accent"
+                        scale="sm"
+                        onClick={() => setStatusFilter("attention")}
+                      >
+                        Filter table
+                        <ChevronRight />
+                      </Button>
                     </div>
                     {attentionOpen && (
-                      <ul className="mt-3 flex flex-col divide-y border-t">
+                      <ul className="flex flex-col divide-y border-t">
                         {data.users
                           .filter((u) => u.drift !== null)
                           .map((u) => (
                             <li
                               key={u.username}
-                              className="flex items-center justify-between gap-3 py-2"
+                              className="flex items-center justify-between gap-3 py-2.5"
                             >
                               <span className="min-w-0">
                                 <span className="font-medium">{u.username}</span>
-                                <span className="block text-xs text-muted-foreground">
+                                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <AlertTriangle className="size-3 shrink-0" />
                                   {u.drift}
                                 </span>
                               </span>
                               <Button
-                                tone="ghost"
+                                tone="raised"
                                 scale="sm"
                                 onClick={() => setDetailUsername(u.username)}
                               >
@@ -604,8 +612,8 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
                           ))}
                       </ul>
                     )}
-                  </AlertDescription>
-                </Alert>
+                  </SurfaceCardContent>
+                </SurfaceCard>
               )}
 
               <SurfaceCard>
