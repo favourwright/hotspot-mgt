@@ -39,12 +39,12 @@ jobs:
       # Security regressions, none of which need a credential or a network.
       - name: Security tests
         run: |
-          npm run test:register-claims
           npm run test:router-address
           npm run test:router-credentials
           npm run test:safe-fetch
           npm run test:redirect
-          npm run test:action-link
+          npm run test:firebase-scrypt
+          npm run test:post-login
 
       # Money and fulfilment: the crash-resume proof for voucher sales, what each
       # payment puts on the platform revenue ledger, generation quota, and the
@@ -73,7 +73,7 @@ jobs:
       # 2026-11-27 audit. Then the two guards that keep limits from being
       # bypassed by a new route: every charge starts where its record is
       # written, and every owner write is behind the billing lock or says why.
-      # All pure: no credential, no network, no Firestore.
+      # All pure: no credential, no network, no database.
       - name: Limit tests
         run: |
           npm run test:limits
@@ -87,22 +87,16 @@ jobs:
           npm run check:lock-coverage
           npm run check:checkout-paths
 
-      # Simultaneous creates against each limit leave exactly what the limit
-      # allows, and a full tenant turns brand-new customers away and sends
-      # each limit email once. Needs the Firestore emulator, hence Java 21.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Limit races (Firestore emulator)
+      # On PGlite, an in-process Postgres: no credential, no network.
+      # A full tenant turns brand-new customers away and sends each limit email
+      # once. Signup makes the login and its profile together, a login without
+      # one gets it on first use, and an imported Firebase password signs in.
+      # The concurrent capacity race needs real connections, so it runs by hand
+      # against staging (npm run test:capacity-race-sql).
+      - name: Database tests (PGlite)
         run: |
-          npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-limits "npx tsx scripts/test-capacity-race.mts"
-          npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-customer-limit "npx tsx scripts/test-customer-limit.mts"
-
-      # No login is ever left without a profile: signup makes both in one
-      # request, and a login that has none is given one on first use.
-      - name: Signup (Auth and Firestore emulators)
-        run: npx --yes firebase-tools@15 emulators:exec --only auth,firestore --project demo-signup "npx tsx scripts/test-signup.mts"
+          npm run test:customer-limit
+          npm run test:signup
 
       # Every email is drawn in code at send time (lib/email-content.ts), so a
       # body that uses a variable its call site never passes, a value that is
@@ -111,8 +105,7 @@ jobs:
         run: npm run test:email-content
 
       # High and above. What is left is moderate, inside firebase-admin's Google
-      # client libraries. The browser depends on @firebase/app and @firebase/auth
-      # rather than the full firebase package, which is what cleared the highs.
+      # client libraries (kept for 30 days after the move off Firebase).
       - name: Dependency audit
         run: npm audit --omit=dev --audit-level=high
 
