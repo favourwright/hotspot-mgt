@@ -84,7 +84,7 @@ import { TenantBrandingSchema, type TenantBranding } from "@/types/schemas";
 import { writePortalFile } from "@/lib/mikrotik";
 import { fulfilVoucherPurchase } from "@/lib/voucher-fulfilment";
 import { knomadPayConfigured, verifyKnomadPayCharge } from "@/lib/knomad-pay";
-import { recordSaleFees, SALE_FEE_WINDOW_MS } from "@/lib/sale-fees";
+import { recordSaleFees, SALE_FEE_CRON_LIMIT, SALE_FEE_CRON_PACE_MS, SALE_FEE_WINDOW_MS } from "@/lib/sale-fees";
 import { saleNet } from "@/lib/sale-net";
 import { listRecentPendingPurchases } from "@/lib/pending-purchases";
 import { confirmBillingCharge, listPendingBillingCharges } from "@/lib/billing-charges";
@@ -836,7 +836,12 @@ async function runPaymentReconcile(): Promise<Omit<CronResult, "job" | "ms">> {
   let feesWaiting = 0;
   if (knomadPayConfigured()) {
     try {
-      const fees = await recordSaleFees({ since: new Date(Date.now() - SALE_FEE_WINDOW_MS), apply: true });
+      const fees = await recordSaleFees({
+        since: new Date(Date.now() - SALE_FEE_WINDOW_MS),
+        limit: SALE_FEE_CRON_LIMIT,
+        paceMs: SALE_FEE_CRON_PACE_MS,
+        apply: true,
+      });
       feesRecorded = fees.recorded;
       feesWaiting = fees.waiting;
       errors.push(...fees.errors);

@@ -332,7 +332,7 @@ can; what needs a person (an unmatched bank, a name that does not agree) is repo
 
 Last, the provider's fee on sales of the last week that are still missing it
 (`lib/sale-fees.ts`): Monnify reports it some minutes after a payment, Knomad Pay puts it
-on the charge without an event, and this reads it back. `saleFeesWaiting` in the summary
+on the charge without an event, and this reads it back, at most 30 a run and 250 ms apart (it shares Knomad Pay's per-key rate limit with live checkout). `saleFeesWaiting` in the summary
 is sales Monnify has not reported yet; one stuck there for days is Knomad Pay's
 `fee_missing` alert, not this job's.
 

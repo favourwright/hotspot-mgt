@@ -11,6 +11,9 @@
  * is final, so Knomad Pay answers from its own records without asking Monnify. Writes a
  * fee only where it is still null, so running it twice changes nothing.
  *
+ * Paced to about 120 requests a minute (lib/sale-fees.ts says why): a few hundred sales
+ * take a few minutes. It stops at the first RATE_LIMITED; run it again later.
+ *
  * Talks to the named database (scripts/db-target.mts) and the Knomad Pay named by
  * KNOMAD_PAY_URL, like every maintenance script (scripts/load-env.mts).
  */
@@ -20,13 +23,17 @@ import { pointAtTarget, targetFromArgs } from "./db-target.mjs";
 loadScriptEnv();
 pointAtTarget(targetFromArgs());
 
-const { recordSaleFees } = await import("../lib/sale-fees");
+const { recordSaleFees, SALE_FEE_BACKFILL_PACE_MS } = await import("../lib/sale-fees");
 
 const apply = process.argv.slice(2).includes("--apply");
 console.log(`${apply ? "APPLY" : "DRY RUN"}: ${process.env.KNOMAD_PAY_URL}\n`);
 
-const run = await recordSaleFees({ since: new Date(0), limit: 100_000, apply });
-console.log(`checked ${run.checked}, ${apply ? "recorded" : "would record"} ${run.recorded}, still waiting on Monnify ${run.waiting}`);
+const run = await recordSaleFees({ since: new Date(0), limit: 100_000, apply, paceMs: SALE_FEE_BACKFILL_PACE_MS });
+console.log(
+  `checked ${run.checked}: ${apply ? "recorded" : "would record"} ${run.recorded}, ` +
+    `no fee from Monnify yet ${run.waiting}, from before Knomad Pay ${run.notAtGateway}`
+);
 for (const error of run.errors) console.log(`  ${error}`);
+if (run.rateLimited) console.log("\nStopped at the rate limit: run it again in a minute to carry on.");
 if (!apply) console.log("\nDry run: nothing written. Add --apply to write it.");
 process.exit(run.errors.length > 0 ? 1 : 0);

@@ -25,6 +25,18 @@ export const SALE_FEE_DELAY_MS = 15 * 60 * 1000;
 /** How far back the cron looks. Knomad Pay alerts on a fee still missing after 2 days. */
 export const SALE_FEE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+/*
+ * Pacing. Knomad Pay allows 300 requests a minute per key, and this app's key is the one
+ * live checkout uses: a burst here refuses real buyers. The first backfill, unpaced, was
+ * refused (RATE_LIMITED) after a few hundred requests in seconds (2026-12-04). So
+ * requests are spaced, a run is capped, and the first RATE_LIMITED ends the run.
+ */
+/** The cron's share: 30 sales, 250 ms apart, about 8 seconds of its tick. */
+export const SALE_FEE_CRON_LIMIT = 30;
+export const SALE_FEE_CRON_PACE_MS = 250;
+/** The backfill's: about 120 a minute, under half the key's budget. */
+export const SALE_FEE_BACKFILL_PACE_MS = 500;
+
 export interface SaleFeeRun {
   /** Sales asked about. */
   checked: number;
@@ -32,8 +44,14 @@ export interface SaleFeeRun {
   recorded: number;
   /** Sales whose fee Monnify has not reported yet. */
   waiting: number;
+  /** Sales Knomad Pay does not know: from before it, never to have a fee here. */
+  notAtGateway: number;
+  /** True when Knomad Pay refused for the rate limit and the run stopped early. */
+  rateLimited: boolean;
   errors: string[];
 }
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Fills in the fee on successful split sales that lack it, oldest first. Only split sales:
@@ -45,6 +63,8 @@ export async function recordSaleFees(options: {
   until?: Date;
   limit?: number;
   apply?: boolean;
+  /** Milliseconds between requests to Knomad Pay. */
+  paceMs?: number;
 }): Promise<SaleFeeRun> {
   const until = options.until ?? new Date(Date.now() - SALE_FEE_DELAY_MS);
   const rows = await db()
@@ -60,21 +80,32 @@ export async function recordSaleFees(options: {
       )
     )
     .orderBy(asc(payments.createdAt))
-    .limit(options.limit ?? 200);
+    .limit(options.limit ?? SALE_FEE_CRON_LIMIT);
 
-  const run: SaleFeeRun = { checked: 0, recorded: 0, waiting: 0, errors: [] };
-  for (const row of rows) {
-    run.checked += 1;
+  const run: SaleFeeRun = { checked: 0, recorded: 0, waiting: 0, notAtGateway: 0, rateLimited: false, errors: [] };
+  for (const [i, row] of rows.entries()) {
+    if (i > 0 && options.paceMs) await pause(options.paceMs);
     let fees: ReturnType<typeof chargeFees>;
     try {
       const result = await knomadPay().getCharge(row.reference);
       if (!result.ok) {
+        if (result.code === "RATE_LIMITED") {
+          // Stop rather than keep pressing on the budget live checkout shares; the rest
+          // are picked up next run.
+          run.rateLimited = true;
+          run.errors.push(`sale fees: Knomad Pay rate limit reached after ${run.checked} sales; stopped`);
+          break;
+        }
+        run.checked += 1;
         // A sale Knomad Pay does not know (from before it) never will have a fee here.
-        if (result.code !== "NOT_FOUND") run.errors.push(`sale fee ${row.reference}: ${result.code}`);
+        if (result.code === "NOT_FOUND") run.notAtGateway += 1;
+        else run.errors.push(`sale fee ${row.reference}: ${result.code}`);
         continue;
       }
+      run.checked += 1;
       fees = chargeFees(result.data);
     } catch (error) {
+      run.checked += 1;
       run.errors.push(`sale fee ${row.reference}: ${(error as Error).message}`);
       continue;
     }

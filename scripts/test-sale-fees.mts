@@ -58,7 +58,7 @@ await db().insert(payments).values([
 ]);
 
 // What Knomad Pay answers for each charge.
-const fees: Record<string, { feeKobo: number | null; bearsFee: boolean; payeeFee: number | null } | "missing"> = {
+const fees: Record<string, { feeKobo: number | null; bearsFee: boolean; payeeFee: number | null } | "missing" | "limited"> = {
   "tenant-bears": { feeKobo: 140, bearsFee: true, payeeFee: 140 },
   "platform-bears": { feeKobo: 140, bearsFee: false, payeeFee: 0 },
   "not-reported": { feeKobo: null, bearsFee: true, payeeFee: null },
@@ -70,6 +70,7 @@ setKnomadPayClient({
     asked.push(reference);
     const f = fees[reference];
     if (!f || f === "missing") return { ok: false, code: "NOT_FOUND", message: "No such charge", status: 404 };
+    if (f === "limited") return { ok: false, code: "RATE_LIMITED", message: "Too many requests", status: 429 };
     return {
       ok: true,
       data: {
@@ -87,7 +88,7 @@ const since = at(-7 * DAY);
 const dry = await recordSaleFees({ since });
 check("a dry run asks only split, successful, settled sales still missing a fee",
   JSON.stringify(asked.sort()) === JSON.stringify(["before-knomad-pay", "not-reported", "platform-bears", "tenant-bears"]), asked.join(","));
-check("a dry run counts what it would record", dry.recorded === 2 && dry.waiting === 1 && dry.errors.length === 0, JSON.stringify(dry));
+check("a dry run counts what it would record", dry.recorded === 2 && dry.waiting === 1 && dry.notAtGateway === 1 && dry.errors.length === 0, JSON.stringify(dry));
 check("a dry run writes nothing", (await row("tenant-bears")).providerFeeKobo === null);
 
 const run = await recordSaleFees({ since, apply: true });
@@ -109,13 +110,27 @@ check("a fee reported later is picked up", (await row("not-reported")).tenantFee
 check("a recorded sale is not asked again", !asked.includes("tenant-bears") && !asked.includes("known"), asked.join(","));
 check("a recorded fee is never replaced", (await row("tenant-bears")).providerFeeKobo === 140);
 
+// Rate limited: the run stops at once, so it does not keep pressing on the budget live
+// checkout shares, and says so. Sales are asked oldest first.
+await db().insert(payments).values([sale("limited-1", { createdAt: at(-3 * DAY) }), sale("limited-2", { createdAt: at(-2 * DAY) })]);
+fees["limited-1"] = "limited";
+fees["limited-2"] = { feeKobo: 50, bearsFee: false, payeeFee: 0 };
+asked.length = 0;
+const limited = await recordSaleFees({ since, apply: true, paceMs: 1 });
+check("rate limited: stops at the first refusal", limited.rateLimited && asked.length === 1 && asked[0] === "limited-1", asked.join(","));
+check("rate limited: reported as an error", limited.errors.some((e) => e.includes("rate limit")), JSON.stringify(limited.errors));
+check("rate limited: nothing after it written", (await row("limited-2")).providerFeeKobo === null);
+fees["limited-1"] = { feeKobo: 50, bearsFee: false, payeeFee: 0 };
+await recordSaleFees({ since, apply: true, paceMs: 1 });
+check("the next run carries on", (await row("limited-1")).providerFeeKobo === 50 && (await row("limited-2")).providerFeeKobo === 50);
+
 // The transactions page: collected is what buyers paid; earnings is what reached the tenant.
 const totals = await getTransactionTotals({ tenantId: "t1", filters: { status: null, from: null, to: null } });
-// Six successful split sales at a 9,000 share, less the tenant's fees (140 and 75), and the
-// unsplit one at its whole 10,000.
-const want = 6 * 9_000 - 140 - 75 + 10_000;
+// Eight successful split sales at a 9,000 share, less the tenant's fees (140 and 75), and
+// the unsplit one at its whole 10,000.
+const want = 8 * 9_000 - 140 - 75 + 10_000;
 check("earnings: shares less the tenant's fees, unsplit sales whole", totals.earnedKobo === want, `${totals.earnedKobo} != ${want}`);
-check("collected is still what buyers paid", totals.collectedKobo === 7 * 10_000, String(totals.collectedKobo));
+check("collected is still what buyers paid", totals.collectedKobo === 9 * 10_000, String(totals.collectedKobo));
 check("fees pending: only the ones not known yet", totals.feesPending === 2, String(totals.feesPending));
 
 console.log(`\n${passed} passed, ${failed} failed`);
