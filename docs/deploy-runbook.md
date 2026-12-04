@@ -16,8 +16,9 @@ SSH key: `~/.ssh/ssh-key-2026-06-06.key`. Run everything below from the repo roo
 **Run workflow** on `main`, action `deploy`. It is manual only and never runs on
 push. It fails, before touching the VPS, on: a blank or a `.env.local`, a
 `NEXT_PUBLIC_*` value that differs from the VPS, a name missing from the VPS
-that is not in the workflow's `LOCAL_ONLY_VARS`, `deps:check`, or
-`check:indexes`. A server-side value that differs is a warning, as with
+that is not in the workflow's `LOCAL_ONLY_VARS`, or `deps:check`. It no
+longer runs `check:indexes`: that reads Firestore, which production stopped
+using on 2026-12-04. A server-side value that differs is a warning, as with
 `env:diff`. It swaps `next` only when the version changed, snapshots
 `.next.prev`, then ships, restarts, matches `BUILD_ID` and runs
 `scripts/deploy-smoke.sh`. Action `rollback` is step 2's rollback, with the
@@ -268,6 +269,10 @@ any change to them: sign in as an owner (lands on the dashboard, name in the nav
 and as a customer (`/my-vouchers` lists vouchers, a voucher page shows the login).
 
 ## 5. Firestore rules/indexes - separate from the app deploy, only when they changed
+
+**Obsolete since the move to Postgres (2026-12-04).** Do not run anything in this
+step: production no longer uses Firestore, which stays read-only and untouched until
+it is deleted. Kept until then for the record.
 
 **The rules deny the client SDK everything, so deploy them after an app build that
 does not use it.** Browsers on an older build lose voucher pages until they reload.
