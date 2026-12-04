@@ -4,6 +4,8 @@ import {
   HotspotUser,
 } from "@/lib/mikrotik";
 import { getRouterForLocation } from "@/lib/router-config";
+import { CLAMPED_UPTIME_VALUES } from "@/lib/router-expiry-scripts";
+import { clockIsWrong, readRouterClock, lastRouterClock } from "@/lib/router-clock";
 import {
   getTenantPlans,
   getTenantVouchersByLocation,
@@ -93,6 +95,11 @@ export interface HotspotUsersResult {
   routerError: string | null;
   locationName: string;
   routerName: string;
+  /**
+   * The router's clock, when it could be read. `wrong` is what the page
+   * shows a notice for; skew is router minus ours, in seconds.
+   */
+  routerClock: { skewSeconds: number; offsetMinutes: number; wrong: boolean } | null;
   counts: {
     total: number;
     platform: number;
@@ -101,13 +108,10 @@ export interface HotspotUsersResult {
   };
 }
 
-/**
- * The on-router expiry script marks a user as finished by clamping
- * limit-uptime to 1s (lib/mikrotik.ts, pushProfileExpiryScript). Treating
- * that as "expired" is what lets the router's verdict override the
- * platform's optimistic expiresAt.
- */
-const ROUTER_EXPIRED_MARKER = "1s";
+// The on-router expiry script marks a user as finished by clamping
+// limit-uptime to 1s, which RouterOS can read back as either of
+// CLAMPED_UPTIME_VALUES. Treating that as "expired" is what lets the
+// router's verdict override the platform's optimistic expiresAt.
 
 const ROUTER_MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
@@ -131,7 +135,8 @@ const ROUTER_MONTHS: Record<string, number> = {
  * null and the row simply shows no expiry. Never throws.
  */
 export function parseRouterExpiryComment(
-  comment: string | null | undefined
+  comment: string | null | undefined,
+  offsetMinutes: number | null = null
 ): Date | null {
   if (!comment) return null;
 
@@ -144,7 +149,7 @@ export function parseRouterExpiryComment(
   const at = comment.indexOf(token);
   if (at !== -1) {
     const slice = comment.slice(at + token.length, at + token.length + 10);
-    return parseIsoDay(slice);
+    return parseIsoDay(slice, offsetMinutes);
   }
 
   const text = comment.trim();
@@ -158,7 +163,8 @@ export function parseRouterExpiryComment(
       Number(iso[1]),
       Number(iso[2]) - 1,
       Number(iso[3]),
-      iso[4], iso[5], iso[6]
+      iso[4], iso[5], iso[6],
+      offsetMinutes
     );
   }
 
@@ -172,7 +178,8 @@ export function parseRouterExpiryComment(
       Number(legacy[3]),
       month,
       Number(legacy[2]),
-      legacy[4], legacy[5], legacy[6]
+      legacy[4], legacy[5], legacy[6],
+      offsetMinutes
     );
   }
 
@@ -188,19 +195,20 @@ export function parseRouterExpiryComment(
  * as midnight would mark them expired here a full day before the router
  * does.
  */
-function parseIsoDay(value: string): Date | null {
+function parseIsoDay(value: string, offsetMinutes: number | null): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return null;
 
   const date = buildDate(
     Number(match[1]),
     Number(match[2]) - 1,
-    Number(match[3])
+    Number(match[3]),
+    "23", "59", "59",
+    offsetMinutes
   );
   if (!date) return null;
 
-  date.setHours(23, 59, 59, 999);
-  return date;
+  return new Date(date.getTime() + 999);
 }
 
 /**
@@ -258,13 +266,51 @@ const ROUTER_MONTH_NAMES = [
  * date that came off a router comment and goes back into one survives the
  * round trip whatever either clock thinks (see `extendVoucher`).
  */
-export function routerExpiryComment(expiresAt: Date): string {
+export function routerExpiryComment(
+  expiresAt: Date,
+  offsetMinutes: number | null = null
+): string {
   const pad = (n: number) => String(n).padStart(2, "0");
+  const w = wallClock(expiresAt, offsetMinutes);
   return (
-    `${expiresAt.getFullYear()}-${pad(expiresAt.getMonth() + 1)}-` +
-    `${pad(expiresAt.getDate())} ${pad(expiresAt.getHours())}:` +
-    `${pad(expiresAt.getMinutes())}:${pad(expiresAt.getSeconds())}`
+    `${w.year}-${pad(w.month + 1)}-${pad(w.day)} ` +
+    `${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
   );
+}
+
+/**
+ * The wall-clock reading of an instant on a router `offsetMinutes` ahead of
+ * UTC, or in this server's own zone when the router's offset is unknown.
+ *
+ * The router writes and reads every expiry comment in its own local time.
+ * Rendering one in the server's zone instead is how the VPS (UTC) came to
+ * read a WAT router's expiries an hour late, and a router whose timezone
+ * autodetect moved it to UTC+2 two hours late (2026-12-04). See
+ * lib/router-clock.ts.
+ */
+function wallClock(
+  date: Date,
+  offsetMinutes: number | null
+): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  if (offsetMinutes === null) {
+    return {
+      year: date.getFullYear(),
+      month: date.getMonth(),
+      day: date.getDate(),
+      hour: date.getHours(),
+      minute: date.getMinutes(),
+      second: date.getSeconds(),
+    };
+  }
+  const shifted = new Date(date.getTime() + offsetMinutes * 60_000);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth(),
+    day: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+  };
 }
 
 /**
@@ -283,19 +329,17 @@ export function routerExpiryComment(expiresAt: Date): string {
  */
 export function formatRouterExpiryComment(
   expiresAt: Date,
-  previous: string | null | undefined
+  previous: string | null | undefined,
+  offsetMinutes: number | null = null
 ): string | null {
   const style = routerExpiryCommentStyle(previous);
   if (!style) return null;
 
-  const year = expiresAt.getFullYear();
-  const month = expiresAt.getMonth();
-  const day = String(expiresAt.getDate()).padStart(2, "0");
-  const time = [
-    expiresAt.getHours(),
-    expiresAt.getMinutes(),
-    expiresAt.getSeconds(),
-  ]
+  const w = wallClock(expiresAt, offsetMinutes);
+  const year = w.year;
+  const month = w.month;
+  const day = String(w.day).padStart(2, "0");
+  const time = [w.hour, w.minute, w.second]
     .map((part) => String(part).padStart(2, "0"))
     .join(":");
 
@@ -308,7 +352,7 @@ export function formatRouterExpiryComment(
   }
 
   if (style === "iso") {
-    return routerExpiryComment(expiresAt);
+    return routerExpiryComment(expiresAt, offsetMinutes);
   }
 
   return `${ROUTER_MONTH_NAMES[month]}/${day}/${year} ${time}`;
@@ -320,16 +364,28 @@ function buildDate(
   day: number,
   hour?: string,
   minute?: string,
-  second?: string
+  second?: string,
+  offsetMinutes: number | null = null
 ): Date | null {
-  const date = new Date(
-    year,
-    monthIndex,
-    day,
-    hour ? Number(hour) : 0,
-    minute ? Number(minute) : 0,
-    second ? Number(second) : 0
-  );
+  const h = hour ? Number(hour) : 0;
+  const mi = minute ? Number(minute) : 0;
+  const s = second ? Number(second) : 0;
+
+  if (offsetMinutes !== null) {
+    const wall = new Date(Date.UTC(year, monthIndex, day, h, mi, s));
+    if (Number.isNaN(wall.getTime())) return null;
+    // Reject values JavaScript silently rolls over, e.g. a 31st of February.
+    if (
+      wall.getUTCFullYear() !== year ||
+      wall.getUTCMonth() !== monthIndex ||
+      wall.getUTCDate() !== day
+    ) {
+      return null;
+    }
+    return new Date(wall.getTime() - offsetMinutes * 60_000);
+  }
+
+  const date = new Date(year, monthIndex, day, h, mi, s);
 
   if (Number.isNaN(date.getTime())) return null;
   // Reject values JavaScript silently rolls over, e.g. a 31st of February.
@@ -382,12 +438,30 @@ export function routerSweepGraceMs(
   return minutes * 60 * 1000 + SWEEP_MARGIN_MS;
 }
 
+/**
+ * How long after our `expiresAt` the platform may still list a voucher as
+ * active while the router has already ended it. voucher-expiry closes
+ * vouchers out every 10 minutes, so for up to one interval the router is
+ * simply first; the same allowance `routerSweepGraceMs` gives the router in
+ * the other direction.
+ */
+export const PLATFORM_CLOSE_OUT_GRACE_MS = 15 * 60 * 1000;
+
+/** What the router's clock says about trusting the expiry on it. */
+export interface RowClock {
+  /** The router's UTC offset; null reads comments in the server's zone. */
+  offsetMinutes: number | null;
+  /** The clock is too far out for any expiry on it to mean anything. */
+  wrong: boolean;
+}
+
 export function buildRow(
   routerUser: HotspotUser | null,
   voucher: Voucher | null,
   now: Date,
   plan: Pick<Plan, "routerDurationValue" | "routerDurationUnit"> | null = null,
-  routerKnown = true
+  routerKnown = true,
+  clock: RowClock = { offsetMinutes: null, wrong: false }
 ): MergedHotspotUser {
   const onRouter = routerUser !== null;
   const routerState: RouterState = onRouter
@@ -397,12 +471,17 @@ export function buildRow(
       : "unknown";
   const disabledOnRouter = isTrue(routerUser?.disabled);
   const limitUptime = routerUser?.["limit-uptime"] ?? null;
-  const expiredOnRouter = limitUptime === ROUTER_EXPIRED_MARKER;
+  const expiredOnRouter =
+    limitUptime !== null &&
+    (CLAMPED_UPTIME_VALUES as readonly string[]).includes(limitUptime);
 
   // A router-created user carries its expiry in the comment; a sold voucher
   // carries one in Firestore. Prefer the platform's when both exist, since
   // that is the one the customer was sold.
-  const commentExpiry = parseRouterExpiryComment(routerUser?.comment);
+  const commentExpiry = parseRouterExpiryComment(
+    routerUser?.comment,
+    clock.offsetMinutes
+  );
   const expiresAt = voucher?.expiresAt ?? commentExpiry;
   const expirySource: ExpirySource = voucher?.expiresAt
     ? "platform"
@@ -480,8 +559,31 @@ export function buildRow(
     !disabledOnRouter
   ) {
     drift = "Past its expiry date but still enabled on the router";
-  } else if (expiredOnRouter && voucher && voucher.status === "active") {
+  } else if (
+    expiredOnRouter &&
+    voucher &&
+    voucher.status === "active" &&
+    // The router got there first, inside the close-out interval: both
+    // sides agree on the moment, ours just has not run yet.
+    !(
+      voucher.expiresAt &&
+      pastDueMs >= 0 &&
+      pastDueMs <= PLATFORM_CLOSE_OUT_GRACE_MS
+    )
+  ) {
     drift = "Expired on the router while the platform still lists it as active";
+  }
+
+  // A router whose clock is wrong ends plans at the wrong moment, and every
+  // disagreement about expiry follows from that one fault. It is reported
+  // once, as the clock (lib/router-clock.ts), not once per customer.
+  if (
+    clock.wrong &&
+    drift !== null &&
+    drift !== "Sold through the platform but missing on the router"
+  ) {
+    drift = null;
+    note = "The router's clock is wrong, so its expiry times can't be trusted";
   }
 
   return {
@@ -582,11 +684,19 @@ export async function getMergedHotspotUsers(
   // The plans come along for one reason: how long the router is allowed to
   // take before a still-enabled expired voucher counts as drift depends on
   // that plan's profile sweep interval. See `routerSweepGraceMs`.
-  const [routerResult, vouchers, plans] = await Promise.all([
+  const [routerResult, vouchers, plans, liveClock] = await Promise.all([
     listHotspotUsers(resolved.config),
     getTenantVouchersByLocation(tenantId, locationId),
     getTenantPlans(tenantId, locationId),
+    readRouterClock(resolved.config),
   ]);
+
+  // Comments are the router's wall-clock time; read them with its offset.
+  const routerClock = liveClock ?? lastRouterClock(resolved.config);
+  const rowClock: RowClock = {
+    offsetMinutes: routerClock?.offsetMinutes ?? resolved.storedClockOffsetMinutes,
+    wrong: clockIsWrong(liveClock),
+  };
 
   const now = new Date();
   const vouchersByUsername = indexVouchersByUsername(vouchers);
@@ -599,7 +709,7 @@ export async function getMergedHotspotUsers(
     for (const routerUser of routerResult.data) {
       const voucher = vouchersByUsername.get(routerUser.name) ?? null;
       if (voucher) vouchersByUsername.delete(routerUser.name);
-      users.push(buildRow(routerUser, voucher, now, planFor(voucher)));
+      users.push(buildRow(routerUser, voucher, now, planFor(voucher), true, rowClock));
     }
   }
 
@@ -615,7 +725,7 @@ export async function getMergedHotspotUsers(
     if (voucher.routerUserReapedAt && voucher.status === "expired") continue;
 
     users.push(
-      buildRow(null, voucher, now, planFor(voucher), routerResult.success)
+      buildRow(null, voucher, now, planFor(voucher), routerResult.success, rowClock)
     );
   }
 
@@ -627,6 +737,13 @@ export async function getMergedHotspotUsers(
     routerError: routerResult.success ? null : routerResult.error ?? "Unknown error",
     locationName: resolved.locationName,
     routerName: resolved.routerName,
+    routerClock: liveClock
+      ? {
+          skewSeconds: liveClock.skewSeconds,
+          offsetMinutes: liveClock.offsetMinutes,
+          wrong: rowClock.wrong,
+        }
+      : null,
     counts: {
       total: users.length,
       platform: users.filter((u) => u.source === "platform").length,

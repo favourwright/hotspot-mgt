@@ -532,6 +532,57 @@ export async function removeActiveSession(
   );
 }
 
+/** What `/system/clock` reports. Every field is a string over REST. */
+export interface RouterClockFields {
+  /** `2026-12-04` on RouterOS 7.10 and later, `dec/04/2026` before. */
+  date?: string;
+  time?: string;
+  /** `+02:00`. */
+  "gmt-offset"?: string;
+  "time-zone-name"?: string;
+  "time-zone-autodetect"?: string;
+}
+
+export interface RouterNtpClientFields {
+  enabled?: string;
+  status?: string;
+}
+
+/** The router's wall clock and its offset from UTC. Read only. */
+export async function getRouterClockFields(
+  config: RouterConfig
+): Promise<MikrotikResult<RouterClockFields>> {
+  return mikrotikRequest<RouterClockFields>(config, "GET", "/system/clock");
+}
+
+/** Whether the router keeps its clock in sync. Read only. */
+export async function getRouterNtpClient(
+  config: RouterConfig
+): Promise<MikrotikResult<RouterNtpClientFields>> {
+  return mikrotikRequest<RouterNtpClientFields>(config, "GET", "/system/ntp/client");
+}
+
+/**
+ * Marks a hotspot user as finished the way the router's own per-profile
+ * sweeper does, by clamping `limit-uptime` to 1s (lib/router-expiry-scripts.ts).
+ * A renewal clears it again with `limit-uptime=0`, so this is reversible.
+ *
+ * It does not end a session already open: RouterOS works a session's time
+ * out at login, so a clamp alone leaves someone connected on an expired
+ * plan. Callers remove the sessions too (lib/expiry-enforcement.ts).
+ */
+export async function clampHotspotUser(
+  config: RouterConfig,
+  userId: string
+): Promise<MikrotikResult<void>> {
+  return mikrotikRequest<void>(
+    config,
+    "PATCH",
+    `/ip/hotspot/user/${encodeURIComponent(userId)}`,
+    { "limit-uptime": "1s" }
+  );
+}
+
 /**
  * Counts only.
  *

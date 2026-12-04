@@ -1023,6 +1023,26 @@ const DEFS: Def[] = [
     note: `We only email about each login once. Questions? Contact ${SUPPORT}.`,
   },
   {
+    key: "owner.router_clock",
+    subject: "Your router's clock needs fixing",
+    preheader: "Customers' plans are ending at the wrong time.",
+    heading: "Your router's clock is wrong",
+    lead: `The router ${EM("router_name")} at ${EM("business_name")} keeps every customer&rsquo;s plan end time on its own clock. {{clock_problem}}`,
+    blocks: [
+      { kind: "callout", tone: "alert", text: "{{clock_effect}}" },
+      {
+        kind: "steps",
+        title: "How to fix it in Winbox",
+        items: [
+          "Open System, then Clock. Untick Time Zone Autodetect and choose your timezone (Africa/Lagos in Nigeria).",
+          "Open System, then NTP Client. Tick Enabled and add time.google.com as a server.",
+          "Click Apply. We check again within 15 minutes.",
+        ],
+      },
+    ],
+    note: `We only email when this changes. Questions? Contact ${SUPPORT}.`,
+  },
+  {
     key: "owner.hook_failing",
     subject: "Your purchase check is failing",
     preheader: "We've stopped calling your decision hook after repeated failures.",

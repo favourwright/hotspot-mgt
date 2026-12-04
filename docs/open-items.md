@@ -47,6 +47,22 @@ access the code does not have.
 7. **The legal wording is a draft.** `LICENSE` and the acceptable-use clause need a
    lawyer's review before anyone relies on them.
 
+## Router expiry still runs on each router's local clock
+
+*Added 2026-12-04.* The platform now reads every router's timezone and follows
+it (`docs/cron-jobs.md`), but the router's on-login script still writes the
+expiry in local time and its sweeper compares in local time, so a timezone
+change on a router still moves every running plan. The lasting fix is both
+scripts working in UTC (RouterOS exposes `gmt-offset` to scripts), rolled out
+through `lib/router-expiry-scripts.ts` with a one-time rewrite of existing
+comments, and setup turning `time-zone-autodetect` off. Until then:
+
+- gex's router (`10.20.0.3`) is on Africa/Blantyre (UTC+2) by autodetect.
+  In Winbox: System > Clock, untick Time Zone Autodetect, choose
+  Africa/Lagos. Customers' running plans get their hour back as soon as it
+  is applied.
+- After deploying, switch on `owner.router_clock` at `/superadmin/emails`.
+
 ## Emails dropped at the provider's daily limit
 
 *Confirmed 2026-11-29.* From 2026-11-28 21:23 UTC the sending account answers "Your

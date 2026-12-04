@@ -62,6 +62,8 @@
     "test:voucher-renewal": "tsx scripts/test-voucher-renewal.mts",
     "test:voucher-reap": "tsx scripts/test-voucher-reap.mts",
     "test:missing-logins": "tsx scripts/test-missing-logins.mts",
+    "test:router-clock": "tsx scripts/test-router-clock.mts",
+    "test:expiry-enforcement": "tsx scripts/test-expiry-enforcement.mts",
     "test:expiry-scripts": "tsx scripts/test-expiry-scripts.mts",
     "test:voucher-generation": "tsx scripts/test-voucher-generation.mts",
     "test:platform-revenue": "tsx scripts/test-platform-revenue.mts",

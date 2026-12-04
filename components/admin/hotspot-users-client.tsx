@@ -64,6 +64,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  Clock,
   Eye,
   RefreshCw,
   Search,
@@ -186,6 +187,17 @@ function ExpiryCell({ user }: { user: MergedHotspotUser }) {
   }
 
   return <>-</>
+}
+
+/** `2h 5m fast`, `12m slow`. */
+function formatClockSkew(seconds: number): string {
+  const total = Math.round(Math.abs(seconds) / 60)
+  const h = Math.floor(total / 60)
+  const m = total % 60
+  const amount = [h ? `${h}h` : "", m || !h ? `${m}m` : ""]
+    .filter(Boolean)
+    .join(" ")
+  return `${amount} ${seconds > 0 ? "fast" : "slow"}`
 }
 
 function formatDate(iso: string | null): string {
@@ -537,6 +549,20 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
                     Showing what the platform sold - users created directly on
                     the router aren&apos;t included, and statuses may be out of
                     date.
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {data.routerClock?.wrong && (
+                <Alert>
+                  <Clock className="size-4" />
+                  <AlertDescription>
+                    {data.routerName}&apos;s clock is{" "}
+                    {formatClockSkew(data.routerClock.skewSeconds)}, so plans on
+                    it end at the wrong time. In Winbox, open System &gt; Clock
+                    and System &gt; NTP Client to set the right time. Expiry
+                    mismatches on this router aren&apos;t counted below until
+                    it&apos;s fixed.
                   </AlertDescription>
                 </Alert>
               )}

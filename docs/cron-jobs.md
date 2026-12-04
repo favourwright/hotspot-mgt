@@ -415,3 +415,58 @@ from two places, neither of which guesses:
 2. **`router-health`**, for everything that missed (no device attached, or
    auto-login failed). It reads the comments back with
    `parseRouterExpiryComment` and fills any voucher still holding `null`.
+
+## The comment is the router's local time, so read it with the router's offset
+
+*Added 2026-12-04.* That comment is a wall-clock string on the **router's**
+clock, in the router's timezone. Until this date every parse and every write
+of it used the server's zone, UTC on the VPS, so a Lagos router's expiries
+were stored an hour late. On 2026-12-04 gex's router restarted with
+`time-zone-autodetect` on and came back as Africa/Blantyre (UTC+2): its new
+expiries were stored two hours late, every comment written before the restart
+was now enforced an hour early, and `/admin/users` filled with rows where one
+side said expired and the other active.
+
+Now (`lib/router-clock.ts`):
+
+- Every caller reads the router's `gmt-offset` from `/system/clock` before
+  parsing or writing a comment, and passes it to `parseRouterExpiryComment`,
+  `routerExpiryComment` and `formatRouterExpiryComment`. A failed read falls
+  back to the last offset seen, then to `routers.clockOffsetMinutes`, then to
+  the server's zone.
+- `router-health` stores the offset and the skew (router time minus ours) on
+  the router every tick. A skew over 5 minutes stamps `clockProblemSince`, and
+  that transition, or the offset changing, emails the owner once
+  (`owner.router_clock`). While a clock is wrong, `/admin/users` shows one
+  notice for the router instead of an expiry warning per customer.
+- `router-health` corrects stored `expiresAt` values onto what the router
+  will enforce, but only where the difference is a whole number of quarter
+  hours up to 14 hours (a timezone mistake) and only against an offset read
+  live from a right clock. Any other difference may be a real disagreement,
+  such as a renewal whose router write failed, and is left for the page to
+  show. `lib/expiry-enforcement.ts`.
+
+**What this does not fix:** the router still enforces in its own local time.
+A timezone change on the router moves every running plan, and the platform
+can only follow it and tell the owner. The fix for that is the router
+writing and comparing in UTC, which is a change to the on-login and sweeper
+scripts and their rollout (`docs/open-items.md`).
+
+## An ended plan is ended on the router by us too
+
+*Added 2026-12-04.* The sweeper clamps `limit-uptime` to `1s`, but RouterOS
+works a session's time out at login, so a customer already connected stays
+connected on an expired plan until they disconnect. On gex, QZOLGU3H was
+online an hour past expiry. Two things now close that:
+
+- **`voucher-expiry`**, on closing a voucher out, clamps its login and ends
+  its sessions in the same tick, instead of waiting up to an hour for the
+  sweeper. Skipped when another voucher for that login is still running (a
+  renewal), and capped at 100 logins a tick; the sweeper is the backstop for
+  a router we cannot reach.
+- **`router-health`** ends any session whose login the router has clamped and
+  whose every voucher is `expired`.
+
+A login with no voucher behind it is never touched, the same rule as
+`voucher-reap`. `npm run test:router-clock` (pure) and
+`npm run test:expiry-enforcement` (PGlite and the simulated router).

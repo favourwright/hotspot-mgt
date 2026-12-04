@@ -627,6 +627,17 @@ export const EMAIL_CATALOG = [
   },
 
   {
+    key: "owner.router_clock",
+    name: "Router clock or timezone is wrong",
+    audience: "owner",
+    description:
+      "Every plan's end time is kept on the router's own clock, so a clock that has drifted, or a timezone that changed (RouterOS timezone autodetect moved a Lagos router to UTC+2 on 2026-12-04), ends customers' plans at the wrong moment. Sent on the transition into a wrong clock and on a timezone change, never on the state.",
+    trigger: "Cron job router-health, when a router's clock is more than 5 minutes out or its UTC offset changes (lib/router-clock.ts)",
+    status: "wired",
+    variables: ["owner_email", "business_name", "router_name", "clock_problem", "clock_effect"],
+  },
+
+  {
     key: "owner.hook_failing",
     name: "Decision hook is failing",
     audience: "owner",

@@ -1093,6 +1093,75 @@ export async function notifyRouterOffline(params: {
   });
 }
 
+/** `+1h`, `-3h 30m`. */
+function describeOffset(minutes: number): string {
+  const sign = minutes < 0 ? "-" : "+";
+  const abs = Math.abs(minutes);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return `UTC${sign}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
+}
+
+/** `1 hour`, `2 hours 5 minutes`, `3 minutes`. */
+function describeDuration(seconds: number): string {
+  const total = Math.round(Math.abs(seconds) / 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  const parts: string[] = [];
+  if (h) parts.push(`${h} hour${h === 1 ? "" : "s"}`);
+  if (m || !h) parts.push(`${m} minute${m === 1 ? "" : "s"}`);
+  return parts.join(" ");
+}
+
+/**
+ * A router whose clock has gone wrong, or whose timezone changed under
+ * running plans. Sent by router-health on the transition only
+ * (lib/router-clock.ts).
+ */
+export async function notifyRouterClock(params: {
+  tenantId: string;
+  routerName: string;
+  clock: { offsetMinutes: number; skewSeconds: number };
+  /** Set when the timezone changed since the last check. */
+  previousOffsetMinutes: number | null;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+
+  const { clock, previousOffsetMinutes } = params;
+  const problems: string[] = [];
+  const effects: string[] = [];
+  if (previousOffsetMinutes !== null) {
+    problems.push(
+      `Its timezone changed from ${describeOffset(previousOffsetMinutes)} to ${describeOffset(clock.offsetMinutes)}.`
+    );
+    const shift = (clock.offsetMinutes - previousOffsetMinutes) * 60;
+    effects.push(
+      `Plans that started before the change now end ${describeDuration(shift)} ${shift > 0 ? "early" : "late"}.`
+    );
+  }
+  if (Math.abs(clock.skewSeconds) > 5 * 60) {
+    problems.push(
+      `Its clock is ${describeDuration(clock.skewSeconds)} ${clock.skewSeconds > 0 ? "fast" : "slow"}.`
+    );
+    effects.push(
+      `Plans that start now will end ${describeDuration(clock.skewSeconds)} ${clock.skewSeconds > 0 ? "early" : "late"}.`
+    );
+  }
+
+  await sendEmail("owner.router_clock", {
+    to: tenant.ownerEmail,
+    tenantId: tenant.id,
+    variables: {
+      owner_email: tenant.ownerEmail ?? "",
+      business_name: tenant.businessName,
+      router_name: params.routerName,
+      clock_problem: problems.join(" "),
+      clock_effect: effects.join(" "),
+    },
+  });
+}
+
 /**
  * Customers with a plan still running whose login has gone from the router,
  * with nothing on record removing it. Sent once per login, on the moment

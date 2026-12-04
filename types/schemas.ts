@@ -90,6 +90,11 @@ export const RouterSchema = z.object({
   wireguardListenPort: z.number().int().nullable().default(null),
   status: z.enum(["pending", "online", "offline"]),
   active: z.boolean().default(true),
+  // The router's clock, as router-health last read it (lib/router-clock.ts).
+  clockOffsetMinutes: z.number().int().nullable().default(null),
+  clockSkewSeconds: z.number().int().nullable().default(null),
+  clockCheckedAt: z.date().nullable().default(null),
+  clockProblemSince: z.date().nullable().default(null),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

@@ -20,6 +20,7 @@
  * stale by weeks and missing every user added since they stopped running.
  */
 
+import { routerOffsetMinutes } from "@/lib/router-clock";
 import { listHotspotUsers, writePortalFile, RouterConfig } from "@/lib/mikrotik";
 import { parseRouterExpiryComment } from "@/lib/hotspot-users";
 import { and, eq } from "drizzle-orm";
@@ -69,7 +70,9 @@ export async function planEntriesFor(
    * router-health does, for its missing-login check, and passing them here
    * keeps that check from doubling the reads of every tick.
    */
-  activeVouchers?: ActiveVoucher[]
+  activeVouchers?: ActiveVoucher[],
+  /** The router's UTC offset (lib/router-clock.ts); null reads comments in the server's zone. */
+  clockOffset: number | null = null
 ): Promise<Map<string, PlanMapEntry>> {
   const entries = new Map<string, PlanMapEntry>();
 
@@ -81,7 +84,7 @@ export async function planEntriesFor(
     if (!user.name) continue;
 
     const entry = entries.get(user.name) ?? {};
-    const expiry = parseRouterExpiryComment(user.comment);
+    const expiry = parseRouterExpiryComment(user.comment, clockOffset);
     if (expiry) entry.expiry = expiry;
 
     const quota = Number(user["limit-bytes-total"]);
@@ -141,7 +144,12 @@ export async function refreshPlanMap(
       listing = result.data;
     }
 
-    const entries = await planEntriesFor(tenantId, listing);
+    const entries = await planEntriesFor(
+      tenantId,
+      listing,
+      undefined,
+      await routerOffsetMinutes(config)
+    );
     const written = await writePortalFile(
       config,
       directory,

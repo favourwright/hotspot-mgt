@@ -67,6 +67,7 @@ import {
   notifyPlanFeeLocked,
   notifyAddonRenewalDue,
   notifyRouterOffline,
+  notifyRouterClock,
   notifyLoginsMissing,
   notifyVoucherExpiring,
 } from "@/lib/notifications";
@@ -76,6 +77,13 @@ import {
   startOfTodayInDisplayZone,
 } from "@/lib/utils";
 import { planEntriesFor, readActiveVouchers, type ActiveVoucher } from "@/lib/plan-map";
+import { clockIsWrong, readRouterClock, type RouterClock } from "@/lib/router-clock";
+import {
+  endExpiredSessions,
+  enforceClosedOut,
+  expiryCorrections,
+  type ClosedOut,
+} from "@/lib/expiry-enforcement";
 import { missingLoginChanges, type MissingLoginView } from "@/lib/missing-logins";
 import { getPortalBranding } from "@/lib/portal-branding";
 import { brandSyncKey, portalBrandName, writePortalBrand } from "@/lib/portal-brand-sync";
@@ -210,6 +218,8 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
   let mapsWritten = 0;
   let codesActivated = 0;
   let loginsMissing = 0;
+  let expiryCorrected = 0;
+  let sessionsEnded = 0;
 
   for (const tenant of await activeTenants()) {
     // Decided once per tenant per pass, and only if one of their portals is
@@ -296,7 +306,12 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
       try {
         const synced = await syncRouterUsers(
           tenant.id,
-          { id: router.id, name: router.name || "Unnamed router" },
+          {
+            id: router.id,
+            name: router.name || "Unnamed router",
+            clockOffsetMinutes: router.clockOffsetMinutes,
+            clockProblemSince: router.clockProblemSince,
+          },
           config,
           brandFor
         );
@@ -304,6 +319,8 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
         mapsWritten += synced.mapped;
         codesActivated += synced.activated;
         loginsMissing += synced.missing;
+        expiryCorrected += synced.corrected;
+        sessionsEnded += synced.ended;
       } catch (error) {
         errors.push(`expiry ${router.id}: ${String(error)}`);
       }
@@ -331,6 +348,8 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
       mapsWritten,
       codesActivated,
       loginsMissing,
+      expiryCorrected,
+      sessionsEnded,
       peersReaped,
     },
     errors,
@@ -360,14 +379,39 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
  */
 async function syncRouterUsers(
   tenantId: string,
-  router: { id: string; name: string },
+  router: {
+    id: string;
+    name: string;
+    clockOffsetMinutes: number | null;
+    clockProblemSince: Date | null;
+  },
   config: { ip: string; username: string; password: string },
   brandFor: () => Promise<PortalBrand>
-): Promise<{ filled: number; mapped: number; activated: number; missing: number }> {
+): Promise<{
+  filled: number;
+  mapped: number;
+  activated: number;
+  missing: number;
+  corrected: number;
+  ended: number;
+}> {
   const routerId = router.id;
   const users = await listHotspotUsers(config);
   if (!users.success || !users.data) {
-    return { filled: 0, mapped: 0, activated: 0, missing: 0 };
+    return { filled: 0, mapped: 0, activated: 0, missing: 0, corrected: 0, ended: 0 };
+  }
+
+  // Every expiry comment is the router's wall-clock time, so its offset is
+  // read before any of them is (lib/router-clock.ts). Recorded, and the
+  // owner told once if the clock itself is wrong.
+  const clock = await readRouterClock(config);
+  const clockOffset = clock?.offsetMinutes ?? router.clockOffsetMinutes ?? null;
+  const parseExpiry = (comment: string | undefined) =>
+    parseRouterExpiryComment(comment, clockOffset);
+  try {
+    await recordRouterClock(tenantId, router, clock);
+  } catch (error) {
+    console.error(`[router-health] clock on ${routerId}:`, error);
   }
 
   // Generated codes first, so a code first used since the last tick already
@@ -379,7 +423,7 @@ async function syncRouterUsers(
       tenantId,
       routerId,
       users.data,
-      parseRouterExpiryComment
+      parseExpiry
     );
     await resumeStalledBatches(tenantId, routerId);
   } catch (error) {
@@ -410,9 +454,36 @@ async function syncRouterUsers(
     users.data,
     locations,
     brandFor,
-    activeVouchersFor
+    activeVouchersFor,
+    clockOffset
   );
-  const filled = await backfillExpiry(tenantId, users.data);
+  const filled = await backfillExpiry(tenantId, users.data, clockOffset);
+
+  // Stored expiries a timezone mistake moved, put back onto what this router
+  // will enforce. Only against an offset read just now from a clock that is
+  // right, or the correction would just be another guess.
+  let corrected = 0;
+  if (clock && !clockIsWrong(clock)) {
+    try {
+      corrected = await correctStoredExpiries(
+        tenantId,
+        users.data,
+        locations,
+        await activeVouchersFor(),
+        clock.offsetMinutes
+      );
+    } catch (error) {
+      console.error(`[router-health] expiry correction on ${routerId}:`, error);
+    }
+  }
+
+  // A clamped login keeps any session it already had (lib/expiry-enforcement.ts).
+  let ended = 0;
+  try {
+    ended = await endExpiredSessions(tenantId, config, users.data);
+  } catch (error) {
+    console.error(`[router-health] expired sessions on ${routerId}:`, error);
+  }
 
   let missing = 0;
   if (shouldCheckMissingLogins(activeVouchers !== null, new Date())) {
@@ -429,7 +500,96 @@ async function syncRouterUsers(
     }
   }
 
-  return { filled, mapped, activated, missing };
+  return { filled, mapped, activated, missing, corrected, ended };
+}
+
+/**
+ * Stores this tick's clock reading and acts on the transitions: the clock
+ * going wrong (stamp and email once), coming right (clear), and the
+ * timezone changing under running plans (email once, since every expiry
+ * written before the change is now enforced at a different moment).
+ * A failed read changes nothing; an unreachable clock is not a wrong one.
+ */
+async function recordRouterClock(
+  tenantId: string,
+  router: { id: string; name: string; clockOffsetMinutes: number | null; clockProblemSince: Date | null },
+  clock: RouterClock | null
+): Promise<void> {
+  if (!clock) return;
+
+  const wrong = clockIsWrong(clock);
+  const wentWrong = wrong && !router.clockProblemSince;
+  const zoneChanged =
+    router.clockOffsetMinutes !== null &&
+    router.clockOffsetMinutes !== clock.offsetMinutes;
+
+  await db()
+    .update(routersTable)
+    .set({
+      clockOffsetMinutes: clock.offsetMinutes,
+      clockSkewSeconds: clock.skewSeconds,
+      clockCheckedAt: clock.readAt,
+      clockProblemSince: wrong ? router.clockProblemSince ?? new Date() : null,
+    })
+    .where(and(eq(routersTable.tenantId, tenantId), eq(routersTable.id, router.id)));
+
+  if (wentWrong || zoneChanged) {
+    console.warn(
+      `[router-health] router ${router.id} clock: skew ${clock.skewSeconds}s, offset ${router.clockOffsetMinutes} -> ${clock.offsetMinutes}`
+    );
+    await notifyRouterClock({
+      tenantId,
+      routerName: router.name,
+      clock,
+      previousOffsetMinutes: zoneChanged ? router.clockOffsetMinutes : null,
+    });
+  }
+}
+
+/** See `expiryCorrections` in lib/expiry-enforcement.ts. */
+async function correctStoredExpiries(
+  tenantId: string,
+  users: HotspotUser[],
+  locations: LocationOnRouter[],
+  active: ActiveVoucher[],
+  offsetMinutes: number
+): Promise<number> {
+  const routerExpiry = new Map<string, Date>();
+  for (const u of users) {
+    const expiry = parseRouterExpiryComment(u.comment, offsetMinutes);
+    if (expiry && u.name) routerExpiry.set(u.name, expiry);
+  }
+  const corrections = expiryCorrections(
+    active,
+    routerExpiry,
+    new Set(locations.map((l) => l.id))
+  );
+  if (corrections.length === 0) return 0;
+
+  await db().transaction(async (tx) => {
+    for (const c of corrections) {
+      // Only if nothing moved it meanwhile.
+      await tx
+        .update(vouchers)
+        .set({ expiresAt: c.to })
+        .where(
+          and(
+            eq(vouchers.tenantId, tenantId),
+            eq(vouchers.id, c.id),
+            eq(vouchers.status, "active"),
+            eq(vouchers.expiresAt, c.from)
+          )
+        );
+    }
+  });
+  console.info(
+    `[router-health] corrected ${corrections.length} expiry date(s) for tenant ${tenantId}: ` +
+      corrections
+        .slice(0, 10)
+        .map((c) => `${c.username} ${c.from.toISOString()} -> ${c.to.toISOString()}`)
+        .join(", ")
+  );
+  return corrections.length;
 }
 
 /**
@@ -528,7 +688,8 @@ async function writePlanMaps(
   users: HotspotUser[],
   locations: LocationOnRouter[],
   brandFor: () => Promise<PortalBrand>,
-  activeVouchersFor: () => Promise<ActiveVoucher[]>
+  activeVouchersFor: () => Promise<ActiveVoucher[]>,
+  clockOffset: number | null
 ): Promise<number> {
   const directories = new Set<string>();
   for (const location of locations) {
@@ -546,7 +707,7 @@ async function writePlanMaps(
   }
 
   const contents = buildPlanMap(
-    await planEntriesFor(tenantId, users, await activeVouchersFor())
+    await planEntriesFor(tenantId, users, await activeVouchersFor(), clockOffset)
   );
 
   let written = 0;
@@ -622,7 +783,8 @@ async function syncPortalBrands(
  */
 async function backfillExpiry(
   tenantId: string,
-  users: HotspotUser[]
+  users: HotspotUser[],
+  clockOffset: number | null
 ): Promise<number> {
   const pending = await db()
     .select({ id: vouchers.id, username: vouchers.username })
@@ -635,7 +797,7 @@ async function backfillExpiry(
 
   const expiryByName = new Map<string, Date>();
   for (const u of users) {
-    const expiry = parseRouterExpiryComment(u.comment);
+    const expiry = parseRouterExpiryComment(u.comment, clockOffset);
     if (expiry && u.name) expiryByName.set(u.name, expiry);
   }
   if (expiryByName.size === 0) return 0;
@@ -741,21 +903,38 @@ async function runVoucherExpiry(): Promise<Omit<CronResult, "job" | "ms">> {
   // one is a real router-side failure to enforce, and marking the voucher
   // expired here must not hide it.
   let expired = 0;
+  let closed: ClosedOut[] = [];
   try {
     // One statement, so all or nothing: a partial write would leave the
     // page reporting drift for whatever did not make it. No batch cap now,
     // so a backlog clears in one tick instead of 300 at a time.
-    const closed = await db()
+    closed = await db()
       .update(vouchers)
       .set({ status: "expired", expiredAt: now })
       .where(and(eq(vouchers.status, "active"), lte(vouchers.expiresAt, now)))
-      .returning({ id: vouchers.id });
+      .returning({
+        id: vouchers.id,
+        tenantId: vouchers.tenantId,
+        locationId: vouchers.locationId,
+        username: vouchers.username,
+      });
     expired = closed.length;
   } catch (error) {
     errors.push(`expiry close-out failed: ${String(error)}`);
   }
 
-  return { ok: errors.length === 0, summary: { notified, expired }, errors };
+  // And end it on the router now, rather than when its sweeper next runs
+  // (up to an hour for any plan of 12 hours or more), which also ends a
+  // session the sweeper's clamp would leave open. lib/expiry-enforcement.ts.
+  let clamped = 0;
+  let sessionsEnded = 0;
+  if (closed.length > 0) {
+    const enforced = await enforceClosedOut(closed, errors);
+    clamped = enforced.clamped;
+    sessionsEnded = enforced.ended;
+  }
+
+  return { ok: errors.length === 0, summary: { notified, expired, clamped, sessionsEnded }, errors };
 }
 
 

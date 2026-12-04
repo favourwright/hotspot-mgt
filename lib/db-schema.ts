@@ -216,6 +216,13 @@ export const routers = app.table(
     wireguardListenPort: integer(),
     status: text().notNull(),
     active: boolean().notNull().default(true),
+    /** The router's UTC offset at router-health's last read (lib/router-clock.ts). */
+    clockOffsetMinutes: integer(),
+    /** Router time minus ours at that read, in seconds. */
+    clockSkewSeconds: integer(),
+    clockCheckedAt: ts(),
+    /** Set when the clock first read wrong and the owner was told; cleared when it recovers. */
+    clockProblemSince: ts(),
     createdAt: createdAt(),
     updatedAt: ts().notNull().defaultNow(),
   },

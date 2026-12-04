@@ -39,6 +39,7 @@
  * platform, because the money has moved and a person has to decide.
  */
 
+import { routerOffsetMinutes } from "@/lib/router-clock";
 import { routerLogin } from "@/lib/router-credentials";
 import { and, eq, sql } from "drizzle-orm";
 import { db, type Tx } from "@/lib/db";
@@ -751,22 +752,22 @@ async function planExtension(args: {
 
   const routerUser = found.data;
 
-  // Counted from the **router's** comment rather than our `expiresAt`, and
-  // that is not a stylistic preference.
+  // Counted from the **router's** comment rather than our `expiresAt`: the
+  // router enforces what the comment says, so that is what the customer
+  // actually has left.
   //
-  // The router owns expiry, and it writes and reads that comment against
-  // its own clock, which is the tenant's local time. Our copy of the date
-  // is sometimes a UTC instant computed here at auto-login instead, and
-  // rendering that back into a comment would hand the router a wall-clock
-  // time an hour out and expire the customer early. Parsing and formatting
-  // are symmetric (`parseRouterExpiryComment` / `formatRouterExpiryComment`
-  // in lib/hotspot-users.ts), so going through the comment makes the new
-  // date exactly the old one plus the plan, whatever either clock thinks.
-  const runningUntil = parseRouterExpiryComment(routerUser.comment);
+  // The comment is wall-clock time on the router's clock, so it is read and
+  // written with the router's own UTC offset (lib/router-clock.ts). Without
+  // it the server's zone was used, which is UTC on the VPS: an extend still
+  // came out right (read and write were wrong by the same hour), but a
+  // `reset` expiry, which is a real instant (`now + duration`), was written
+  // an hour early on a Lagos router.
+  const offset = await routerOffsetMinutes(routerConfig);
+  const runningUntil = parseRouterExpiryComment(routerUser.comment, offset);
   if (!runningUntil) return null;
 
   const expiresAt = renewalExpiry(runningUntil, now, plan, modes.expiry);
-  const comment = formatRouterExpiryComment(expiresAt, routerUser.comment);
+  const comment = formatRouterExpiryComment(expiresAt, routerUser.comment, offset);
   if (!comment) return null;
 
   const previousLimitBytes = parseRouterLimitBytes(

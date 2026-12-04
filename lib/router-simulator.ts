@@ -51,6 +51,20 @@ export function simulateRouterRequest<T>(
   const [path, query = ""] = pathWithQuery.split("?");
   console.info(`[router-sim ${ip}] ${method} ${pathWithQuery}${body ? ` ${JSON.stringify(body)}` : ""}`);
 
+  if (path === "/system/clock") {
+    // A Lagos router by default; ROUTER_SIM_GMT_OFFSET tries another zone.
+    const offset = process.env.ROUTER_SIM_GMT_OFFSET ?? "+01:00";
+    const sign = offset.startsWith("-") ? -1 : 1;
+    const [h, m] = offset.slice(1).split(":").map(Number);
+    const wall = new Date(Date.now() + sign * ((h ?? 0) * 60 + (m ?? 0)) * 60_000).toISOString();
+    return {
+      success: true,
+      data: { date: wall.slice(0, 10), time: wall.slice(11, 19), "gmt-offset": offset, "time-zone-name": "simulated", "time-zone-autodetect": "false" } as T,
+    };
+  }
+  if (path === "/system/ntp/client") {
+    return { success: true, data: { enabled: "true", status: "synchronized" } as T };
+  }
   if (path === "/system/resource") {
     return { success: true, data: { uptime: "1d", version: "7.16 (simulated)", "board-name": "simulated", "cpu-load": "1" } as T };
   }

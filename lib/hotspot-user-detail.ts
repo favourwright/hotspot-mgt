@@ -1,3 +1,4 @@
+import { routerOffsetMinutes } from "@/lib/router-clock";
 import {
   findActiveSessionsForUser,
   findHotspotUser,
@@ -159,10 +160,11 @@ export async function getHotspotUserDetail(
   const resolved = await getRouterForLocation(tenantId, locationId);
   if (!resolved) return null;
 
-  const [routerUser, activeSessions, vouchers] = await Promise.all([
+  const [routerUser, activeSessions, vouchers, clockOffset] = await Promise.all([
     findHotspotUser(resolved.config, username),
     findActiveSessionsForUser(resolved.config, username),
     getTenantVouchersByLocation(tenantId, locationId),
+    routerOffsetMinutes(resolved.config, resolved.storedClockOffsetMinutes),
   ]);
 
   // The live one, by the same rule the list behind this dialog uses. A
@@ -282,7 +284,7 @@ export async function getHotspotUserDetail(
 
     expiresAt:
       voucher?.expiresAt?.toISOString() ??
-      parseRouterExpiryComment(user?.comment)?.toISOString() ??
+      parseRouterExpiryComment(user?.comment, clockOffset)?.toISOString() ??
       null,
 
     session: live

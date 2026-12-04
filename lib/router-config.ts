@@ -21,6 +21,12 @@ export interface ResolvedRouter {
   routerId: string;
   routerName: string;
   locationName: string;
+  /**
+   * The router's UTC offset as router-health last stored it. Only a
+   * fallback for when the router cannot be asked; see
+   * `routerOffsetMinutes` in lib/router-clock.ts.
+   */
+  storedClockOffsetMinutes: number | null;
 }
 
 const TTL_MS = 5 * 60 * 1000;
@@ -64,6 +70,7 @@ async function resolve(
     routerId: locationData.routerId,
     routerName: routerData.name ?? "Router",
     locationName: locationData.name ?? "Location",
+    storedClockOffsetMinutes: routerData.clockOffsetMinutes ?? null,
   };
 }
 

@@ -1,0 +1,283 @@
+/**
+ * Router clocks, timezone offsets, and keeping expiry in step.
+ *
+ * Built from what gex's router actually reported on 2026-12-04: a Lagos
+ * router whose timezone autodetect moved it to Africa/Blantyre (UTC+2),
+ * read by a server in UTC. Every case here is one of the ways that put the
+ * platform and the router an hour or two apart.
+ *
+ * Run: npm run test:router-clock
+ */
+import {
+  clockFromFields,
+  clockIsWrong,
+  parseGmtOffset,
+  routerClockInstant,
+} from "../lib/router-clock";
+import {
+  buildRow,
+  formatRouterExpiryComment,
+  parseRouterExpiryComment,
+  routerExpiryComment,
+} from "../lib/hotspot-users";
+import {
+  expiryCorrections,
+  looksLikeZoneMistake,
+  sessionsToEnd,
+} from "../lib/expiry-enforcement";
+import type { HotspotUser } from "../lib/mikrotik";
+import type { Voucher } from "../types/schemas";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+let failed = 0;
+let total = 0;
+
+function check(name: string, got: unknown, want: unknown) {
+  total += 1;
+  const ok = String(got) === String(want);
+  if (!ok) failed += 1;
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(64)} ${got}`);
+  if (!ok) console.log(`      wanted: ${want}`);
+}
+
+const iso = (d: Date | null) => (d ? d.toISOString() : "null");
+
+console.log("Reading the router's clock\n");
+
+check("+02:00", parseGmtOffset("+02:00"), 120);
+check("+01:00", parseGmtOffset("+01:00"), 60);
+check("-03:30", parseGmtOffset("-03:30"), -210);
+check("+0545 without a colon", parseGmtOffset("+0545"), 345);
+check("nonsense is null", parseGmtOffset("Africa/Lagos"), null);
+check("missing is null", parseGmtOffset(undefined), null);
+
+check(
+  "RouterOS 7.10+ date, +2",
+  iso(routerClockInstant("2026-12-04", "20:22:11", 120)),
+  "2026-12-04T18:22:11.000Z"
+);
+check(
+  "pre-7.10 date, +1",
+  iso(routerClockInstant("dec/04/2026", "19:22:11", 60)),
+  "2026-12-04T18:22:11.000Z"
+);
+
+// gex, exactly as read: synced, +2, about a second behind us.
+const gex = clockFromFields(
+  {
+    date: "2026-12-04",
+    time: "20:22:11",
+    "gmt-offset": "+02:00",
+    "time-zone-name": "Africa/Blantyre",
+    "time-zone-autodetect": "true",
+  },
+  { enabled: "true", status: "synchronized" },
+  new Date("2026-12-04T18:22:10.459Z")
+);
+check("gex: offset", gex?.offsetMinutes, 120);
+check("gex: skew is about a second", gex?.skewSeconds, 1);
+check("gex: autodetect seen", gex?.zoneAutodetect, true);
+check("gex: synced", gex?.ntpSynced, true);
+check("gex: a right clock is not wrong", clockIsWrong(gex), false);
+
+const fast = clockFromFields(
+  { date: "2026-12-04", time: "21:30:00", "gmt-offset": "+01:00" },
+  null,
+  new Date("2026-12-04T18:22:00.000Z")
+);
+check("a clock 2h8m fast is wrong", clockIsWrong(fast), true);
+check("four minutes out is fine", clockIsWrong({ skewSeconds: 240 }), false);
+check("no reading is not a wrong clock", clockIsWrong(null), false);
+check("no offset, no clock", clockFromFields({ date: "2026-12-04", time: "1:00:00" }, null, new Date()), null);
+
+console.log("\nComments in the router's own time\n");
+
+// 8L1HUR7I: bought 15:02 UTC on 2026-12-03, first login a minute later on a
+// WAT router, which wrote 24 hours on.
+check(
+  "8L1HUR7I read at +1 is 15:03 UTC",
+  iso(parseRouterExpiryComment("2026-12-04 16:03:07", 60)),
+  "2026-12-04T15:03:07.000Z"
+);
+check(
+  "the same comment read at +2 is an hour earlier",
+  iso(parseRouterExpiryComment("2026-12-04 16:03:07", 120)),
+  "2026-12-04T14:03:07.000Z"
+);
+check(
+  "RouterOS 6 style at +1",
+  iso(parseRouterExpiryComment("dec/04/2026 16:03:07", 60)),
+  "2026-12-04T15:03:07.000Z"
+);
+check(
+  "expires: token is the end of that day on the router",
+  iso(parseRouterExpiryComment("paid expires:2026-12-04 by hand", 60)),
+  "2026-12-04T22:59:59.999Z"
+);
+check("31 February is still refused", parseRouterExpiryComment("2026-02-31 10:00:00", 60), null);
+check("vc is still not a date", parseRouterExpiryComment("vc", 60), null);
+
+const instant = new Date("2026-12-05T17:53:01.000Z");
+check("written for a +2 router", routerExpiryComment(instant, 120), "2026-12-05 19:53:01");
+check("written for a +1 router", routerExpiryComment(instant, 60), "2026-12-05 18:53:01");
+check(
+  "a round trip at +2 is exact",
+  iso(parseRouterExpiryComment(routerExpiryComment(instant, 120), 120)),
+  instant.toISOString()
+);
+check(
+  "renewal keeps the RouterOS 6 style",
+  formatRouterExpiryComment(instant, "dec/01/2026 09:00:00", 60),
+  "dec/05/2026 18:53:01"
+);
+check(
+  "renewal splices into an expires: token",
+  formatRouterExpiryComment(instant, "x expires:2026-12-01 y", 60),
+  "x expires:2026-12-05 y"
+);
+check(
+  "midnight rolls the date over on the router",
+  routerExpiryComment(new Date("2026-12-31T23:30:00.000Z"), 60),
+  "2027-01-01 00:30:00"
+);
+
+console.log("\nCorrecting stored expiries\n");
+
+check("exactly an hour is a zone mistake", looksLikeZoneMistake(HOUR), true);
+check("two hours, either way", looksLikeZoneMistake(-2 * HOUR), true);
+check("half an hour (India)", looksLikeZoneMistake(5.5 * HOUR - 5 * HOUR), true);
+check("an hour and a few seconds", looksLikeZoneMistake(HOUR + 40_000), true);
+check("seconds apart is the same expiry", looksLikeZoneMistake(40_000), false);
+check("37 minutes is something else", looksLikeZoneMistake(37 * MINUTE), false);
+check("a whole day is something else", looksLikeZoneMistake(24 * HOUR), false);
+
+const loc = new Set(["loc-a"]);
+const stored = (over: { id: string; expiresAt: Date | null; locationId?: string }) => ({
+  username: over.id,
+  locationId: "loc-a",
+  ...over,
+});
+const routerSays = new Map([
+  ["HHNHSB", new Date("2026-12-04T20:24:59.000Z")],
+  ["AUTOLOGIN", new Date("2026-12-06T17:16:11.000Z")],
+  ["RENEWED", new Date("2026-12-05T10:00:00.000Z")],
+  ["ELSEWHERE", new Date("2026-12-04T20:00:00.000Z")],
+]);
+const fixes = expiryCorrections(
+  [
+    // Stored from a WAT comment read as UTC: an hour late.
+    stored({ id: "HHNHSB", expiresAt: new Date("2026-12-04T21:24:59.000Z") }),
+    // Stamped by us at auto-login, a fraction of a second off the router.
+    stored({ id: "AUTOLOGIN", expiresAt: new Date("2026-12-06T17:16:11.502Z") }),
+    // A renewal whose router write did not happen: a real disagreement.
+    stored({ id: "RENEWED", expiresAt: new Date("2026-12-08T10:00:00.000Z") }),
+    // Another router's location.
+    stored({ id: "ELSEWHERE", expiresAt: new Date("2026-12-04T21:00:00.000Z"), locationId: "loc-b" }),
+    // Not started.
+    stored({ id: "NOTSTARTED", expiresAt: null }),
+  ],
+  routerSays,
+  loc
+);
+check("only the timezone mistake is corrected", fixes.map((f) => f.id).join(","), "HHNHSB");
+check("onto what the router enforces", iso(fixes[0]?.to ?? null), "2026-12-04T20:24:59.000Z");
+
+console.log("\nEnding sessions on an ended plan\n");
+
+const users = new Map<string, Pick<HotspotUser, "limit-uptime">>([
+  ["QZOLGU3H", { "limit-uptime": "1s" }],
+  ["RENEWED", { "limit-uptime": "1s" }],
+  ["WINBOX", { "limit-uptime": "1s" }],
+  ["RUNNING", { "limit-uptime": undefined }],
+  ["LONGFORM", { "limit-uptime": "00:00:01" }],
+  ["FAILED", { "limit-uptime": "1s" }],
+]);
+const statuses = new Map<string, string[]>([
+  ["QZOLGU3H", ["expired"]],
+  ["RENEWED", ["expired", "active"]],
+  ["RUNNING", ["active"]],
+  ["LONGFORM", ["expired", "expired"]],
+  ["FAILED", ["failed"]],
+]);
+const ended = sessionsToEnd(
+  [...users.keys()].map((user, i) => ({ ".id": `*${i}`, user })),
+  users,
+  statuses
+);
+check(
+  "clamped and every voucher expired: QZOLGU3H and LONGFORM",
+  ended.join(","),
+  "*0,*4"
+);
+
+console.log("\nThe users page\n");
+
+const NOW = new Date("2026-12-04T18:22:00.000Z");
+function voucher(over: Partial<Voucher>): Voucher {
+  return {
+    id: "v1",
+    userId: "u1",
+    userEmail: "a@example.com",
+    planId: "p",
+    planName: "Daily Plan",
+    locationId: "loc-a",
+    locationName: "My Excellence",
+    username: "TMREWNUS",
+    password: "x",
+    duration: "1 Day",
+    status: "active",
+    reference: "r",
+    retryCount: 0,
+    createdAt: new Date("2026-12-03T17:40:00.000Z"),
+    expiresAt: null,
+    ...over,
+  } as Voucher;
+}
+const clamped = {
+  ".id": "*1",
+  name: "TMREWNUS",
+  password: "x",
+  profile: "Daily Plan",
+  comment: "2026-12-04 18:42:55",
+  "limit-uptime": "1s",
+} as HotspotUser;
+const DAILY = { routerDurationValue: 1, routerDurationUnit: "d" as const };
+
+check(
+  "TMREWNUS: router ended it, our close-out runs in 5 minutes",
+  buildRow(clamped, voucher({ expiresAt: new Date(NOW.getTime() - 5 * MINUTE) }), NOW, DAILY, true, { offsetMinutes: 120, wrong: false }).drift,
+  null
+);
+check(
+  "but 40 minutes on, ours has failed to run",
+  buildRow(clamped, voucher({ expiresAt: new Date(NOW.getTime() - 40 * MINUTE) }), NOW, DAILY, true, { offsetMinutes: 120, wrong: false }).drift,
+  "Expired on the router while the platform still lists it as active"
+);
+check(
+  "router ended it while ours says 20 minutes left",
+  buildRow(clamped, voucher({ expiresAt: new Date(NOW.getTime() + 20 * MINUTE) }), NOW, DAILY, true, { offsetMinutes: 120, wrong: false }).drift,
+  "Expired on the router while the platform still lists it as active"
+);
+check(
+  "a long-form clamp counts as expired",
+  buildRow({ ...clamped, "limit-uptime": "00:00:01" }, voucher({ status: "expired", expiresAt: NOW }), NOW, DAILY).status,
+  "expired"
+);
+const wrongClock = buildRow(clamped, voucher({ expiresAt: new Date(NOW.getTime() + 3 * HOUR) }), NOW, DAILY, true, { offsetMinutes: 60, wrong: true });
+check("a wrong clock is not drift per customer", wrongClock.drift, null);
+check("it says why instead", wrongClock.note, "The router's clock is wrong, so its expiry times can't be trusted");
+check(
+  "a missing login still counts on a wrong clock",
+  buildRow(null, voucher({ expiresAt: new Date(NOW.getTime() + 3 * HOUR) }), NOW, DAILY, true, { offsetMinutes: 60, wrong: true }).drift,
+  "Sold through the platform but missing on the router"
+);
+check(
+  "a router-created user's expiry is read at the router's offset",
+  buildRow({ ...clamped, "limit-uptime": undefined }, null, NOW, null, true, { offsetMinutes: 120, wrong: false }).expiresAt,
+  "2026-12-04T16:42:55.000Z"
+);
+
+console.log(failed ? `\n${failed} of ${total} failed.` : `\nAll ${total} cases passed.`);
+process.exit(failed ? 1 : 0);

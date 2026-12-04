@@ -70,6 +70,8 @@ const SAMPLES: Record<string, unknown> = {
   locks_at: "3 December 2026",
   missing_count: "3 customers",
   missing_list: "A9ZZF4R5, CT66J206, UFDPUXEV",
+  clock_problem: "Its timezone changed from UTC+1 to UTC+2.",
+  clock_effect: "Plans sold before the change now end 1 hour early.",
   month: "November 2026",
   monthly_fee: "₦3,000.00",
   new_email: "new-address@example.com",
