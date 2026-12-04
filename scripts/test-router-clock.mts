@@ -19,7 +19,17 @@ import {
   formatRouterExpiryComment,
   parseRouterExpiryComment,
   routerExpiryComment,
+  routerExpiryCommentStyle,
+  splitOffsetTag,
 } from "../lib/hotspot-users";
+import {
+  isCurrentProfileLoginScript,
+  isOurProfileLoginScript,
+  loginScriptV1,
+  profileExpiryScriptSource,
+  profileLoginScriptSource,
+} from "../lib/router-expiry-scripts";
+import { commentsToTag, loginScriptDuration } from "../lib/expiry-scripts-rollout";
 import {
   expiryCorrections,
   looksLikeZoneMistake,
@@ -277,6 +287,89 @@ check(
   "a router-created user's expiry is read at the router's offset",
   buildRow({ ...clamped, "limit-uptime": undefined }, null, NOW, null, true, { offsetMinutes: 120, wrong: false }).expiresAt,
   "2026-12-04T16:42:55.000Z"
+);
+
+console.log("\nExpiry comments that say their own offset\n");
+
+check(
+  "a tagged comment is read in its own offset, whatever the router says now",
+  iso(parseRouterExpiryComment("2026-12-04 16:03:07+01:00", 120)),
+  "2026-12-04T15:03:07.000Z"
+);
+check(
+  "a negative offset",
+  iso(parseRouterExpiryComment("2026-12-04 10:03:07-05:00", 60)),
+  "2026-12-04T15:03:07.000Z"
+);
+check(
+  "RouterOS 6 style, tagged",
+  iso(parseRouterExpiryComment("dec/04/2026 16:03:07+01:00", null)),
+  "2026-12-04T15:03:07.000Z"
+);
+check("a tagged comment has a style", routerExpiryCommentStyle("2026-12-04 16:03:07+01:00"), "iso");
+check("an untagged one is untouched", splitOffsetTag("2026-12-04 16:03:07").offsetMinutes, null);
+check("a broken tag is not a tag", splitOffsetTag("2026-12-04 16:03:07+31:00").offsetMinutes, null);
+check(
+  "written tagged only when asked",
+  routerExpiryComment(instant, 60, true) + " / " + routerExpiryComment(instant, 60),
+  "2026-12-05 18:53:01+01:00 / 2026-12-05 18:53:01"
+);
+check("no offset, no tag", routerExpiryComment(instant, null, true), routerExpiryComment(instant, null));
+check(
+  "a renewal of a tagged comment stays tagged, in the router's offset now",
+  formatRouterExpiryComment(instant, "2026-12-01 09:00:00+01:00", 120),
+  "2026-12-05 19:53:01+02:00"
+);
+check(
+  "and with the offset unknown, in the one it had",
+  formatRouterExpiryComment(instant, "2026-12-01 09:00:00+01:00", null),
+  "2026-12-05 18:53:01+01:00"
+);
+check(
+  "an untagged one is not tagged unless the sweeper reads tags",
+  formatRouterExpiryComment(instant, "2026-12-01 09:00:00", 60),
+  "2026-12-05 18:53:01"
+);
+check(
+  "and is when it does",
+  formatRouterExpiryComment(instant, "2026-12-01 09:00:00", 60, true),
+  "2026-12-05 18:53:01+01:00"
+);
+
+console.log("\nThe scripts and the rollout\n");
+
+check("the old on-login is ours", isOurProfileLoginScript(loginScriptV1("3d")), true);
+check("the new one is ours", isOurProfileLoginScript(profileLoginScriptSource("12h")), true);
+check("whatever the interval", isOurProfileLoginScript(loginScriptV1("25d").replace(/\n/g, "\r\n  ")), true);
+check("a tenant's own is not", isOurProfileLoginScript(':log info "hello"'), false);
+check("only the new one is current", isCurrentProfileLoginScript(loginScriptV1("1d")), false);
+check("the new one is", isCurrentProfileLoginScript(profileLoginScriptSource("1d")), true);
+check("duration read back", JSON.stringify(loginScriptDuration(loginScriptV1("25d"))), '{"value":25,"unit":"d"}');
+check("hours too", JSON.stringify(loginScriptDuration(profileLoginScriptSource("12h"))), '{"value":12,"unit":"h"}');
+check("the tag is appended only when it reads as +hh:mm", profileLoginScriptSource("1d").includes(':set off ""'), true);
+check("the sweeper hands :totime hh:mm:00", profileExpiryScriptSource("Daily").includes('. ":00")'), true);
+
+const rollNow = new Date("2026-12-04T18:00:00.000Z");
+const ru = (name: string, profile: string, comment: string, extra: Partial<HotspotUser> = {}) =>
+  ({ ".id": `*${name}`, name, password: "x", profile, comment, ...extra }) as HotspotUser;
+const tagged = commentsToTag(
+  [
+    ru("RUNNING", "Daily", "2026-12-04 21:24:59"),
+    ru("LEGACY", "Daily", "dec/05/2026 10:00:00"),
+    ru("DONE", "Daily", "2026-12-04 10:00:00"),
+    ru("CLAMPED", "Daily", "2026-12-05 10:00:00", { "limit-uptime": "1s" }),
+    ru("ALREADY", "Daily", "2026-12-05 10:00:00+01:00"),
+    ru("UNSTARTED", "Daily", "vc"),
+    ru("FOREIGN", "Theirs", "2026-12-05 10:00:00"),
+  ],
+  new Set(["Daily"]),
+  60,
+  rollNow
+);
+check(
+  "tag only running, untagged dates on our profiles",
+  tagged.map((t) => `${t.name}=${t.comment}`).join(" "),
+  "RUNNING=2026-12-04 21:24:59+01:00 LEGACY=dec/05/2026 10:00:00+01:00"
 );
 
 console.log(failed ? `\n${failed} of ${total} failed.` : `\nAll ${total} cases passed.`);

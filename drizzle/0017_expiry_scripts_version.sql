@@ -1,0 +1,1 @@
+ALTER TABLE "app"."routers" ADD COLUMN "expiry_scripts_version" integer;

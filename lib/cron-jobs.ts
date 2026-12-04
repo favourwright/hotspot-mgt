@@ -78,6 +78,8 @@ import {
 } from "@/lib/utils";
 import { planEntriesFor, readActiveVouchers, type ActiveVoucher } from "@/lib/plan-map";
 import { clockIsWrong, readRouterClock, type RouterClock } from "@/lib/router-clock";
+import { upgradeRouterExpiry } from "@/lib/expiry-scripts-rollout";
+import { EXPIRY_SCRIPTS_VERSION } from "@/lib/router-expiry-scripts";
 import {
   endExpiredSessions,
   enforceClosedOut,
@@ -311,6 +313,7 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
             name: router.name || "Unnamed router",
             clockOffsetMinutes: router.clockOffsetMinutes,
             clockProblemSince: router.clockProblemSince,
+            expiryScriptsVersion: router.expiryScriptsVersion,
           },
           config,
           brandFor
@@ -384,6 +387,7 @@ async function syncRouterUsers(
     name: string;
     clockOffsetMinutes: number | null;
     clockProblemSince: Date | null;
+    expiryScriptsVersion: number | null;
   },
   config: { ip: string; username: string; password: string },
   brandFor: () => Promise<PortalBrand>
@@ -497,6 +501,26 @@ async function syncRouterUsers(
       );
     } catch (error) {
       console.error(`[router-health] missing logins on ${routerId}:`, error);
+    }
+  }
+
+  // Once per router: the timezone-proof expiry scripts, the running
+  // expiries tagged, the clock pinned (lib/expiry-scripts-rollout.ts).
+  if (router.expiryScriptsVersion !== EXPIRY_SCRIPTS_VERSION) {
+    try {
+      const rollout = await upgradeRouterExpiry(tenantId, routerId, config, users.data, clock);
+      if (rollout.profilesUpgraded || rollout.commentsTagged || rollout.clockPinned || rollout.done) {
+        console.info(
+          `[router-health] expiry scripts on ${routerId}: ${rollout.profilesUpgraded} profile(s), ` +
+            `${rollout.commentsTagged} comment(s) tagged, clock ${rollout.clockPinned ? "pinned" : "unchanged"}, ` +
+            (rollout.done ? "done" : "continuing next tick")
+        );
+      }
+      if (rollout.errors.length > 0) {
+        console.warn(`[router-health] expiry scripts on ${routerId}: ${rollout.errors.join("; ")}`);
+      }
+    } catch (error) {
+      console.error(`[router-health] expiry scripts on ${routerId}:`, error);
     }
   }
 

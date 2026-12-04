@@ -61,6 +61,112 @@ function routerString(value: string): string {
 }
 
 /**
+ * Which generation of expiry scripts a router has, recorded on the router
+ * row once router-health has upgraded it (`routers.expiryScriptsVersion`).
+ *
+ * 2: expiry comments carry the UTC offset they were written in
+ *    (`2026-12-05 19:21:32+01:00`) and the sweeper compares in UTC, so a
+ *    change of timezone on the router no longer moves anyone's expiry.
+ */
+export const EXPIRY_SCRIPTS_VERSION = 2;
+
+/**
+ * The profile's `on-login` script: on a customer's first login, writes
+ * `now + duration` into their comment, followed by the router's UTC offset.
+ *
+ * The expiry itself comes from a throwaway scheduler's `next-run`, the way
+ * it always has: RouterOS has no date arithmetic, but it will tell you when
+ * a scheduler with that interval next fires. The offset is appended only
+ * when it reads as `+hh:mm`, so a router that reports it any other way gets
+ * the untagged comment it got before rather than one nothing can parse.
+ */
+export function profileLoginScriptSource(routerDuration: string): string {
+  return `:local comment [/ip hotspot user get [/ip hotspot user find where name=$username] comment]
+:local ucode [:pick $comment 0 2]
+:if ($ucode = "vc" or $ucode = "up" or $comment = "") do={
+  :local off [:tostr [/system clock get gmt-offset]]
+  :if (!([:len $off] = 6 and [:pick $off 3 4] = ":")) do={ :set off "" }
+  :local date [/system clock get date]
+  :local year [:pick $date 7 11]
+  :local month [:pick $date 0 3]
+  /sys sch add name=$username disable=no start-date=$date interval="${routerString(routerDuration)}"
+  :delay 5s
+  :local exp [/sys sch get [/sys sch find where name=$username] next-run]
+  :local getxp [:len $exp]
+  :if ($getxp = 15) do={
+    :local d [:pick $exp 0 6]
+    :local t [:pick $exp 7 16]
+    :local s "/"
+    :local exp ("$d$s$year $t")
+    /ip hotspot user set comment=($exp . $off) [find where name=$username]
+  }
+  :if ($getxp = 8) do={
+    /ip hotspot user set comment=("$date $exp" . $off) [find where name=$username]
+  }
+  :if ($getxp > 15) do={
+    /ip hotspot user set comment=($exp . $off) [find where name=$username]
+  }
+  :delay 5s
+  /sys sch remove [find where name=$username]
+}`;
+}
+
+/** The only `on-login` body this app shipped before version 2 (75b3c6d). */
+export function loginScriptV1(routerDuration: string): string {
+  return `:local comment [/ip hotspot user get [/ip hotspot user find where name=$username] comment]
+:local ucode [:pick $comment 0 2]
+:if ($ucode = "vc" or $ucode = "up" or $comment = "") do={
+  :local date [/system clock get date]
+  :local year [:pick $date 7 11]
+  :local month [:pick $date 0 3]
+  /sys sch add name=$username disable=no start-date=$date interval="${routerDuration}"
+  :delay 5s
+  :local exp [/sys sch get [/sys sch find where name=$username] next-run]
+  :local getxp [:len $exp]
+  :if ($getxp = 15) do={
+    :local d [:pick $exp 0 6]
+    :local t [:pick $exp 7 16]
+    :local s "/"
+    :local exp ("$d$s$year $t")
+    /ip hotspot user set comment=$exp [find where name=$username]
+  }
+  :if ($getxp = 8) do={
+    /ip hotspot user set comment="$date $exp" [find where name=$username]
+  }
+  :if ($getxp > 15) do={
+    /ip hotspot user set comment=$exp [find where name=$username]
+  }
+  :delay 5s
+  /sys sch remove [find where name=$username]
+}`;
+}
+
+/** The interval is the plan's, so it is not part of what makes a body ours. */
+function withoutInterval(source: string): string {
+  return normaliseSource(source).replace(/interval="[^"]*"/, 'interval=""');
+}
+
+/**
+ * Whether a profile's `on-login` is one this app installed, any version.
+ * A profile whose script is the tenant's own is never touched by the
+ * automatic upgrade; the owner can still push ours from the plans page.
+ */
+export function isOurProfileLoginScript(installed: string | undefined): boolean {
+  if (!installed) return false;
+  const body = withoutInterval(installed);
+  return (
+    body === withoutInterval(profileLoginScriptSource("1d")) ||
+    body === withoutInterval(loginScriptV1("1d"))
+  );
+}
+
+/** True when the installed `on-login` already writes tagged comments. */
+export function isCurrentProfileLoginScript(installed: string | undefined): boolean {
+  if (!installed) return false;
+  return withoutInterval(installed) === withoutInterval(profileLoginScriptSource("1d"));
+}
+
+/**
  * The per-profile sweeper (`vc-check-<profile>`).
  *
  * The clock is read once per sweep rather than once per user, and a user
@@ -68,6 +174,15 @@ function routerString(value: string): string {
  * comment is even parsed. A user whose clamp was cleared (a renewal writes
  * `limit-uptime=0`) is not `1s`, so it is still clamped again if its comment
  * says it has expired - the same outcome as before, minus the repeat writes.
+ *
+ * ## Comparing in UTC
+ *
+ * A comment ending `+hh:mm` or `-hh:mm` says which offset it was written
+ * in. Expired means `exp - itsOffset < now - nowOffset`, which is compared
+ * as `exp + nowOffset < now + itsOffset` so that nothing goes negative. A
+ * comment with no offset is taken to be in the router's current one, which
+ * is exactly what the previous sweeper did. `:totime` is given `hh:mm:00`,
+ * never a bare `hh:mm`, so it cannot be read as minutes and seconds.
  */
 export function profileExpiryScriptSource(profileName: string): string {
   const profile = routerString(profileName);
@@ -75,14 +190,30 @@ export function profileExpiryScriptSource(profileName: string): string {
 :local nowClock [/system clock get time]
 :local nowStr ("$nowDate $nowClock")
 :local nowTime [:totime $nowStr]
+:local nowOff [:tostr [/system clock get gmt-offset]]
+:if (!([:len $nowOff] = 6 and [:pick $nowOff 3 4] = ":")) do={ :set nowOff "+00:00" }
+:local nowAbs [:totime ([:pick $nowOff 1 6] . ":00")]
 :foreach u in=[/ip hotspot user find profile="${profile}"] do={
   :local lu [:tostr [/ip hotspot user get $u limit-uptime]]
   :if ($lu != "${CLAMPED_UPTIME_VALUES[0]}" and $lu != "${CLAMPED_UPTIME_VALUES[1]}") do={
     :local comment [/ip hotspot user get $u comment]
     :local ucode [:pick $comment 0 2]
     :if ([:len $comment] > 10 and $ucode != "vc") do={
-      :local expTime [:totime $comment]
-      :if ($nowTime > $expTime) do={
+      :local len [:len $comment]
+      :local base $comment
+      :local off $nowOff
+      :local sign [:pick $comment ($len - 6) ($len - 5)]
+      :if (($sign = "+" or $sign = "-") and [:pick $comment ($len - 3) ($len - 2)] = ":") do={
+        :set off [:pick $comment ($len - 6) $len]
+        :set base [:pick $comment 0 ($len - 6)]
+      }
+      :local expTime [:totime $base]
+      :local offAbs [:totime ([:pick $off 1 6] . ":00")]
+      :local a $expTime
+      :local b $nowTime
+      :if ([:pick $off 0 1] = "-") do={ :set a ($a + $offAbs) } else={ :set b ($b + $offAbs) }
+      :if ([:pick $nowOff 0 1] = "-") do={ :set b ($b + $nowAbs) } else={ :set a ($a + $nowAbs) }
+      :if ($b > $a) do={
         /ip hotspot user set limit-uptime=1s $u
       }
     }

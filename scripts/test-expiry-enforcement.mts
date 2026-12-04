@@ -23,6 +23,10 @@ const { db } = await import("../lib/db");
 const { locations, routers, tenants, vouchers } = await import("../lib/db-schema");
 const { runCronJob } = await import("../lib/cron-jobs");
 const { simulateRouterRequest, simulatedRouterTable } = await import("../lib/router-simulator");
+const { isCurrentProfileExpiryScript, isCurrentProfileLoginScript, loginScriptV1 } = await import(
+  "../lib/router-expiry-scripts"
+);
+const { parseRouterExpiryComment } = await import("../lib/hotspot-users");
 
 let passed = 0;
 let failed = 0;
@@ -155,6 +159,93 @@ const read = async (id: string) => (await db().select().from(vouchers).where(eq(
 
   const again = await runCronJob("router-health");
   check("a second tick corrects nothing", again.summary.expiryCorrected === 0, JSON.stringify(again.summary));
+}
+
+/* ------------------------------------------ rollout of the v2 scripts */
+{
+  const IP2 = "10.20.0.10";
+  await db().insert(routers).values({
+    id: "r2",
+    tenantId: "t1",
+    name: "Second",
+    connectionMethod: "wireguard",
+    routerIp: IP2,
+    wireguardTunnelIp: IP2,
+    routerUser: "api",
+    routerPass: "pw",
+    status: "online",
+  });
+  // On Africa/Blantyre by autodetect, as gex was.
+  simulateRouterRequest(IP2, "POST", "/system/clock/set", {
+    "time-zone-autodetect": "true",
+    "time-zone-name": "Africa/Blantyre",
+    "gmt-offset": "+02:00",
+  });
+  simulateRouterRequest(IP2, "PUT", "/ip/hotspot/user/profile", { name: "Daily", "on-login": loginScriptV1("1d") });
+  simulateRouterRequest(IP2, "PUT", "/ip/hotspot/user/profile", { name: "Theirs", "on-login": ':log info "mine"' });
+
+  const later = new Date(now + 3 * HOUR + 2 * HOUR).toISOString();
+  const runningComment = `${later.slice(0, 10)} ${later.slice(11, 19)}`;
+  simulateRouterRequest(IP2, "PUT", "/ip/hotspot/user", { name: "RUN", password: "pw", profile: "Daily", comment: runningComment });
+  simulateRouterRequest(IP2, "PUT", "/ip/hotspot/user", { name: "NEW", password: "pw", profile: "Daily", comment: "vc" });
+
+  const users2 = () => simulatedRouterTable(IP2, "/ip/hotspot/user");
+  const r = await runCronJob("router-health");
+  check("router-health runs clean with a rollout", r.ok, JSON.stringify(r.errors));
+
+  const profile = simulatedRouterTable(IP2, "/ip/hotspot/user/profile").find((p) => p.name === "Daily");
+  check("our profile gets the new on-login", isCurrentProfileLoginScript(String(profile?.["on-login"])));
+  const sweeper = simulatedRouterTable(IP2, "/system/script").find((x) => x.name === "vc-check-daily");
+  check("and the new sweeper", isCurrentProfileExpiryScript("Daily", String(sweeper?.source)));
+  const theirs = simulatedRouterTable(IP2, "/ip/hotspot/user/profile").find((p) => p.name === "Theirs");
+  check("a tenant's own on-login is left alone", theirs?.["on-login"] === ':log info "mine"');
+  check(
+    "the running expiry is tagged at the offset it is enforced at",
+    users2().find((u) => u.name === "RUN")?.comment === `${runningComment}+02:00`,
+    String(users2().find((u) => u.name === "RUN")?.comment)
+  );
+  check("an unstarted one is not", users2().find((u) => u.name === "NEW")?.comment === "vc");
+
+  const [row] = await db().select().from(routers).where(eq(routers.id, "r2"));
+  check("the router is marked upgraded", row.expiryScriptsVersion === 2, String(row.expiryScriptsVersion));
+  const clock = (simulateRouterRequest(IP2, "GET", "/system/clock") as { data: Record<string, string> }).data;
+  check("autodetect is off", clock["time-zone-autodetect"] === "no", JSON.stringify(clock));
+  check("on the platform's zone", clock["time-zone-name"] === "Africa/Lagos");
+  check("the zone we set is not reported as a change", row.clockOffsetMinutes === null, String(row.clockOffsetMinutes));
+  check(
+    "and the tagged expiry still means the same instant",
+    parseRouterExpiryComment(String(users2().find((u) => u.name === "RUN")?.comment), 60)?.getTime() ===
+      parseRouterExpiryComment(runningComment, 120)?.getTime()
+  );
+}
+
+/* --------------------- no zone change while a foreign expiry is untagged */
+{
+  const IP3 = "10.20.0.11";
+  await db().insert(routers).values({
+    id: "r3",
+    tenantId: "t1",
+    name: "Third",
+    connectionMethod: "wireguard",
+    routerIp: IP3,
+    wireguardTunnelIp: IP3,
+    routerUser: "api",
+    routerPass: "pw",
+    status: "online",
+  });
+  simulateRouterRequest(IP3, "POST", "/system/clock/set", { "time-zone-autodetect": "true", "gmt-offset": "+02:00" });
+  simulateRouterRequest(IP3, "PUT", "/ip/hotspot/user/profile", { name: "Theirs", "on-login": ':log info "mine"' });
+  const later = new Date(now + 5 * HOUR).toISOString();
+  simulateRouterRequest(IP3, "PUT", "/ip/hotspot/user", {
+    name: "MIKHMON",
+    password: "pw",
+    profile: "Theirs",
+    comment: `${later.slice(0, 10)} ${later.slice(11, 19)}`,
+  });
+
+  await runCronJob("router-health");
+  const clock = (simulateRouterRequest(IP3, "GET", "/system/clock") as { data: Record<string, string> }).data;
+  check("the zone is left alone", clock["time-zone-autodetect"] === "true", JSON.stringify(clock));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

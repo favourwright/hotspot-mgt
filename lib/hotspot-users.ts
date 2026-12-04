@@ -152,7 +152,11 @@ export function parseRouterExpiryComment(
     return parseIsoDay(slice, offsetMinutes);
   }
 
-  const text = comment.trim();
+  const split = splitOffsetTag(comment.trim());
+  const text = split.base;
+  // A comment that says which offset it was written in is read in that one,
+  // whatever the router's clock says today (EXPIRY_SCRIPTS_VERSION 2).
+  if (split.offsetMinutes !== null) offsetMinutes = split.offsetMinutes;
   if (text.length <= 10) return null;
   if (text.slice(0, 2).toLowerCase() === "vc") return null;
 
@@ -223,13 +227,33 @@ function parseIsoDay(value: string, offsetMinutes: number | null): Date | null {
  */
 export type RouterExpiryStyle = "token" | "iso" | "legacy";
 
+/**
+ * Splits the `+hh:mm` the version 2 on-login script appends
+ * (lib/router-expiry-scripts.ts) off an expiry comment.
+ */
+export function splitOffsetTag(text: string): { base: string; offsetMinutes: number | null } {
+  const match = /^(.*\d)([+-])(\d{2}):(\d{2})$/.exec(text);
+  if (!match) return { base: text, offsetMinutes: null };
+  const minutes = Number(match[3]) * 60 + Number(match[4]);
+  if (Number(match[3]) > 14 || Number(match[4]) > 59) return { base: text, offsetMinutes: null };
+  return { base: match[1], offsetMinutes: match[2] === "-" ? -minutes : minutes };
+}
+
+/** `+01:00`, as the router writes it. */
+export function formatOffsetTag(offsetMinutes: number): string {
+  const sign = offsetMinutes < 0 ? "-" : "+";
+  const abs = Math.abs(offsetMinutes);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 export function routerExpiryCommentStyle(
   comment: string | null | undefined
 ): RouterExpiryStyle | null {
   if (!comment) return null;
   if (comment.includes("expires:")) return "token";
 
-  const text = comment.trim();
+  const text = splitOffsetTag(comment.trim()).base;
   if (text.length <= 10) return null;
   if (text.slice(0, 2).toLowerCase() === "vc") return null;
 
@@ -268,13 +292,20 @@ const ROUTER_MONTH_NAMES = [
  */
 export function routerExpiryComment(
   expiresAt: Date,
-  offsetMinutes: number | null = null
+  offsetMinutes: number | null = null,
+  /**
+   * Append the offset, which only a router running the version 2 sweeper
+   * can read (`routerReadsOffsetTags`). An older sweeper hands the whole
+   * comment to `:totime`, and a tag would stop it expiring anyone.
+   */
+  tag = false
 ): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const w = wallClock(expiresAt, offsetMinutes);
   return (
     `${w.year}-${pad(w.month + 1)}-${pad(w.day)} ` +
-    `${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
+    `${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}` +
+    (tag && offsetMinutes !== null ? formatOffsetTag(offsetMinutes) : "")
   );
 }
 
@@ -330,10 +361,20 @@ function wallClock(
 export function formatRouterExpiryComment(
   expiresAt: Date,
   previous: string | null | undefined,
-  offsetMinutes: number | null = null
+  offsetMinutes: number | null = null,
+  /** As `routerExpiryComment`. A previous comment that was tagged is always tagged again. */
+  tag = false
 ): string | null {
   const style = routerExpiryCommentStyle(previous);
   if (!style) return null;
+
+  if (style !== "token") {
+    const previousTag = splitOffsetTag(previous!.trim()).offsetMinutes;
+    if (previousTag !== null) {
+      tag = true;
+      offsetMinutes ??= previousTag;
+    }
+  }
 
   const w = wallClock(expiresAt, offsetMinutes);
   const year = w.year;
@@ -352,10 +393,13 @@ export function formatRouterExpiryComment(
   }
 
   if (style === "iso") {
-    return routerExpiryComment(expiresAt, offsetMinutes);
+    return routerExpiryComment(expiresAt, offsetMinutes, tag);
   }
 
-  return `${ROUTER_MONTH_NAMES[month]}/${day}/${year} ${time}`;
+  return (
+    `${ROUTER_MONTH_NAMES[month]}/${day}/${year} ${time}` +
+    (tag && offsetMinutes !== null ? formatOffsetTag(offsetMinutes) : "")
+  );
 }
 
 function buildDate(

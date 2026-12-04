@@ -223,6 +223,8 @@ export const routers = app.table(
     clockCheckedAt: ts(),
     /** Set when the clock first read wrong and the owner was told; cleared when it recovers. */
     clockProblemSince: ts(),
+    /** EXPIRY_SCRIPTS_VERSION once router-health has upgraded this router (lib/expiry-scripts-rollout.ts). */
+    expiryScriptsVersion: integer(),
     createdAt: createdAt(),
     updatedAt: ts().notNull().defaultNow(),
   },

@@ -95,6 +95,7 @@ export const RouterSchema = z.object({
   clockSkewSeconds: z.number().int().nullable().default(null),
   clockCheckedAt: z.date().nullable().default(null),
   clockProblemSince: z.date().nullable().default(null),
+  expiryScriptsVersion: z.number().int().nullable().default(null),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

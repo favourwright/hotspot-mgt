@@ -1,4 +1,5 @@
 import { routerOffsetMinutes } from "@/lib/router-clock";
+import { routerReadsOffsetTags } from "@/lib/mikrotik";
 import { routerLogin } from "@/lib/router-credentials";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -156,7 +157,10 @@ export async function POST(request: NextRequest) {
 
     let mikrotikResult;
     // Expiry comments are the router's wall-clock time (lib/router-clock.ts).
-    const clockOffset = await routerOffsetMinutes(routerConfig);
+    const [clockOffset, offsetTag] = await Promise.all([
+      routerOffsetMinutes(routerConfig),
+      routerReadsOffsetTags(routerConfig, plan?.mikrotikProfile),
+    ]);
 
     if (verdict.mode === "patch") {
       // `found.data` is implied by the verdict; the real condition here is a
@@ -175,7 +179,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const comment = formatRouterExpiryComment(expiresAt, found.data.comment, clockOffset);
+      const comment = formatRouterExpiryComment(expiresAt, found.data.comment, clockOffset, offsetTag);
       if (!comment) {
         return NextResponse.json(
           {
@@ -243,7 +247,7 @@ export async function POST(request: NextRequest) {
         username: voucher.username,
         password: voucher.password,
         profile: plan?.mikrotikProfile || "",
-        comment: expiresAt ? routerExpiryComment(expiresAt, clockOffset) : "vc",
+        comment: expiresAt ? routerExpiryComment(expiresAt, clockOffset, offsetTag) : "vc",
         dataLimit: plan?.dataLimit,
         dataLimitBytes:
           typeof voucher.dataLimitBytes === "number"

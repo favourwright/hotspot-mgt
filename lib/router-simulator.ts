@@ -25,6 +25,8 @@ const TABLES = [
 ];
 
 const routers = new Map<string, { tables: Map<string, Row[]>; nextId: number }>();
+/** Settings made with /system/clock/set, per router address. */
+const simulatedClocks = new Map<string, Record<string, string>>();
 
 export function routerSimulated(): boolean {
   return process.env.ROUTER_MODE === "simulated" && process.env.NODE_ENV !== "production";
@@ -33,6 +35,7 @@ export function routerSimulated(): boolean {
 /** For tests: forget every simulated router. */
 export function resetSimulatedRouters(): void {
   routers.clear();
+  simulatedClocks.clear();
 }
 
 /** What a simulated router holds now, for tests and for looking at by hand. */
@@ -51,15 +54,30 @@ export function simulateRouterRequest<T>(
   const [path, query = ""] = pathWithQuery.split("?");
   console.info(`[router-sim ${ip}] ${method} ${pathWithQuery}${body ? ` ${JSON.stringify(body)}` : ""}`);
 
+  if (path === "/system/clock/set") {
+    // Pinning the zone: remembered, and the offset follows a zone it knows.
+    const clock = (simulatedClocks.get(ip) ?? {}) as Record<string, string>;
+    Object.assign(clock, body ?? {});
+    if (clock["time-zone-name"] === "Africa/Lagos") clock["gmt-offset"] = "+01:00";
+    simulatedClocks.set(ip, clock);
+    return { success: true, data: [] as T };
+  }
   if (path === "/system/clock") {
     // A Lagos router by default; ROUTER_SIM_GMT_OFFSET tries another zone.
-    const offset = process.env.ROUTER_SIM_GMT_OFFSET ?? "+01:00";
+    const clock = simulatedClocks.get(ip) ?? {};
+    const offset = clock["gmt-offset"] ?? process.env.ROUTER_SIM_GMT_OFFSET ?? "+01:00";
     const sign = offset.startsWith("-") ? -1 : 1;
     const [h, m] = offset.slice(1).split(":").map(Number);
     const wall = new Date(Date.now() + sign * ((h ?? 0) * 60 + (m ?? 0)) * 60_000).toISOString();
     return {
       success: true,
-      data: { date: wall.slice(0, 10), time: wall.slice(11, 19), "gmt-offset": offset, "time-zone-name": "simulated", "time-zone-autodetect": "false" } as T,
+      data: {
+        date: wall.slice(0, 10),
+        time: wall.slice(11, 19),
+        "gmt-offset": offset,
+        "time-zone-name": clock["time-zone-name"] ?? "simulated",
+        "time-zone-autodetect": clock["time-zone-autodetect"] ?? process.env.ROUTER_SIM_TZ_AUTODETECT ?? "false",
+      } as T,
     };
   }
   if (path === "/system/ntp/client") {

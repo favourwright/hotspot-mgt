@@ -446,11 +446,46 @@ Now (`lib/router-clock.ts`):
   such as a renewal whose router write failed, and is left for the page to
   show. `lib/expiry-enforcement.ts`.
 
-**What this does not fix:** the router still enforces in its own local time.
-A timezone change on the router moves every running plan, and the platform
-can only follow it and tell the owner. The fix for that is the router
-writing and comparing in UTC, which is a change to the on-login and sweeper
-scripts and their rollout (`docs/open-items.md`).
+## Expiry comments carry their own offset (scripts version 2)
+
+*Added 2026-12-04.* Reading the router's offset makes the platform right, but
+the router itself still enforced in its local time, so a timezone change
+still moved every running plan. Version 2 of the scripts
+(`lib/router-expiry-scripts.ts`) removes that:
+
+- The **on-login** script appends the router's offset to the expiry it
+  writes: `2026-12-05 19:21:32+01:00`. Appended only when it reads as
+  `+hh:mm`, so a router that reports it otherwise writes the old form.
+- The **sweeper** reads a tagged comment in its own offset and compares in
+  UTC. An untagged comment is read in the router's current offset, exactly
+  as before.
+- The platform reads the tag over any offset it is given, and writes one
+  only when that profile's sweeper is version 2 (`routerReadsOffsetTags`):
+  an older sweeper hands the whole comment to `:totime` and would never
+  expire a tagged user.
+
+`router-health` upgrades each router once (`lib/expiry-scripts-rollout.ts`,
+`routers.expiryScriptsVersion`): the scripts on every profile whose on-login
+is ours (any profile, at the duration already in its script, not only those a
+current plan uses); then tags every running untagged expiry on those
+profiles with the offset it is enforced at today, 200 a tick; then turns
+timezone autodetect off and sets `Africa/Lagos` and turns NTP on if it is
+off. The zone is changed only when no running expiry on a profile we do not
+manage is still untagged, since that one would move. A profile running the
+tenant's own on-login is never touched. New routers go through it on their
+first tick online.
+
+Tagging fixes each expiry at the moment it is enforced **on the day of the
+upgrade**, so a router whose zone was already wrong keeps that error for the
+plans running then. Fix the zone in Winbox before the deploy where that
+matters (gex, `docs/open-items.md`).
+
+The simulator cannot run RouterOS script. `scripts/verify-router-expiry-scripts.mts`
+proves the RouterOS half on a real router without writing to it: the offset
+as a script reads it, that both scripts compile (`:parse`), and the
+sweeper's own comparison against the platform's on tagged and untagged
+comments either side of now. Run it before the first deploy of a new
+version.
 
 ## An ended plan is ended on the router by us too
 

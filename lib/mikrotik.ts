@@ -5,9 +5,11 @@ import {
   LEGACY_EXPIRY_SCRIPT_NAME,
   isOurLegacyExpiryScheduler,
   isOurLegacyExpiryScript,
+  isCurrentProfileExpiryScript,
   profileExpirySchedulerName,
   profileExpiryScriptName,
   profileExpiryScriptSource,
+  profileLoginScriptSource,
 } from "@/lib/router-expiry-scripts";
 
 import { randomBytes } from "crypto";
@@ -67,6 +69,7 @@ export interface HotspotProfile {
   "status-autorefresh"?: string;
   "idle-timeout"?: string;
   "transparent-proxy"?: string;
+  "on-login"?: string;
 }
 
 /**
@@ -546,6 +549,7 @@ export interface RouterClockFields {
 export interface RouterNtpClientFields {
   enabled?: string;
   status?: string;
+  servers?: string;
 }
 
 /** The router's wall clock and its offset from UTC. Read only. */
@@ -898,6 +902,67 @@ export function profileSweepIntervalMinutes(
 }
 
 
+/** Rewrites one hotspot user's comment, by `.id`. */
+export async function setHotspotUserComment(
+  config: RouterConfig,
+  userId: string,
+  comment: string
+): Promise<MikrotikResult<void>> {
+  return mikrotikRequest<void>(
+    config,
+    "PATCH",
+    `/ip/hotspot/user/${encodeURIComponent(userId)}`,
+    { comment }
+  );
+}
+
+/**
+ * Turns timezone autodetect off and fixes the zone. Autodetect goes by the
+ * router's public address, which on a satellite or carrier-grade link can
+ * be in another country: gex's came back as Africa/Blantyre (lib/router-clock.ts).
+ */
+export async function pinRouterTimeZone(
+  config: RouterConfig,
+  zoneName: string
+): Promise<MikrotikResult<void>> {
+  return mikrotikRequest<void>(config, "POST", "/system/clock/set", {
+    "time-zone-autodetect": "no",
+    "time-zone-name": zoneName,
+  });
+}
+
+/** Turns the NTP client on, adding servers only if it has none. */
+export async function enableRouterNtp(
+  config: RouterConfig,
+  servers: string | null
+): Promise<MikrotikResult<void>> {
+  return mikrotikRequest<void>(config, "POST", "/system/ntp/client/set", {
+    enabled: "yes",
+    ...(servers ? { servers } : {}),
+  });
+}
+
+/**
+ * Whether expiry comments for users on this profile may carry an offset tag
+ * (`2026-12-05 19:21:32+01:00`): true only when the profile's sweeper on the
+ * router is the version 2 one, which reads them. An older sweeper passes the
+ * whole comment to `:totime` and would never expire a tagged user, so any
+ * doubt, including a failed read, is a no.
+ */
+export async function routerReadsOffsetTags(
+  config: RouterConfig,
+  profileName: string | null | undefined
+): Promise<boolean> {
+  if (!profileName) return false;
+  const found = await mikrotikRequest<Array<{ source?: string }>>(
+    config,
+    "GET",
+    `/system/script?name=${encodeURIComponent(profileExpiryScriptName(profileName))}`
+  );
+  if (!found.success || !found.data || found.data.length === 0) return false;
+  return isCurrentProfileExpiryScript(profileName, found.data[0].source);
+}
+
 /**
  * Pushes the per-profile expiry checker script to the router.
  * Script name: vc-check-{profileName}
@@ -1014,32 +1079,7 @@ export async function pushProfileLoginScript(
   const routerDuration = `${routerDurationValue}${routerDurationUnit}`;
 
   // Build the on-login script with routerDuration hardcoded
-  const scriptSource = `:local comment [/ip hotspot user get [/ip hotspot user find where name=$username] comment]
-:local ucode [:pick $comment 0 2]
-:if ($ucode = "vc" or $ucode = "up" or $comment = "") do={
-  :local date [/system clock get date]
-  :local year [:pick $date 7 11]
-  :local month [:pick $date 0 3]
-  /sys sch add name=$username disable=no start-date=$date interval="${routerDuration}"
-  :delay 5s
-  :local exp [/sys sch get [/sys sch find where name=$username] next-run]
-  :local getxp [:len $exp]
-  :if ($getxp = 15) do={
-    :local d [:pick $exp 0 6]
-    :local t [:pick $exp 7 16]
-    :local s "/"
-    :local exp ("$d$s$year $t")
-    /ip hotspot user set comment=$exp [find where name=$username]
-  }
-  :if ($getxp = 8) do={
-    /ip hotspot user set comment="$date $exp" [find where name=$username]
-  }
-  :if ($getxp > 15) do={
-    /ip hotspot user set comment=$exp [find where name=$username]
-  }
-  :delay 5s
-  /sys sch remove [find where name=$username]
-}`;
+  const scriptSource = profileLoginScriptSource(routerDuration);
 
   // Push the script to the profile
   const updateResult = await mikrotikRequest<void>(

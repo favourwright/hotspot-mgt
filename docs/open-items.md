@@ -47,21 +47,21 @@ access the code does not have.
 7. **The legal wording is a draft.** `LICENSE` and the acceptable-use clause need a
    lawyer's review before anyone relies on them.
 
-## Router expiry still runs on each router's local clock
+## Before deploying expiry scripts version 2
 
-*Added 2026-12-04.* The platform now reads every router's timezone and follows
-it (`docs/cron-jobs.md`), but the router's on-login script still writes the
-expiry in local time and its sweeper compares in local time, so a timezone
-change on a router still moves every running plan. The lasting fix is both
-scripts working in UTC (RouterOS exposes `gmt-offset` to scripts), rolled out
-through `lib/router-expiry-scripts.ts` with a one-time rewrite of existing
-comments, and setup turning `time-zone-autodetect` off. Until then:
+*Added 2026-12-04.* Built and tested against the simulator; the RouterOS half
+is unproven on real hardware until this is done (`docs/cron-jobs.md`).
 
-- gex's router (`10.20.0.3`) is on Africa/Blantyre (UTC+2) by autodetect.
-  In Winbox: System > Clock, untick Time Zone Autodetect, choose
-  Africa/Lagos. Customers' running plans get their hour back as soon as it
-  is applied.
-- After deploying, switch on `owner.router_clock` at `/superadmin/emails`.
+1. Run `scripts/verify-router-expiry-scripts.mts` against one real router
+   (read-only). Every check must pass.
+2. Fix gex's router first (`10.20.0.3`, on Africa/Blantyre UTC+2 by
+   autodetect): Winbox, System > Clock, untick Time Zone Autodetect, choose
+   Africa/Lagos. The rollout tags running expiries at the offset in force on
+   the day, so doing this first is what gives those customers their hour back.
+3. Deploy with `db:migrate` (0016, 0017), then switch on `owner.router_clock`
+   at `/superadmin/emails`.
+4. Watch `journalctl -u hotspot-mgt | grep 'expiry scripts on'` for each
+   router reaching `done`.
 
 ## Emails dropped at the provider's daily limit
 

@@ -40,6 +40,7 @@
  */
 
 import { routerOffsetMinutes } from "@/lib/router-clock";
+import { routerReadsOffsetTags } from "@/lib/mikrotik";
 import { routerLogin } from "@/lib/router-credentials";
 import { and, eq, sql } from "drizzle-orm";
 import { db, type Tx } from "@/lib/db";
@@ -762,12 +763,15 @@ async function planExtension(args: {
   // came out right (read and write were wrong by the same hour), but a
   // `reset` expiry, which is a real instant (`now + duration`), was written
   // an hour early on a Lagos router.
-  const offset = await routerOffsetMinutes(routerConfig);
+  const [offset, tag] = await Promise.all([
+    routerOffsetMinutes(routerConfig),
+    routerReadsOffsetTags(routerConfig, plan.mikrotikProfile),
+  ]);
   const runningUntil = parseRouterExpiryComment(routerUser.comment, offset);
   if (!runningUntil) return null;
 
   const expiresAt = renewalExpiry(runningUntil, now, plan, modes.expiry);
-  const comment = formatRouterExpiryComment(expiresAt, routerUser.comment, offset);
+  const comment = formatRouterExpiryComment(expiresAt, routerUser.comment, offset, tag);
   if (!comment) return null;
 
   const previousLimitBytes = parseRouterLimitBytes(
