@@ -155,10 +155,6 @@ jobs:
       - name: Check VPS dependencies
         run: npm run deps:check
 
-      # Nothing in the build catches a missing composite index.
-      - name: Check Firestore indexes
-        run: npm run check:indexes
-
       # Step 2, keep a way back. Hard links: instant and nearly free.
       - name: Snapshot the running build
         id: snapshot
@@ -232,9 +228,9 @@ jobs:
         if: always()
         run: rm -f .env.production ~/.ssh/deploy_key
 
-  # Puts back the build the last deploy replaced. Safe only while the
-  # Firestore rules from that deploy have not been deployed, and never past
-  # the router credentials encryption (docs/deploy-runbook.md, step 2).
+  # Puts back the build the last deploy replaced. Never past the router
+  # credentials encryption, nor to a build from before the move to Postgres
+  # (docs/deploy-runbook.md, step 2 and 5g).
   rollback:
     if: inputs.action == 'rollback'
     runs-on: ubuntu-latest
