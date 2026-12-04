@@ -55,10 +55,8 @@ is unproven on real hardware until this is done (`docs/cron-jobs.md`).
 1. ~~Run `scripts/verify-router-expiry-scripts.mts` against one real router.~~
    Done 2026-12-04 on gex (RouterOS 7.25.2), all checks pass; it found
    `gmt-offset` is seconds inside a script, fixed before shipping.
-2. Fix gex's router first (`10.20.0.3`, on Africa/Blantyre UTC+2 by
-   autodetect): Winbox, System > Clock, untick Time Zone Autodetect, choose
-   Africa/Lagos. The rollout tags running expiries at the offset in force on
-   the day, so doing this first is what gives those customers their hour back.
+2. ~~Fix gex's router by hand.~~ Not needed: the rollout repairs a zone
+   autodetect chose, in the customer's favour (`docs/cron-jobs.md`).
 3. Deploy with `db:migrate` (0016, 0017, 0018), then switch on
    `owner.router_clock` and `platform.router_attention` at `/superadmin/emails`.
 4. Watch `/superadmin/routers` (or `journalctl -u hotspot-mgt | grep 'expiry scripts on'`)

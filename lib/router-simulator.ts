@@ -57,8 +57,11 @@ export function simulateRouterRequest<T>(
   if (path === "/system/clock/set") {
     // Pinning the zone: remembered, and the offset follows a zone it knows.
     const clock = (simulatedClocks.get(ip) ?? {}) as Record<string, string>;
-    Object.assign(clock, body ?? {});
+    const { date, time, ...rest } = (body ?? {}) as Record<string, string>;
+    Object.assign(clock, rest);
     if (clock["time-zone-name"] === "Africa/Lagos") clock["gmt-offset"] = "+01:00";
+    // Setting the date and time puts a clock that was out back to true.
+    if (date && time) clock["skew-seconds"] = "0";
     simulatedClocks.set(ip, clock);
     return { success: true, data: [] as T };
   }
@@ -68,7 +71,8 @@ export function simulateRouterRequest<T>(
     const offset = clock["gmt-offset"] ?? process.env.ROUTER_SIM_GMT_OFFSET ?? "+01:00";
     const sign = offset.startsWith("-") ? -1 : 1;
     const [h, m] = offset.slice(1).split(":").map(Number);
-    const wall = new Date(Date.now() + sign * ((h ?? 0) * 60 + (m ?? 0)) * 60_000).toISOString();
+    const skew = Number(clock["skew-seconds"] ?? 0) * 1000;
+    const wall = new Date(Date.now() + skew + sign * ((h ?? 0) * 60 + (m ?? 0)) * 60_000).toISOString();
     return {
       success: true,
       data: {

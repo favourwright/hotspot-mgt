@@ -1025,9 +1025,9 @@ const DEFS: Def[] = [
   {
     key: "owner.router_clock",
     subject: "Your router's clock needs fixing",
-    preheader: "Customers' plans are ending at the wrong time.",
+    preheader: "We couldn't correct it automatically.",
     heading: "Your router's clock is wrong",
-    lead: `The router ${EM("router_name")} at ${EM("business_name")} keeps every customer&rsquo;s plan end time on its own clock. {{clock_problem}}`,
+    lead: `The router ${EM("router_name")} at ${EM("business_name")} keeps every customer&rsquo;s plan end time on its own clock. {{clock_problem}} We tried to correct it automatically and couldn&rsquo;t.`,
     blocks: [
       { kind: "callout", tone: "alert", text: "{{clock_effect}}" },
       {

@@ -10,16 +10,17 @@
  * 1. **The scripts**, on every profile whose `on-login` this app installed,
  *    at the duration already in that script. A profile running the tenant's
  *    own script is left alone, the same rule as the legacy checker cleanup.
- * 2. **Tag the running expiries** with the router's current offset. Until
- *    then they are read in whatever the offset is at sweep time, which is
- *    the old behaviour; tagging fixes each one to the moment it is enforced
- *    at today, so nothing moves on the day of the upgrade and nothing moves
- *    after it either. Bounded per tick.
+ * 2. **Tag the running expiries.** Until then they are read in whatever
+ *    the offset is at sweep time. Tagging fixes each one for good: at the
+ *    router's offset, or, when autodetect chose the zone, at whichever of
+ *    it and the platform's zone gives the customer longer (`tagOffsetFor`),
+ *    which is what repairs a router like gex's with nobody touching it.
+ *    Bounded per tick.
  * 3. **Pin the clock**: turn timezone autodetect off (it goes by the public
  *    address, which on Starlink can be another country) and set the
- *    platform's zone, and turn NTP on if it is off. Only after 2, and only
- *    when no running expiry on a profile we do not manage is still untagged,
- *    so the zone change cannot move anybody's expiry.
+ *    platform's zone, and turn NTP on if it is off. Only after 2, and not
+ *    when it would bring forward an untagged expiry on a profile we do not
+ *    manage, since that would take paid time away.
  *
  * `routers.expiryScriptsVersion` is set only when all three are done, so a
  * router that refuses any step is simply tried again next tick. New routers
@@ -52,7 +53,7 @@ import {
   splitOffsetTag,
 } from "@/lib/hotspot-users";
 import { isClamped } from "@/lib/expiry-enforcement";
-import type { RouterClock } from "@/lib/router-clock";
+import { zoneOffsetMinutes, type RouterClock } from "@/lib/router-clock";
 import { DISPLAY_TIME_ZONE } from "@/lib/utils";
 
 /** Most comments tagged per router per tick. */
@@ -83,6 +84,20 @@ export function commentsToTag(
     out.push({ id: u[".id"], name: u.name, comment: comment + tag });
   }
   return out;
+}
+
+/**
+ * The offset to tag untagged running expiries with. The router's own, unless
+ * its zone came from autodetect and differs from the platform's: then the
+ * smaller of the two, which reads every wall-clock comment as the later
+ * instant. Pure, for tests.
+ */
+export function tagOffsetFor(
+  clock: Pick<RouterClock, "offsetMinutes" | "zoneAutodetect">,
+  platformOffset: number | null
+): number {
+  if (clock.zoneAutodetect !== true || platformOffset === null) return clock.offsetMinutes;
+  return Math.min(clock.offsetMinutes, platformOffset);
 }
 
 export interface RolloutResult {
@@ -152,8 +167,15 @@ export async function upgradeRouterExpiry(
   }
   if (result.errors.length > 0) return result;
 
-  // 2. Tag what is running, against the offset it is enforced at today.
-  const pending = commentsToTag(users, ours, clock.offsetMinutes, new Date());
+  // 2. Tag what is running. Normally at the offset it is enforced at today.
+  //    But a zone autodetect chose may be wrong (gex: Africa/Blantyre over
+  //    Starlink), and then nobody can tell which comments were written
+  //    before it changed. So each is tagged with whichever of the router's
+  //    zone and the platform's gives the customer longer: anyone the wrong
+  //    zone cut short gets their time back, and nobody loses any.
+  const platformOffset = zoneOffsetMinutes(DISPLAY_TIME_ZONE);
+  const tagOffset = tagOffsetFor(clock, platformOffset);
+  const pending = commentsToTag(users, ours, tagOffset, new Date());
   for (const item of pending.slice(0, TAGS_PER_TICK)) {
     const written = await setHotspotUserComment(config, item.id, item.comment);
     if (written.success) result.commentsTagged++;
@@ -163,16 +185,20 @@ export async function upgradeRouterExpiry(
 
   // 3. The clock. Correctness no longer depends on it; readable times in
   //    Winbox, and a clock that keeps right, still do.
-  // Not while any running expiry is still untagged on a profile we do not
-  // manage: changing the zone would move it. That router keeps its zone and
-  // the owner hears about any change from router-health.
+  //    Untagged expiries on profiles we do not manage move with the zone.
+  //    Moving them later is the same fix as above; moving them earlier would
+  //    take paid time away, so then the zone is left as it is.
   const untaggedElsewhere = commentsToTag(
     users.filter((u) => !ours.has(u.profile)),
     new Set(users.map((u) => u.profile)),
     clock.offsetMinutes,
     new Date()
   ).length;
-  if (clock.zoneAutodetect === true && untaggedElsewhere === 0) {
+  if (
+    clock.zoneAutodetect === true &&
+    platformOffset !== null &&
+    !(untaggedElsewhere > 0 && platformOffset > clock.offsetMinutes)
+  ) {
     const pinned = await pinRouterTimeZone(config, DISPLAY_TIME_ZONE);
     if (!pinned.success) {
       result.errors.push(`timezone: ${pinned.error}`);

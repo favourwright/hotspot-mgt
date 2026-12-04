@@ -931,6 +931,14 @@ export async function pinRouterTimeZone(
   });
 }
 
+/** Sets the router's date and time, in its own local time. */
+export async function setRouterClock(
+  config: RouterConfig,
+  fields: { date: string; time: string }
+): Promise<MikrotikResult<void>> {
+  return mikrotikRequest<void>(config, "POST", "/system/clock/set", fields);
+}
+
 /** Turns the NTP client on, adding servers only if it has none. */
 export async function enableRouterNtp(
   config: RouterConfig,

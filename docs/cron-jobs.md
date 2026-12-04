@@ -475,10 +475,20 @@ manage is still untagged, since that one would move. A profile running the
 tenant's own on-login is never touched. New routers go through it on their
 first tick online.
 
-Tagging fixes each expiry at the moment it is enforced **on the day of the
-upgrade**, so a router whose zone was already wrong keeps that error for the
-plans running then. Fix the zone in Winbox before the deploy where that
-matters (gex, `docs/open-items.md`).
+**Nobody is asked to touch a router.** When autodetect chose the zone, it may
+be wrong (gex: Africa/Blantyre over Starlink), and nobody can tell which
+running expiries were written before it changed. So each is tagged with
+whichever of the router's zone and the platform's gives the customer longer
+(`tagOffsetFor`): anyone the wrong zone cut short gets their time back, and
+nobody loses any. The zone is then pinned. Expiries on profiles we do not
+manage cannot be tagged, so the pin is skipped only if it would bring one of
+those forward.
+
+After the upgrade, `router-health` keeps the clock right on its own
+(`maintainRouterClock` in `lib/cron-jobs.ts`): a clock more than 5 minutes
+out has NTP turned on and is set from ours; autodetect switched back on (a
+reset) is switched off again. `owner.router_clock` goes only when that
+fails, or when the zone changes on a router not yet upgraded.
 
 The simulator cannot run RouterOS script. `scripts/verify-router-expiry-scripts.mts`
 proves the RouterOS half on a real router without writing to it: the offset

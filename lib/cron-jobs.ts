@@ -42,9 +42,14 @@ import {
 import { byteOrder } from "@/lib/db-rows";
 import {
   deleteHotspotUser,
+  enableRouterNtp,
+  getRouterNtpClient,
   listHotspotUsers,
+  pinRouterTimeZone,
+  setRouterClock,
   testRouterConnection,
   HotspotUser,
+  type RouterConfig,
 } from "@/lib/mikrotik";
 import { getRouterForLocation } from "@/lib/router-config";
 import { parseRouterExpiryComment } from "@/lib/hotspot-users";
@@ -78,8 +83,14 @@ import {
   startOfTodayInDisplayZone,
 } from "@/lib/utils";
 import { planEntriesFor, readActiveVouchers, type ActiveVoucher } from "@/lib/plan-map";
-import { clockIsWrong, readRouterClock, type RouterClock } from "@/lib/router-clock";
-import { upgradeRouterExpiry } from "@/lib/expiry-scripts-rollout";
+import {
+  clockIsWrong,
+  readRouterClock,
+  routerClockFields,
+  zoneOffsetMinutes,
+  type RouterClock,
+} from "@/lib/router-clock";
+import { commentsToTag, DEFAULT_NTP_SERVERS, upgradeRouterExpiry } from "@/lib/expiry-scripts-rollout";
 import { attentionTransition, countRouterAttention, storeRouterAttention } from "@/lib/router-attention";
 import { EXPIRY_SCRIPTS_VERSION } from "@/lib/router-expiry-scripts";
 import {
@@ -414,15 +425,15 @@ async function syncRouterUsers(
   // Every expiry comment is the router's wall-clock time, so its offset is
   // read before any of them is (lib/router-clock.ts). Recorded, and the
   // owner told once if the clock itself is wrong.
-  const clock = await readRouterClock(config);
-  const clockOffset = clock?.offsetMinutes ?? router.clockOffsetMinutes ?? null;
-  const parseExpiry = (comment: string | undefined) =>
-    parseRouterExpiryComment(comment, clockOffset);
+  let clock = await readRouterClock(config);
   try {
-    await recordRouterClock(tenantId, router, clock);
+    clock = await maintainRouterClock(tenantId, router, config, users.data, clock);
   } catch (error) {
     console.error(`[router-health] clock on ${routerId}:`, error);
   }
+  const clockOffset = clock?.offsetMinutes ?? router.clockOffsetMinutes ?? null;
+  const parseExpiry = (comment: string | undefined) =>
+    parseRouterExpiryComment(comment, clockOffset);
 
   // Generated codes first, so a code first used since the last tick already
   // has its voucher document when the plan map below is built from them.
@@ -561,22 +572,68 @@ async function syncRouterUsers(
 }
 
 /**
- * Stores this tick's clock reading and acts on the transitions: the clock
- * going wrong (stamp and email once), coming right (clear), and the
- * timezone changing under running plans (email once, since every expiry
- * written before the change is now enforced at a different moment).
+ * Keeps a router's clock right without anyone touching the router, then
+ * stores the reading. Returns the clock as it stands after any fix, which is
+ * what this tick's expiry reads must use.
+ *
+ * - **Wrong time** (more than 5 minutes out): NTP turned on and the clock
+ *   set from ours, then read again. The owner is emailed only if it is
+ *   still wrong after that, once per stretch (`clockProblemSince`).
+ * - **Autodetect back on** after the router was upgraded (a reset, say):
+ *   turned off again and the platform's zone set. Upgraded routers tag
+ *   their expiries, so this moves nothing of ours; it is skipped only if it
+ *   would bring forward an untagged expiry the tenant's own scripts wrote.
+ * - **Zone changed** on a router not yet upgraded: emailed, because there it
+ *   still moves running plans. On an upgraded router it moves nothing and
+ *   is not mentioned.
+ *
  * A failed read changes nothing; an unreachable clock is not a wrong one.
  */
-async function recordRouterClock(
+async function maintainRouterClock(
   tenantId: string,
-  router: { id: string; name: string; clockOffsetMinutes: number | null; clockProblemSince: Date | null },
-  clock: RouterClock | null
-): Promise<void> {
-  if (!clock) return;
+  router: {
+    id: string;
+    name: string;
+    clockOffsetMinutes: number | null;
+    clockProblemSince: Date | null;
+    expiryScriptsVersion: number | null;
+  },
+  config: RouterConfig,
+  users: HotspotUser[],
+  initial: RouterClock | null
+): Promise<RouterClock | null> {
+  if (!initial) return null;
+  let clock = initial;
+  const upgraded = (router.expiryScriptsVersion ?? 0) >= EXPIRY_SCRIPTS_VERSION;
+
+  if (clockIsWrong(clock)) {
+    const ntp = await getRouterNtpClient(config);
+    const servers = ntp.success && ntp.data && !Array.isArray(ntp.data) ? ntp.data.servers : null;
+    await enableRouterNtp(config, servers ? null : DEFAULT_NTP_SERVERS);
+    const set = await setRouterClock(
+      config,
+      routerClockFields(new Date(), clock.offsetMinutes, clock.isoDates)
+    );
+    if (set.success) {
+      console.info(`[router-health] router ${router.id} clock was ${clock.skewSeconds}s out; set from ours`);
+    }
+    clock = (await readRouterClock(config)) ?? clock;
+  }
+
+  let pinned = false;
+  if (upgraded && clock.zoneAutodetect === true) {
+    const platformOffset = zoneOffsetMinutes(DISPLAY_TIME_ZONE);
+    const untagged = commentsToTag(users, new Set(users.map((u) => u.profile)), clock.offsetMinutes, new Date()).length;
+    if (platformOffset !== null && !(untagged > 0 && platformOffset > clock.offsetMinutes)) {
+      pinned = (await pinRouterTimeZone(config, DISPLAY_TIME_ZONE)).success;
+      if (pinned) clock = (await readRouterClock(config)) ?? clock;
+    }
+  }
 
   const wrong = clockIsWrong(clock);
   const wentWrong = wrong && !router.clockProblemSince;
   const zoneChanged =
+    !upgraded &&
     router.clockOffsetMinutes !== null &&
     router.clockOffsetMinutes !== clock.offsetMinutes;
 
@@ -601,6 +658,7 @@ async function recordRouterClock(
       previousOffsetMinutes: zoneChanged ? router.clockOffsetMinutes : null,
     });
   }
+  return clock;
 }
 
 /** See `expiryCorrections` in lib/expiry-enforcement.ts. */

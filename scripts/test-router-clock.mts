@@ -29,7 +29,8 @@ import {
   profileExpiryScriptSource,
   profileLoginScriptSource,
 } from "../lib/router-expiry-scripts";
-import { commentsToTag, loginScriptDuration } from "../lib/expiry-scripts-rollout";
+import { commentsToTag, loginScriptDuration, tagOffsetFor } from "../lib/expiry-scripts-rollout";
+import { routerClockFields, zoneOffsetMinutes } from "../lib/router-clock";
 import { attentionTransition } from "../lib/router-attention";
 import {
   expiryCorrections,
@@ -373,6 +374,26 @@ check(
   "tag only running, untagged dates on our profiles",
   tagged.map((t) => `${t.name}=${t.comment}`).join(" "),
   "RUNNING=2026-12-04 21:24:59+01:00 LEGACY=dec/05/2026 10:00:00+01:00"
+);
+
+console.log("\nRepairing a zone autodetect chose\n");
+
+check("Lagos is UTC+1", zoneOffsetMinutes("Africa/Lagos"), 60);
+check("Kolkata is UTC+5:30", zoneOffsetMinutes("Asia/Kolkata"), 330);
+check("UTC is 0", zoneOffsetMinutes("UTC"), 0);
+check("an unknown zone is null", zoneOffsetMinutes("Mars/Olympus"), null);
+check("autodetect east of us: tag at ours, the later reading", tagOffsetFor({ offsetMinutes: 120, zoneAutodetect: true }, 60), 60);
+check("autodetect west of us: keep the router's, the later reading", tagOffsetFor({ offsetMinutes: 0, zoneAutodetect: true }, 60), 0);
+check("a zone someone set by hand is the router's", tagOffsetFor({ offsetMinutes: 120, zoneAutodetect: false }, 60), 120);
+check(
+  "the clock written the way RouterOS 7.10+ reads it",
+  JSON.stringify(routerClockFields(new Date("2026-12-04T23:30:05.000Z"), 60, true)),
+  '{"date":"2026-12-05","time":"00:30:05"}'
+);
+check(
+  "and the older way",
+  JSON.stringify(routerClockFields(new Date("2026-12-04T23:30:05.000Z"), 60, false)),
+  '{"date":"dec/05/2026","time":"00:30:05"}'
 );
 
 console.log("\nTelling the platform about a router stuck above zero\n");

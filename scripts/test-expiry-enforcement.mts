@@ -209,9 +209,12 @@ const read = async (id: string) => (await db().select().from(vouchers).where(eq(
   check("and the new sweeper", isCurrentProfileExpiryScript("Daily", String(sweeper?.source)));
   const theirs = simulatedRouterTable(IP2, "/ip/hotspot/user/profile").find((p) => p.name === "Theirs");
   check("a tenant's own on-login is left alone", theirs?.["on-login"] === ':log info "mine"');
+  // Autodetect chose +2 and the platform is on +1: nobody can tell which
+  // zone this was written in, so it is read the way that gives the customer
+  // longer. On gex that is the hour the restart took away, given back.
   check(
-    "the running expiry is tagged at the offset it is enforced at",
-    users2().find((u) => u.name === "RUN")?.comment === `${runningComment}+02:00`,
+    "the running expiry is tagged in the customer's favour",
+    users2().find((u) => u.name === "RUN")?.comment === `${runningComment}+01:00`,
     String(users2().find((u) => u.name === "RUN")?.comment)
   );
   check("an unstarted one is not", users2().find((u) => u.name === "NEW")?.comment === "vc");
@@ -223,10 +226,46 @@ const read = async (id: string) => (await db().select().from(vouchers).where(eq(
   check("on the platform's zone", clock["time-zone-name"] === "Africa/Lagos");
   check("the zone we set is not reported as a change", row.clockOffsetMinutes === null, String(row.clockOffsetMinutes));
   check(
-    "and the tagged expiry still means the same instant",
-    parseRouterExpiryComment(String(users2().find((u) => u.name === "RUN")?.comment), 60)?.getTime() ===
-      parseRouterExpiryComment(runningComment, 120)?.getTime()
+    "which is an hour later than the wrong zone would have ended it",
+    (parseRouterExpiryComment(String(users2().find((u) => u.name === "RUN")?.comment), 60)?.getTime() ?? 0) -
+      (parseRouterExpiryComment(runningComment, 120)?.getTime() ?? 0) ===
+      HOUR
   );
+
+  // A reset turns autodetect back on: put right again on the next tick, and
+  // the owner is not told, because nothing tagged moves.
+  simulateRouterRequest(IP2, "POST", "/system/clock/set", {
+    "time-zone-autodetect": "true",
+    "time-zone-name": "Africa/Blantyre",
+    "gmt-offset": "+02:00",
+  });
+  await runCronJob("router-health");
+  const again = (simulateRouterRequest(IP2, "GET", "/system/clock") as { data: Record<string, string> }).data;
+  check("autodetect switched back on is switched off again", again["time-zone-autodetect"] === "no", JSON.stringify(again));
+  const [after] = await db().select().from(routers).where(eq(routers.id, "r2"));
+  check("and recorded on the platform's offset", after.clockOffsetMinutes === 60, String(after.clockOffsetMinutes));
+}
+
+/* ------------------------------------------- a wrong clock is corrected */
+{
+  const IP5 = "10.20.0.13";
+  await db().insert(routers).values({
+    id: "r5",
+    tenantId: "t1",
+    name: "Drifted",
+    connectionMethod: "wireguard",
+    routerIp: IP5,
+    wireguardTunnelIp: IP5,
+    routerUser: "api",
+    routerPass: "pw",
+    status: "online",
+  });
+  // Three hours fast, as after a power cut with a flat clock battery.
+  simulateRouterRequest(IP5, "POST", "/system/clock/set", { "gmt-offset": "+01:00", "skew-seconds": "10800" });
+  await runCronJob("router-health");
+  const [row] = await db().select().from(routers).where(eq(routers.id, "r5"));
+  check("a clock three hours out is set right", Math.abs(row.clockSkewSeconds ?? 999) <= 2, String(row.clockSkewSeconds));
+  check("so there is no problem to tell anyone about", row.clockProblemSince === null);
 }
 
 /* --------------------- no zone change while a foreign expiry is untagged */
@@ -255,6 +294,40 @@ const read = async (id: string) => (await db().select().from(vouchers).where(eq(
 
   await runCronJob("router-health");
   const clock = (simulateRouterRequest(IP3, "GET", "/system/clock") as { data: Record<string, string> }).data;
+  check(
+    "a tenant's own expiry is moved later by pinning, so the zone is pinned",
+    clock["time-zone-autodetect"] === "no",
+    JSON.stringify(clock)
+  );
+}
+
+/* ---------- but not when pinning would bring a tenant's own expiry forward */
+{
+  const IP4 = "10.20.0.12";
+  await db().insert(routers).values({
+    id: "r4",
+    tenantId: "t1",
+    name: "Fourth",
+    connectionMethod: "wireguard",
+    routerIp: IP4,
+    wireguardTunnelIp: IP4,
+    routerUser: "api",
+    routerPass: "pw",
+    status: "online",
+  });
+  // Autodetect chose UTC, west of the platform's zone.
+  simulateRouterRequest(IP4, "POST", "/system/clock/set", { "time-zone-autodetect": "true", "gmt-offset": "+00:00" });
+  simulateRouterRequest(IP4, "PUT", "/ip/hotspot/user/profile", { name: "Theirs", "on-login": ':log info "mine"' });
+  const later = new Date(now + 5 * HOUR).toISOString();
+  simulateRouterRequest(IP4, "PUT", "/ip/hotspot/user", {
+    name: "MIKHMON",
+    password: "pw",
+    profile: "Theirs",
+    comment: `${later.slice(0, 10)} ${later.slice(11, 19)}`,
+  });
+
+  await runCronJob("router-health");
+  const clock = (simulateRouterRequest(IP4, "GET", "/system/clock") as { data: Record<string, string> }).data;
   check("the zone is left alone", clock["time-zone-autodetect"] === "true", JSON.stringify(clock));
 }
 

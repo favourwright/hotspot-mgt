@@ -47,6 +47,8 @@ export interface RouterClock {
   zoneAutodetect: boolean | null;
   /** Null when the NTP client could not be read. */
   ntpSynced: boolean | null;
+  /** `2026-12-04` (RouterOS 7.10+) rather than `dec/04/2026`. */
+  isoDates: boolean;
   readAt: Date;
 }
 
@@ -139,8 +141,43 @@ export function clockFromFields(
     ntpSynced: ntp
       ? ntp.enabled === "true" && (ntp.status ?? "").startsWith("synchronized")
       : null,
+    isoDates: /^\d{4}-/.test((fields.date ?? "").trim()),
     readAt: ourNow,
   };
+}
+
+/**
+ * A timezone's UTC offset at a moment, in minutes: 60 for Africa/Lagos.
+ * Null for a zone this runtime does not know.
+ */
+export function zoneOffsetMinutes(zone: string, at: Date = new Date()): number | null {
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+      .formatToParts(at)
+      .find((p) => p.type === "timeZoneName")?.value;
+    if (!name) return null;
+    if (name === "GMT") return 0;
+    return parseGmtOffset(name.replace(/^GMT/, ""));
+  } catch {
+    return null;
+  }
+}
+
+const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** `now` as the router's own date and time fields, for /system/clock/set. */
+export function routerClockFields(
+  now: Date,
+  offsetMinutes: number,
+  isoDates: boolean
+): { date: string; time: string } {
+  const wall = new Date(now.getTime() + offsetMinutes * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const date = isoDates
+    ? `${wall.getUTCFullYear()}-${pad(wall.getUTCMonth() + 1)}-${pad(wall.getUTCDate())}`
+    : `${MONTH_NAMES[wall.getUTCMonth()]}/${pad(wall.getUTCDate())}/${wall.getUTCFullYear()}`;
+  const time = `${pad(wall.getUTCHours())}:${pad(wall.getUTCMinutes())}:${pad(wall.getUTCSeconds())}`;
+  return { date, time };
 }
 
 /** True when this router's expiries cannot be trusted at all. */

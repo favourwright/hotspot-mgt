@@ -137,6 +137,22 @@ for (const [name, src] of [
   check(name, out.trim() === "ok", JSON.stringify(out.trim()));
 }
 
+// 2b. The settings the platform writes to repair a router compile here too:
+// `:parse` checks every argument name without running anything. REST takes
+// the same names (lib/mikrotik.ts: pinRouterTimeZone, setRouterClock,
+// enableRouterNtp, setHotspotUserComment).
+const { routerClockFields } = await import("../lib/router-clock");
+const fields = routerClockFields(new Date(), clock.offsetMinutes, clock.isoDates);
+for (const [name, command] of [
+  ["timezone pin compiles", "/system clock set time-zone-autodetect=no time-zone-name=Africa/Lagos"],
+  ["clock correction compiles", `/system clock set date=${fields.date} time=${fields.time}`],
+  ["NTP enable compiles", "/system ntp client set enabled=yes servers=time.google.com,pool.ntp.org"],
+  ["comment tag compiles", '/ip hotspot user set comment="2026-12-05 19:21:32+01:00" [find where name="no-such-user"]'],
+] as const) {
+  const out = await run(`:do { :local f [:parse ${lit(command)}]; :put "ok" } on-error={ :put "error" }`);
+  check(name, out.trim() === "ok", JSON.stringify(out.trim()));
+}
+
 // 3. The sweeper's verdict, from its own source, on comments either side of now.
 const sweeper = profileExpiryScriptSource("Daily");
 const header = sweeper.slice(0, sweeper.indexOf(":foreach"));
