@@ -4,11 +4,13 @@ import { OverflowClient } from "@/components/superadmin/overflow-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function SuperAdminOverflowPage() {
+/** `?month=YYYY-MM`, one of the last twelve, picks the tally shown; the rest is live. */
+export default async function SuperAdminOverflowPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ month?: string }>;
+}) {
   await requireSuperAdmin();
-  return (
-    <div className="space-y-6">
-      <OverflowClient initial={await listOverflowTenants()} />
-    </div>
-  );
+  const { month } = await searchParams;
+  return <OverflowClient data={await listOverflowTenants(month)} />;
 }

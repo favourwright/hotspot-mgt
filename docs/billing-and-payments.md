@@ -791,7 +791,10 @@ when they were told (a plan edit does not reach them), their choice at the limit
   tells the owner it has started and how to keep the hard cap. Once only: the
   transaction re-reads the terms, so two buyers at once start it once. Any failure
   refuses the customer as before, so a failed start never charges. Nothing is sent by
-  hand; `/superadmin/overflow` is a read-only view.
+  hand; `/superadmin/overflow` is a read-only view: the agreement, where each tenant
+  stands against their limit now ("Charging" only when both live and past it), any
+  month's tally from the last twelve (`?month=`), and the terms history from
+  `billingTermsLog`.
 - **Signing up** while overflow is offered (`live` or `suspended`) on a plan that has an
   overflow fee: the plan card says so (`overflowCardLine`, on the pricing page, at signup
   and in the change-plan dialog), the confirm step says it again, and create-tenant writes
