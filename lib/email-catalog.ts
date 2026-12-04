@@ -710,6 +710,16 @@ export const EMAIL_CATALOG = [
     ],
   },
   {
+    key: "platform.router_attention",
+    name: "Router needing attention for an hour",
+    audience: "platform",
+    description:
+      "A router's /admin/users has shown rows needing attention for over an hour. On 2026-12-04 the platform learned of gex's false ones from a tenant's screenshot; this is so it hears first. Sent once per stretch above zero; back to zero arms it again.",
+    trigger: "Cron job router-health, an hour after a router's attention count first goes above zero (lib/router-attention.ts)",
+    status: "wired",
+    variables: ["business_name", "router_name", "attention_count", "attention_list", "attention_since", "users_url"],
+  },
+  {
     key: "platform.daily_digest",
     name: "Platform daily digest",
     audience: "platform",

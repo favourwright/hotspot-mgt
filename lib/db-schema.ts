@@ -225,6 +225,10 @@ export const routers = app.table(
     clockProblemSince: ts(),
     /** EXPIRY_SCRIPTS_VERSION once router-health has upgraded this router (lib/expiry-scripts-rollout.ts). */
     expiryScriptsVersion: integer(),
+    /** Rows of /admin/users needing attention at the last tick (lib/router-attention.ts). */
+    attentionCount: integer(),
+    attentionSince: ts(),
+    attentionAlertedAt: ts(),
     createdAt: createdAt(),
     updatedAt: ts().notNull().defaultNow(),
   },

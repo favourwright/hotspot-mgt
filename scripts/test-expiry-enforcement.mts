@@ -159,6 +159,16 @@ const read = async (id: string) => (await db().select().from(vouchers).where(eq(
 
   const again = await runCronJob("router-health");
   check("a second tick corrects nothing", again.summary.expiryCorrected === 0, JSON.stringify(again.summary));
+
+  // An active voucher whose login the router has ended while ours says it
+  // has hours left: a real disagreement, so it counts.
+  await voucher({ username: "CUTSHORT", expiresAt: at(3 * HOUR) });
+  onRouter("CUTSHORT", { comment: "2026-01-01 00:00:00", "limit-uptime": "1s" });
+  await runCronJob("router-health");
+  const [counted] = await db().select().from(routers).where(eq(routers.id, "r1"));
+  check("the attention count is stored", counted.attentionCount === 1, String(counted.attentionCount));
+  check("with when it started", counted.attentionSince !== null);
+  check("and no alert yet", counted.attentionAlertedAt === null);
 }
 
 /* ------------------------------------------ rollout of the v2 scripts */

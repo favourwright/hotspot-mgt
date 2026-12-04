@@ -96,6 +96,9 @@ export const RouterSchema = z.object({
   clockCheckedAt: z.date().nullable().default(null),
   clockProblemSince: z.date().nullable().default(null),
   expiryScriptsVersion: z.number().int().nullable().default(null),
+  attentionCount: z.number().int().nullable().default(null),
+  attentionSince: z.date().nullable().default(null),
+  attentionAlertedAt: z.date().nullable().default(null),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

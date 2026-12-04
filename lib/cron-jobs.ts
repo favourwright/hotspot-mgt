@@ -68,6 +68,7 @@ import {
   notifyAddonRenewalDue,
   notifyRouterOffline,
   notifyRouterClock,
+  notifyPlatformRouterAttention,
   notifyLoginsMissing,
   notifyVoucherExpiring,
 } from "@/lib/notifications";
@@ -79,6 +80,7 @@ import {
 import { planEntriesFor, readActiveVouchers, type ActiveVoucher } from "@/lib/plan-map";
 import { clockIsWrong, readRouterClock, type RouterClock } from "@/lib/router-clock";
 import { upgradeRouterExpiry } from "@/lib/expiry-scripts-rollout";
+import { attentionTransition, countRouterAttention, storeRouterAttention } from "@/lib/router-attention";
 import { EXPIRY_SCRIPTS_VERSION } from "@/lib/router-expiry-scripts";
 import {
   endExpiredSessions,
@@ -314,6 +316,8 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
             clockOffsetMinutes: router.clockOffsetMinutes,
             clockProblemSince: router.clockProblemSince,
             expiryScriptsVersion: router.expiryScriptsVersion,
+            attentionSince: router.attentionSince,
+            attentionAlertedAt: router.attentionAlertedAt,
           },
           config,
           brandFor
@@ -388,6 +392,8 @@ async function syncRouterUsers(
     clockOffsetMinutes: number | null;
     clockProblemSince: Date | null;
     expiryScriptsVersion: number | null;
+    attentionSince: Date | null;
+    attentionAlertedAt: Date | null;
   },
   config: { ip: string; username: string; password: string },
   brandFor: () => Promise<PortalBrand>
@@ -502,6 +508,33 @@ async function syncRouterUsers(
     } catch (error) {
       console.error(`[router-health] missing logins on ${routerId}:`, error);
     }
+  }
+
+  // The page's "needs attention" count, so a router stuck above zero reaches
+  // the platform before a tenant's screenshot does (lib/router-attention.ts).
+  try {
+    const now = new Date();
+    const attention = await countRouterAttention(
+      tenantId,
+      locations.map((l) => l.id),
+      users.data,
+      { offsetMinutes: clockOffset, wrong: clockIsWrong(clock) },
+      now
+    );
+    const next = attentionTransition(router, attention.count, now);
+    await storeRouterAttention(tenantId, routerId, attention.count, next);
+    if (next.alert && next.attentionSince) {
+      await notifyPlatformRouterAttention({
+        tenantId,
+        routerName: router.name,
+        locationId: locations[0]?.id ?? null,
+        count: attention.count,
+        samples: attention.samples,
+        since: next.attentionSince,
+      });
+    }
+  } catch (error) {
+    console.error(`[router-health] attention count on ${routerId}:`, error);
   }
 
   // Once per router: the timezone-proof expiry scripts, the running
@@ -1511,6 +1544,28 @@ async function platformAttention(): Promise<[string, string][]> {
 
   const n = await countWhere(tenants, "suspended");
   if (n > 0) out.push([`Tenant${n === 1 ? "" : "s"} suspended`, String(n)]);
+
+  // Routers: clock wrong, rows needing attention for over an hour, and
+  // routers online but not yet on the current expiry scripts (a rollout
+  // that keeps failing is otherwise silent). docs/cron-jobs.md.
+  const [routerTally] = await db()
+    .select({
+      clockWrong: sql<number>`count(*) filter (where ${routersTable.clockProblemSince} is not null)`.mapWith(Number),
+      attention: sql<number>`count(*) filter (where ${routersTable.attentionSince} < now() - interval '1 hour')`.mapWith(Number),
+      notUpgraded: sql<number>`count(*) filter (where ${routersTable.status} = 'online' and coalesce(${routersTable.expiryScriptsVersion}, 0) < ${EXPIRY_SCRIPTS_VERSION})`.mapWith(Number),
+    })
+    .from(routersTable)
+    .where(eq(routersTable.active, true));
+  const plural = (k: number) => (k === 1 ? "" : "s");
+  if (routerTally.clockWrong > 0) {
+    out.push([`Router${plural(routerTally.clockWrong)} with a wrong clock`, String(routerTally.clockWrong)]);
+  }
+  if (routerTally.attention > 0) {
+    out.push([`Router${plural(routerTally.attention)} needing attention for over an hour`, String(routerTally.attention)]);
+  }
+  if (routerTally.notUpgraded > 0) {
+    out.push([`Router${plural(routerTally.notUpgraded)} not on the current expiry scripts`, String(routerTally.notUpgraded)]);
+  }
 
   return out;
 }

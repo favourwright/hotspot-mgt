@@ -1105,6 +1105,26 @@ const DEFS: Def[] = [
     button: { label: "Open their dashboard", url: "{{tenant_admin_url}}" },
   },
   {
+    key: "platform.router_attention",
+    subject: "{{business_name}}: {{attention_count}} need attention",
+    preheader: "A router's users page has needed attention for over an hour.",
+    heading: "A router needs attention",
+    lead: `The users page for ${EM("router_name")} at ${EM("business_name")} has shown {{attention_count}} needing attention since {{attention_since}}.`,
+    blocks: [
+      {
+        kind: "rows",
+        title: "Details",
+        rows: [
+          ["Router", "{{router_name}}"],
+          ["Since", "{{attention_since}}"],
+          ["Rows", "{{attention_list}}"],
+        ],
+      },
+    ],
+    button: { label: "Open their users page", url: "{{users_url}}" },
+    note: "Sent once until the count goes back to zero.",
+  },
+  {
     key: "platform.daily_digest",
     subject: "Platform digest: {{period}}",
     preheader: "Yesterday across every tenant, and what needs attention.",

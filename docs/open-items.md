@@ -58,10 +58,10 @@ is unproven on real hardware until this is done (`docs/cron-jobs.md`).
    autodetect): Winbox, System > Clock, untick Time Zone Autodetect, choose
    Africa/Lagos. The rollout tags running expiries at the offset in force on
    the day, so doing this first is what gives those customers their hour back.
-3. Deploy with `db:migrate` (0016, 0017), then switch on `owner.router_clock`
-   at `/superadmin/emails`.
-4. Watch `journalctl -u hotspot-mgt | grep 'expiry scripts on'` for each
-   router reaching `done`.
+3. Deploy with `db:migrate` (0016, 0017, 0018), then switch on
+   `owner.router_clock` and `platform.router_attention` at `/superadmin/emails`.
+4. Watch `/superadmin/routers` (or `journalctl -u hotspot-mgt | grep 'expiry scripts on'`)
+   for every online router reaching Current.
 
 ## Emails dropped at the provider's daily limit
 

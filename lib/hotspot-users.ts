@@ -716,6 +716,56 @@ export function liveVoucherFor(
   return live;
 }
 
+/**
+ * The rows of /admin/users: every router user joined to its live voucher,
+ * then every voucher left over with no login. Shared with router-health,
+ * which counts the same `drift` rows per router to alert the platform when
+ * they do not clear (`countNeedsAttention`), so the alert and the page can
+ * never disagree about what needs attention.
+ *
+ * `routerUsers` null means the router could not be listed.
+ */
+export function mergeRows(
+  routerUsers: HotspotUser[] | null,
+  vouchers: Voucher[],
+  plans: Pick<Plan, "id" | "routerDurationValue" | "routerDurationUnit">[],
+  now: Date,
+  rowClock: RowClock
+): MergedHotspotUser[] {
+  const vouchersByUsername = indexVouchersByUsername(vouchers);
+  const plansById = new Map(plans.map((plan) => [plan.id, plan]));
+  const planFor = (voucher: Voucher | null) =>
+    voucher ? plansById.get(voucher.planId) ?? null : null;
+  const users: MergedHotspotUser[] = [];
+
+  if (routerUsers) {
+    for (const routerUser of routerUsers) {
+      const voucher = vouchersByUsername.get(routerUser.name) ?? null;
+      if (voucher) vouchersByUsername.delete(routerUser.name);
+      users.push(buildRow(routerUser, voucher, now, planFor(voucher), true, rowClock));
+    }
+  }
+
+  // Whatever is left was sold but has no counterpart on the router. When the
+  // router is unreachable these are all we can show, and they are listed as
+  // platform rows rather than claimed to be missing.
+  for (const voucher of vouchersByUsername.values()) {
+    // Except the finished ones this app removed on purpose. Listing every
+    // reaped voucher would grow the page by one row per expiry, forever.
+    // A plan still running that the owner removed stays listed (quietly,
+    // see `buildRow`), because this page is where Recreate lives if they
+    // change their mind.
+    if (voucher.routerUserReapedAt && voucher.status === "expired") continue;
+
+    users.push(
+      buildRow(null, voucher, now, planFor(voucher), routerUsers !== null, rowClock)
+    );
+  }
+
+  users.sort((a, b) => a.username.localeCompare(b.username));
+  return users;
+}
+
 export async function getMergedHotspotUsers(
   tenantId: string,
   locationId: string
@@ -742,38 +792,13 @@ export async function getMergedHotspotUsers(
     wrong: clockIsWrong(liveClock),
   };
 
-  const now = new Date();
-  const vouchersByUsername = indexVouchersByUsername(vouchers);
-  const plansById = new Map(plans.map((plan) => [plan.id, plan]));
-  const planFor = (voucher: Voucher | null) =>
-    voucher ? plansById.get(voucher.planId) ?? null : null;
-  const users: MergedHotspotUser[] = [];
-
-  if (routerResult.success && routerResult.data) {
-    for (const routerUser of routerResult.data) {
-      const voucher = vouchersByUsername.get(routerUser.name) ?? null;
-      if (voucher) vouchersByUsername.delete(routerUser.name);
-      users.push(buildRow(routerUser, voucher, now, planFor(voucher), true, rowClock));
-    }
-  }
-
-  // Whatever is left was sold but has no counterpart on the router. When the
-  // router is unreachable these are all we can show, and they are listed as
-  // platform rows rather than claimed to be missing.
-  for (const voucher of vouchersByUsername.values()) {
-    // Except the finished ones this app removed on purpose. Listing every
-    // reaped voucher would grow the page by one row per expiry, forever.
-    // A plan still running that the owner removed stays listed (quietly,
-    // see `buildRow`), because this page is where Recreate lives if they
-    // change their mind.
-    if (voucher.routerUserReapedAt && voucher.status === "expired") continue;
-
-    users.push(
-      buildRow(null, voucher, now, planFor(voucher), routerResult.success, rowClock)
-    );
-  }
-
-  users.sort((a, b) => a.username.localeCompare(b.username));
+  const users = mergeRows(
+    routerResult.success && routerResult.data ? routerResult.data : null,
+    vouchers,
+    plans,
+    new Date(),
+    rowClock
+  );
 
   return {
     users,

@@ -30,6 +30,7 @@ import {
   profileLoginScriptSource,
 } from "../lib/router-expiry-scripts";
 import { commentsToTag, loginScriptDuration } from "../lib/expiry-scripts-rollout";
+import { attentionTransition } from "../lib/router-attention";
 import {
   expiryCorrections,
   looksLikeZoneMistake,
@@ -371,6 +372,22 @@ check(
   tagged.map((t) => `${t.name}=${t.comment}`).join(" "),
   "RUNNING=2026-12-04 21:24:59+01:00 LEGACY=dec/05/2026 10:00:00+01:00"
 );
+
+console.log("\nTelling the platform about a router stuck above zero\n");
+
+const t0 = new Date("2026-12-04T17:00:00.000Z");
+const later = (minutes: number) => new Date(t0.getTime() + minutes * MINUTE);
+const first = attentionTransition({ attentionSince: null, attentionAlertedAt: null }, 3, t0);
+check("first tick above zero starts the clock, no email", `${iso(first.attentionSince)} ${first.alert}`, `${t0.toISOString()} false`);
+const half = attentionTransition(first, 3, later(45));
+check("45 minutes in, still quiet", half.alert, false);
+const hour = attentionTransition(half, 2, later(60));
+check("an hour in, one email", `${hour.alert} ${iso(hour.attentionAlertedAt)}`, `true ${later(60).toISOString()}`);
+const after = attentionTransition(hour, 2, later(120));
+check("and not again", after.alert, false);
+const clear = attentionTransition(after, 0, later(135));
+check("zero clears it", `${clear.attentionSince} ${clear.attentionAlertedAt}`, "null null");
+check("so the next stretch is a new alert", attentionTransition(clear, 1, later(140)).attentionSince?.getTime(), later(140).getTime());
 
 console.log(failed ? `\n${failed} of ${total} failed.` : `\nAll ${total} cases passed.`);
 process.exit(failed ? 1 : 0);

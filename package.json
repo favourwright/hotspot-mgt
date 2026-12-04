@@ -64,6 +64,7 @@
     "test:missing-logins": "tsx scripts/test-missing-logins.mts",
     "test:router-clock": "tsx scripts/test-router-clock.mts",
     "test:expiry-enforcement": "tsx scripts/test-expiry-enforcement.mts",
+    "test:router-clock:zones": "for z in UTC Africa/Lagos America/New_York Asia/Kolkata Pacific/Auckland; do TZ=$z tsx scripts/test-router-clock.mts > /dev/null && TZ=$z tsx scripts/test-expiry-enforcement.mts > /dev/null 2>&1 && echo \"ok  TZ=$z\" || { echo \"FAIL  TZ=$z\"; exit 1; }; done",
     "test:expiry-scripts": "tsx scripts/test-expiry-scripts.mts",
     "test:voucher-generation": "tsx scripts/test-voucher-generation.mts",
     "test:platform-revenue": "tsx scripts/test-platform-revenue.mts",

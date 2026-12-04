@@ -1244,6 +1244,44 @@ export async function notifyPlatformDailyDigest(params: {
   });
 }
 
+/**
+ * A router whose /admin/users has needed attention for over an hour
+ * (lib/router-attention.ts). Once per stretch above zero.
+ */
+export async function notifyPlatformRouterAttention(params: {
+  tenantId: string;
+  routerName: string;
+  locationId: string | null;
+  count: number;
+  samples: string[];
+  since: Date;
+}): Promise<void> {
+  const tenant = await loadTenant(params.tenantId);
+  if (!tenant) return;
+  await sendEmail("platform.router_attention", {
+    to: await platformRecipients(),
+    variables: {
+      business_name: tenant.businessName,
+      router_name: params.routerName,
+      attention_count: params.count === 1 ? "1 user" : `${params.count} users`,
+      attention_list: params.samples.join("; ") + (params.count > params.samples.length ? ` and ${params.count - params.samples.length} more` : ""),
+      attention_since: params.since.toLocaleString("en-NG", {
+        timeZone: DISPLAY_TIME_ZONE,
+        day: "numeric",
+        month: "long",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+      users_url: absoluteUrl(
+        tenantUrl(
+          tenant.slug,
+          params.locationId ? `/admin/users?location=${encodeURIComponent(params.locationId)}` : "/admin/users"
+        )
+      ),
+    },
+  });
+}
+
 export async function notifyPlatformNewTenant(params: {
   businessName: string;
   slug: string;

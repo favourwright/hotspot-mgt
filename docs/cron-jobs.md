@@ -505,3 +505,25 @@ online an hour past expiry. Two things now close that:
 A login with no voucher behind it is never touched, the same rule as
 `voucher-reap`. `npm run test:router-clock` (pure) and
 `npm run test:expiry-enforcement` (PGlite and the simulated router).
+
+## The platform hears about a router before its tenant does
+
+*Added 2026-12-04.* gex's false "needs attention" rows reached the platform
+as a tenant's screenshot. Now:
+
+- **`router-health` counts each router's "needs attention" rows** with the
+  page's own merge (`mergeRows` in `lib/hotspot-users.ts`, shared so the two
+  cannot disagree), over a bounded read: active and failed vouchers, and any
+  that ended or were made in the last two days, at most 2,000. Stored as
+  `routers.attentionCount` and `attentionSince`. After an hour above zero,
+  one `platform.router_attention` email; back to zero arms it again.
+  `lib/router-attention.ts`.
+- **The daily digest** adds routers with a wrong clock, routers needing
+  attention for over an hour, and routers online but not on the current
+  expiry scripts (a rollout that keeps failing is otherwise silent).
+- **`/superadmin/routers`** lists every router with its status, timezone,
+  clock skew, scripts version and attention count, linked to the tenant's
+  users page filtered to the rows needing attention.
+- **The server's zone is pinned to UTC** in `instrumentation.ts`, since it
+  is the last fallback for reading an expiry. `npm run test:router-clock:zones`
+  runs the clock and enforcement tests under five machine timezones.
