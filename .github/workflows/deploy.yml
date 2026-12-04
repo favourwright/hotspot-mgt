@@ -2,8 +2,8 @@ name: Deploy
 
 # docs/deploy-runbook.md steps 0 to 4, run by hand from the Actions tab.
 # Never on push: a deploy stays a deliberate action, and the steps the runbook
-# keeps for a person (Firestore rules, addon pricing, cron-job.org entries,
-# the Firebase action URL, wg-manager, the signed-in check) are still theirs.
+# keeps for a person (addon pricing, cron-job.org entries, login secrets,
+# wg-manager, the signed-in check) are still theirs.
 #
 # Secrets, all in the "production" GitHub Environment:
 #   ENV_PRODUCTION   the whole of the local .env.production
@@ -222,7 +222,6 @@ jobs:
 
           Not done by this workflow (docs/deploy-runbook.md):
           - After a change to auth or vouchers: sign in once as an owner and as a customer.
-          - Step 5: \`firebase deploy --only firestore:rules,firestore:indexes\` if they changed.
           - Step 5b: grandfather before pricing an addon.
           - Step 5c: a new cron job needs its cron-job.org entry.
           - Step 6: wg-manager is deployed separately.
