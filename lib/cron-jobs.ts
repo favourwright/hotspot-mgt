@@ -87,6 +87,7 @@ import {
   clockIsWrong,
   readRouterClock,
   routerClockFields,
+  untaggedReadOffset,
   zoneOffsetMinutes,
   type RouterClock,
 } from "@/lib/router-clock";
@@ -431,7 +432,11 @@ async function syncRouterUsers(
   } catch (error) {
     console.error(`[router-health] clock on ${routerId}:`, error);
   }
-  const clockOffset = clock?.offsetMinutes ?? router.clockOffsetMinutes ?? null;
+  // Untagged comments, in the customer's favour while autodetect chose the
+  // zone: this tick corrects, ends and closes out before the rollout at its
+  // end gets to repair the zone (2026-12-04, gex: read at +2 first, it cut
+  // a plan short by an hour until the next tick).
+  const clockOffset = clock ? untaggedReadOffset(clock) : router.clockOffsetMinutes ?? null;
   const parseExpiry = (comment: string | undefined) =>
     parseRouterExpiryComment(comment, clockOffset);
 
@@ -491,7 +496,7 @@ async function syncRouterUsers(
         users.data,
         locations,
         await activeVouchersFor(),
-        clock.offsetMinutes
+        clockOffset ?? clock.offsetMinutes
       );
     } catch (error) {
       console.error(`[router-health] expiry correction on ${routerId}:`, error);

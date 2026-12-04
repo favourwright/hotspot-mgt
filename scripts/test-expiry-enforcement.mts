@@ -331,5 +331,56 @@ const read = async (id: string) => (await db().select().from(vouchers).where(eq(
   check("the zone is left alone", clock["time-zone-autodetect"] === "true", JSON.stringify(clock));
 }
 
+/* ------ gex, 2026-12-04: the first tick after deploy must not cut anyone */
+{
+  // Lagos plans, on a router autodetect had moved to +2. Router-health
+  // corrects stored expiries from the router's comments before its rollout
+  // repairs the zone; read at +2 they are an hour early, and voucher-expiry
+  // then closed out a plan with 15 minutes left. Read in the customer's
+  // favour, nothing moves.
+  const IP6 = "10.20.0.14";
+  await db().insert(routers).values({
+    id: "r6",
+    tenantId: "t1",
+    name: "Gex",
+    connectionMethod: "wireguard",
+    routerIp: IP6,
+    wireguardTunnelIp: IP6,
+    routerUser: "api",
+    routerPass: "pw",
+    status: "online",
+  });
+  await db().insert(locations).values({ id: "loc6", tenantId: "t1", name: "Gex", routerId: "r6", active: true });
+  simulateRouterRequest(IP6, "POST", "/system/clock/set", {
+    "time-zone-autodetect": "true",
+    "time-zone-name": "Africa/Blantyre",
+    "gmt-offset": "+02:00",
+  });
+  simulateRouterRequest(IP6, "PUT", "/ip/hotspot/user/profile", { name: "Daily", "on-login": loginScriptV1("1d") });
+  const realEnd = new Date(Math.floor((now + 30 * MIN) / 1000) * 1000);
+  const lagosWall = new Date(realEnd.getTime() + HOUR).toISOString();
+  simulateRouterRequest(IP6, "PUT", "/ip/hotspot/user", {
+    name: "GPZ",
+    password: "pw",
+    profile: "Daily",
+    comment: `${lagosWall.slice(0, 10)} ${lagosWall.slice(11, 19)}`,
+  });
+  simulateRouterRequest(IP6, "PUT", "/ip/hotspot/active", { user: "GPZ", address: "10.5.50.20" });
+  const id = await voucher({ username: "GPZ", locationId: "loc6", locationName: "Gex", expiresAt: realEnd });
+
+  await runCronJob("router-health");
+  await runCronJob("voucher-expiry");
+  const v = await read(id);
+  check("a plan with 30 minutes left is still active after the first tick", v.status === "active", v.status);
+  check("and its end time did not move", v.expiresAt?.getTime() === realEnd.getTime(), String(v.expiresAt?.toISOString()));
+  const u6 = simulatedRouterTable(IP6, "/ip/hotspot/user").find((x) => x.name === "GPZ");
+  check("nor was it clamped", u6?.["limit-uptime"] !== "1s", String(u6?.["limit-uptime"]));
+  check(
+    "nor its session ended",
+    simulatedRouterTable(IP6, "/ip/hotspot/active").some((x) => x.user === "GPZ")
+  );
+  check("and its comment carries the Lagos offset", String(u6?.comment).endsWith("+01:00"), String(u6?.comment));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

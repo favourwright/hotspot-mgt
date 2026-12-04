@@ -30,6 +30,7 @@
  *
  * Pure parsing is exported for `npm run test:router-clock`.
  */
+import { DISPLAY_TIME_ZONE } from "@/lib/utils";
 import {
   getRouterClockFields,
   getRouterNtpClient,
@@ -180,6 +181,23 @@ export function routerClockFields(
   return { date, time };
 }
 
+/**
+ * The offset to read this router's *untagged* expiry comments in. Its own,
+ * unless autodetect chose the zone and it differs from the platform's: then
+ * nobody can tell which zone a comment was written in (gex: Africa/Blantyre
+ * over Starlink, after a restart), so the smaller of the two, which reads
+ * every comment as the later instant. Whatever reads or tags an untagged
+ * comment must use this, or a tick that reads before the rollout repairs the
+ * zone ends plans early. Pure.
+ */
+export function untaggedReadOffset(
+  clock: Pick<RouterClock, "offsetMinutes" | "zoneAutodetect">,
+  platformOffset: number | null = zoneOffsetMinutes(DISPLAY_TIME_ZONE)
+): number {
+  if (clock.zoneAutodetect !== true || platformOffset === null) return clock.offsetMinutes;
+  return Math.min(clock.offsetMinutes, platformOffset);
+}
+
 /** True when this router's expiries cannot be trusted at all. */
 export function clockIsWrong(clock: Pick<RouterClock, "skewSeconds"> | null): boolean {
   return clock !== null && Math.abs(clock.skewSeconds) > CLOCK_SKEW_LIMIT_SECONDS;
@@ -234,11 +252,12 @@ export async function routerOffsetMinutes(
 ): Promise<number | null> {
   const known = lastSeen.get(config.ip);
   if (known && Date.now() - known.readAt.getTime() < FRESH_MS) {
-    return known.offsetMinutes;
+    return untaggedReadOffset(known);
   }
   const fresh = await readRouterClock(config);
-  if (fresh) return fresh.offsetMinutes;
-  return lastSeen.get(config.ip)?.offsetMinutes ?? fallback;
+  if (fresh) return untaggedReadOffset(fresh);
+  const last = lastSeen.get(config.ip);
+  return last ? untaggedReadOffset(last) : fallback;
 }
 
 /** The last clock read for a router, however old, or null. */

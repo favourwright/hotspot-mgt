@@ -5,7 +5,7 @@ import {
 } from "@/lib/mikrotik";
 import { getRouterForLocation } from "@/lib/router-config";
 import { CLAMPED_UPTIME_VALUES } from "@/lib/router-expiry-scripts";
-import { clockIsWrong, readRouterClock, lastRouterClock } from "@/lib/router-clock";
+import { clockIsWrong, readRouterClock, lastRouterClock, untaggedReadOffset } from "@/lib/router-clock";
 import {
   getTenantPlans,
   getTenantVouchersByLocation,
@@ -788,7 +788,7 @@ export async function getMergedHotspotUsers(
   // Comments are the router's wall-clock time; read them with its offset.
   const routerClock = liveClock ?? lastRouterClock(resolved.config);
   const rowClock: RowClock = {
-    offsetMinutes: routerClock?.offsetMinutes ?? resolved.storedClockOffsetMinutes,
+    offsetMinutes: routerClock ? untaggedReadOffset(routerClock) : resolved.storedClockOffsetMinutes,
     wrong: clockIsWrong(liveClock),
   };
 

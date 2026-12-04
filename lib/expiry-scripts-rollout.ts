@@ -53,7 +53,7 @@ import {
   splitOffsetTag,
 } from "@/lib/hotspot-users";
 import { isClamped } from "@/lib/expiry-enforcement";
-import { zoneOffsetMinutes, type RouterClock } from "@/lib/router-clock";
+import { untaggedReadOffset, zoneOffsetMinutes, type RouterClock } from "@/lib/router-clock";
 import { DISPLAY_TIME_ZONE } from "@/lib/utils";
 
 /** Most comments tagged per router per tick. */
@@ -96,8 +96,7 @@ export function tagOffsetFor(
   clock: Pick<RouterClock, "offsetMinutes" | "zoneAutodetect">,
   platformOffset: number | null
 ): number {
-  if (clock.zoneAutodetect !== true || platformOffset === null) return clock.offsetMinutes;
-  return Math.min(clock.offsetMinutes, platformOffset);
+  return untaggedReadOffset(clock, platformOffset);
 }
 
 export interface RolloutResult {
