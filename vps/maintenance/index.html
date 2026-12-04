@@ -9,30 +9,106 @@
   Served by nginx while maintenance mode is on (vps/maintenance/README.md).
   Self-contained on purpose: behind a hotspot's paywall nothing else is
   reachable, and the app that would serve assets is the thing being changed.
+  So the logo is inlined and DM Sans falls back to the system font.
+
+  Drawn in the app's design language (components/system/surface-card.tsx):
+  the tinted canvas, one `inverted` card as the page's single emphasis, a
+  darkened inset panel inside it, and a `raised` pill on the fill. Values
+  are copied from app/globals.css; keep them in step by hand.
 -->
 <style>
-  :root { color-scheme: light dark; --primary: oklch(0.525 0.223 3.958); --bg: #fff; --fg: oklch(0.148 0.004 228.8); --muted: #6b7280; }
-  @media (prefers-color-scheme: dark) { :root { --primary: oklch(0.65 0.2 3.9); --bg: oklch(0.148 0.004 228.8); --fg: oklch(0.987 0.002 197.1); --muted: #9ca3af; } }
+  :root {
+    color-scheme: light dark;
+    --canvas: oklch(0.968 0.002 247.9);
+    --raised: oklch(1 0 0);
+    --fg: oklch(0.148 0.004 228.8);
+    --primary: oklch(0.525 0.223 3.958);
+    --primary-fg: oklch(0.971 0.014 343.198);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: oklch(0.148 0.004 228.8);
+      --raised: oklch(0.218 0.008 223.9);
+      --fg: oklch(0.987 0.002 197.1);
+      --primary: oklch(0.459 0.187 3.815);
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
-         background: var(--bg); color: var(--fg);
-         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 420px; text-align: center; }
-  .mark { width: 56px; height: 56px; margin: 0 auto 20px; border-radius: 16px; background: var(--primary);
-          display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 22px; }
-  h1 { font-size: 1.5rem; margin: 0 0 8px; }
-  p { margin: 0 0 12px; color: var(--muted); }
-  button { margin-top: 8px; border: 0; border-radius: 999px; padding: 10px 22px; font: inherit; font-weight: 600;
-           background: var(--primary); color: #fff; cursor: pointer; }
+  body {
+    margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 16px;
+    background: var(--canvas); color: var(--primary-fg);
+    font: 14px/1.5 "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  p, h1 { margin: 0; }
+  .card { width: 100%; max-width: 400px; padding: 8px; border-radius: 1.5rem; background: var(--primary); }
+  .head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 14px; }
+  .logo { flex: none; width: 36px; height: 36px; padding: 3px; border-radius: 10px; background: #fff; }
+  .logo svg { display: block; width: 100%; height: 100%; }
+  .title { flex: 1; min-width: 0; }
+  h1 { font-size: 20px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
+  .muted { font-size: 12px; color: color-mix(in oklab, var(--primary-fg) 70%, transparent); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px;
+          border-radius: 999px; background: rgba(0,0,0,0.1); font-size: 12px; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary-fg);
+         animation: pulse 1.6s ease-in-out infinite; }
+  .inset { padding: 12px; border-radius: 1.25rem; background: rgba(0,0,0,0.1); }
+  .rows { display: grid; gap: 8px; }
+  .row { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 14px; background: rgba(255,255,255,0.1); }
+  .ic { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: rgba(0,0,0,0.12); }
+  .ic svg { width: 16px; height: 16px; }
+  .row .t { font-weight: 500; }
+  .meter { height: 6px; margin: 12px 4px 4px; overflow: hidden; border-radius: 999px; background: rgba(255,255,255,0.2); }
+  .meter i { display: block; width: 40%; height: 100%; border-radius: inherit; background: var(--primary-fg);
+             animation: slide 2.4s ease-in-out infinite; }
+  .foot { padding: 8px 0 0; }
+  button { width: 100%; height: 44px; border: 0; border-radius: 999px; font: inherit; font-weight: 500;
+           background: var(--raised); color: var(--fg); cursor: pointer; }
+  button:hover { background: var(--canvas); }
+  button:focus-visible { outline: 3px solid rgba(255,255,255,0.5); outline-offset: 2px; }
+  .again { padding: 8px 0 4px; text-align: center; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .meter i, .dot { animation: none; } .meter i { width: 100%; opacity: 0.5; } }
 </style>
 </head>
 <body>
-<main>
-  <div class="mark" aria-hidden="true">O</div>
-  <h1>We'll be back shortly</h1>
-  <p>OgaWiFi is being upgraded. This usually takes a few minutes.</p>
-  <p>If you are already connected, you stay connected, and your existing code still works.</p>
-  <button type="button" onclick="location.reload()">Try again</button>
+<main class="card">
+  <div class="head">
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 1478 1478" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M737.613 739.068C737.613 739.247 737.709 739.412 737.863 739.501C738.018 739.59 738.209 739.59 738.363 739.501L1204.5 470.373C1212.06 483.691 1216.23 498.938 1216.23 514.78V962.356C1216.23 994.51 1199.07 1024.22 1171.23 1040.3L783.613 1264.09C755.767 1280.16 721.459 1280.16 693.613 1264.09L306 1040.3C278.154 1024.22 261 994.51 261 962.356V514.78C261 482.626 278.154 452.915 306 436.838L693.613 213.049C707.238 205.183 722.409 201.169 737.613 201V739.068Z" fill="#090B0C"/>
+<path d="M738.613 417.677L1015.31 577.427V896.927L738.613 1056.68L461.918 896.927V577.427L738.613 417.677Z" fill="white"/>
+<path d="M600.493 577.687H462.374L738.613 418.198L876.212 418.719L600.493 577.687Z" fill="#C6005B" stroke-width="1.04241" stroke-miterlimit="1.30541" stroke-linejoin="round" stroke="#C6005B"/>
+<path d="M1014.85 577.687L876.212 418.719L600.493 577.687L738.092 737.698L1014.85 577.687Z" fill="#C6005B" stroke-width="1.04241" stroke-miterlimit="1.30541" stroke-linejoin="round" stroke="#C6005B"/>
+<rect x="1015.11" y="726.677" width="201" height="547" fill="#090B0C"/>
+</svg></span>
+    <div class="title">
+      <h1>Back shortly</h1>
+      <p class="muted">OgaWiFi is being upgraded. Usually a few minutes.</p>
+    </div>
+    <span class="chip"><span class="dot" aria-hidden="true"></span>Upgrading</span>
+  </div>
+
+  <div class="inset">
+    <div class="rows">
+      <div class="row">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/></svg></span>
+        <div><p class="t">Already connected? You stay online.</p><p class="muted">Your existing code still logs in as normal.</p></div>
+      </div>
+      <div class="row">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg></span>
+        <div><p class="t">Buying and signing in are paused</p><p class="muted">Purchases and dashboards return when we're done.</p></div>
+      </div>
+    </div>
+    <div class="meter" role="progressbar" aria-label="Upgrade in progress"><i></i></div>
+  </div>
+
+  <div class="foot"><button type="button" onclick="location.reload()">Try again</button></div>
+  <p class="muted again" aria-live="polite">Checking again automatically in <span id="s">30</span>s</p>
 </main>
+<script>
+  // Reload on a timer so a waiting buyer lands back in the app on its own.
+  var n = 30, s = document.getElementById("s");
+  setInterval(function () { n -= 1; if (n <= 0) location.reload(); else s.textContent = n; }, 1000);
+</script>
 </body>
 </html>
