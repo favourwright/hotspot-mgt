@@ -21,12 +21,19 @@ interface LocationChipProps {
  * The captive portal's location, under the brand header. Fixed: the router
  * said which location this is, and a voucher bought for any other one would
  * not work on the wifi the visitor is standing on.
+ *
+ * Drawn as the storefront's LocationSwitcher without its arrow (same pin,
+ * muted lead-in, raised pill at Button's `sm` size), so the two read as one
+ * element, one fixed and one switchable. No status dot: customer pages mark
+ * things with an icon, and the only dot in the app (the admin live toggle)
+ * means "refreshing", not "connected".
  */
 export function ConnectedLocationChip({ name }: LocationChipProps) {
   return (
-    <span className="inline-flex items-center gap-2 rounded-full bg-raised px-3 py-1.5 text-sm font-medium">
-      <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-      Connected at {name}
+    <span className="inline-flex h-9 items-center gap-1.5 rounded-full bg-raised px-4 text-sm font-medium">
+      <MapPin className="size-3.5" aria-hidden />
+      <span className="text-muted-foreground">Connected at</span>
+      {name}
     </span>
   );
 }
