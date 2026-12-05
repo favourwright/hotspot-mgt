@@ -144,8 +144,8 @@ export default async function PortalPlansPage({
               </EmptyMedia>
               <EmptyTitle>No plans on sale here yet</EmptyTitle>
               <EmptyDescription>
-                {selling.name} doesn&apos;t have any plans on sale right now.
-                Please ask {tenant.businessName} for help.
+                {selling.name ?? "This wifi"} doesn&apos;t have any plans on
+                sale right now. Please ask {tenant.businessName} for help.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>

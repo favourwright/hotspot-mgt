@@ -69,11 +69,33 @@ const portal = (requestedKey: string | null, locations = all) =>
 }
 {
   const r = portal("nowhere");
-  check("portal: an unknown key asks, with a notice", r.kind === "choose" && r.notice === "unavailable", r.kind);
+  check("portal: an unknown key never offers other locations", r.kind === "not-selling" && r.name === null, r.kind);
 }
 {
   const r = portal("old-shop");
-  check("portal: an inactive location's key never sells its plans", r.kind === "choose", r.kind);
+  check(
+    "portal: a switched-off location's router says not selling, never another's plans",
+    r.kind === "not-selling" && r.name === "Old Shop",
+    JSON.stringify(r)
+  );
+}
+{
+  // starlinkkonnect on 2026-12-05: "Grace" switched off with its portal
+  // still on the Graceland router, WashingtonLodge the only one selling.
+  const washington = location("w", "WashingtonLodge", "washingtonlodge", 1);
+  const graceOff = location("g", "Grace", "grace", 2, false);
+  const sk = [washington, graceOff];
+  const skPlans = [plan("daily", "w", 50000), plan("test", "g", 20000, false)];
+  const keyed = decideSellingLocation({ mode: "portal", locations: sk, plans: skPlans, requestedKey: "grace" });
+  check("starlinkkonnect: Graceland's router shows no plans, not WashingtonLodge's", keyed.kind === "not-selling" && keyed.name === "Grace", JSON.stringify(keyed));
+  const unkeyed = decideSellingLocation({ mode: "portal", locations: sk, plans: skPlans, requestedKey: null });
+  check("starlinkkonnect: a router not yet sent its key does not assume WashingtonLodge", unkeyed.kind === "choose", unkeyed.kind);
+  const own = decideSellingLocation({ mode: "portal", locations: sk, plans: skPlans, requestedKey: "washingtonlodge" });
+  check("starlinkkonnect: WashingtonLodge's router shows its plans", own.kind === "known" && own.plans.map((p) => p.id).join() === "daily");
+  const store = decideSellingLocation({ mode: "storefront", locations: sk, plans: skPlans, requestedKey: null });
+  check("starlinkkonnect: the storefront goes straight to WashingtonLodge", store.kind === "known" && !locationMatters(store));
+  const stale = decideSellingLocation({ mode: "storefront", locations: sk, plans: skPlans, requestedKey: "grace" });
+  check("starlinkkonnect: an old ?location=grace link opens WashingtonLodge, no one-card step", stale.kind === "known" && stale.location.key === "washingtonlodge", stale.kind);
 }
 {
   const r = portal(null);

@@ -51,8 +51,12 @@ export type SellingLocation =
       /** Set when a link named a location that is not selling. */
       notice: "unavailable" | null;
     }
-  /** Portal only: the router's own location has nothing on sale. */
-  | { kind: "not-selling"; name: string }
+  /**
+   * Portal only: the router named a location with nothing on sale (no
+   * active plan, switched off, or gone). Never answered with another
+   * location's plans. `name` is null when the key matches no location.
+   */
+  | { kind: "not-selling"; name: string | null }
   /** No location sells anything. */
   | { kind: "empty" };
 
@@ -109,11 +113,16 @@ export function decideSellingLocation(args: {
     if (found) return known(found);
 
     if (mode === "portal") {
-      // The router's location exists but has nothing on sale: say so,
-      // rather than offering another router's plans.
-      const quiet = findLocationByKey(active, args.requestedKey);
-      if (quiet) return { kind: "not-selling", name: quiet.name };
+      // The router named itself, and it is not a selling location: say so,
+      // never offer another router's plans. A switched-off location keeps
+      // its portal on the router, which is how starlinkkonnect's "Grace"
+      // would have sold WashingtonLodge's plans on its own wifi.
+      const named = findLocationByKey(args.locations, args.requestedKey);
+      return { kind: "not-selling", name: named?.name ?? null };
     }
+    // A stale storefront link with only one place to buy: just open it.
+    // A one-card "choose" step would be a question with one answer.
+    if (selling.length === 1) return known(selling[0]);
     return { kind: "choose", choices, notice: "unavailable" };
   }
 
@@ -122,10 +131,10 @@ export function decideSellingLocation(args: {
     if (remembered) return known(remembered);
   }
 
-  // Only one place it could be. On the portal that means one active
-  // location at all, not one selling: a router that has not yet been sent
-  // its key may be the location with nothing on sale.
-  const onlyOne = mode === "portal" ? active.length === 1 : selling.length === 1;
+  // Only one place it could be. On the portal that means one location at
+  // all, active or not: a router not yet sent its key may be the one that
+  // is switched off or has nothing on sale, and still has our portal.
+  const onlyOne = mode === "portal" ? args.locations.length === 1 : selling.length === 1;
   if (onlyOne) return known(selling[0]);
 
   return { kind: "choose", choices, notice: null };
@@ -138,7 +147,9 @@ export async function resolveSellingLocation(args: {
   rememberedKey?: string | null;
 }): Promise<SellingLocation> {
   const [locations, plans] = await Promise.all([
-    getTenantLocations(args.tenantId, true),
+    // Inactive ones too: a switched-off location's router can still send
+    // visitors to the portal, and must be recognised as itself.
+    getTenantLocations(args.tenantId),
     // Cached per tenant: this runs for every visitor.
     getCachedActivePlans(args.tenantId),
   ]);
