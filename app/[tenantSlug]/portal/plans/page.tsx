@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { requireTenant } from "@/lib/tenant-context";
-import { resolveSellingLocation } from "@/lib/selling-location";
+import { locationMatters, resolveSellingLocation } from "@/lib/selling-location";
 import {
   parsePortalSession,
   portalHref,
@@ -117,8 +117,9 @@ export default async function PortalPlansPage({
           branding={branding}
         >
           {/* Only when the router said so: "connected at" is a claim about
-              this wifi, which a lone location's fallback cannot make. */}
-          {selling.kind === "known" && session.location && (
+              this wifi, which a lone location's fallback cannot make. And
+              only past one location, where it tells the buyer something. */}
+          {selling.kind === "known" && session.location && locationMatters(selling) && (
             <ConnectedLocationChip name={selling.location.name} />
           )}
         </PortalBrandHeader>

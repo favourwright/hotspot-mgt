@@ -8,6 +8,7 @@ import {
   isPlainDocumentId,
   serializeCustomerVoucher,
 } from "@/lib/customer-voucher";
+import { sellsAtSeveralLocations } from "@/lib/selling-location";
 
 /**
  * One of the signed-in customer's own vouchers. Someone else's answers 404
@@ -37,7 +38,10 @@ export async function GET(
       );
     }
 
-    const data = await readVoucherRow(tenantId, id);
+    const [data, showLocation] = await Promise.all([
+      readVoucherRow(tenantId, id),
+      sellsAtSeveralLocations(tenantId),
+    ]);
 
     if (!data || data.userId !== user.uid) {
       return NextResponse.json(
@@ -48,7 +52,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: serializeCustomerVoucher(data.id, data),
+      data: serializeCustomerVoucher(data.id, data, showLocation),
     });
   } catch (error) {
     const { message, status } = handleAuthError(error);

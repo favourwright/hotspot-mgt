@@ -13,7 +13,11 @@
 export interface CustomerVoucher {
   id: string;
   planName: string;
-  /** Where it works: a voucher logs in only on its own location's router. */
+  /**
+   * Where it works: a voucher logs in only on its own location's router.
+   * Null unless the tenant sells at more than one location
+   * (`sellsAtSeveralLocations`), where it is the only thing that says so.
+   */
   locationName: string | null;
   status: "active" | "expired" | "failed" | "superseded";
   username: string;
@@ -35,12 +39,16 @@ function iso(value: unknown): string | null {
 
 export function serializeCustomerVoucher(
   id: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  showLocation: boolean
 ): CustomerVoucher {
   return {
     id,
     planName: String(data.planName ?? ""),
-    locationName: typeof data.locationName === "string" && data.locationName ? data.locationName : null,
+    locationName:
+      showLocation && typeof data.locationName === "string" && data.locationName
+        ? data.locationName
+        : null,
     status: data.status as CustomerVoucher["status"],
     username: String(data.username ?? ""),
     password: String(data.password ?? ""),

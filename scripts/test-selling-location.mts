@@ -9,7 +9,7 @@
  * visitor on one router must never be offered another router's plans,
  * whatever the redirect did or did not say.
  */
-import { decideSellingLocation } from "../lib/selling-location";
+import { decideSellingLocation, locationMatters } from "../lib/selling-location";
 import { findLocationByKey, locationKeyBase, uniqueLocationKey } from "../lib/location-key";
 import type { Location, Plan } from "../types/schemas";
 
@@ -136,6 +136,16 @@ const store = (requestedKey: string | null, rememberedKey: string | null = null,
   const r = store(null, null, [quiet]);
   check("storefront: nothing on sale anywhere is empty", r.kind === "empty", r.kind);
 }
+
+// ------------------------------------------------ when location is shown at all
+
+check("location matters with two selling locations", locationMatters(store("graceland")));
+check("location matters on the location step", locationMatters(store(null)));
+check(
+  "location does not matter with one selling location (portal chip, Works at hidden)",
+  !locationMatters(portal(null, [main])) && !locationMatters(store(null, null, [main, quiet]))
+);
+check("location does not matter with nothing on sale", !locationMatters(store(null, null, [quiet])));
 
 if (failed) {
   console.error(`\n${failed} failed`);

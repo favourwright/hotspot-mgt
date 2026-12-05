@@ -44,7 +44,9 @@ On the portal the router's answer is final. A key naming a location with
 nothing on sale shows "no plans on sale here", never the other location's
 plans; no key at all (a router not yet sent one) shows the location step,
 never a mixed list. The page says "Connected at <name>" only when the router
-named it.
+named it and the tenant sells at more than one location (`locationMatters`);
+a one-location tenant's customers never see the word location at all, and
+vouchers say "Works at" on the same rule.
 
 Before 2026-12-05 the shim carried no location and `/portal/plans` listed
 every plan the tenant had: starlinkkonnect's second router, "Graceland",

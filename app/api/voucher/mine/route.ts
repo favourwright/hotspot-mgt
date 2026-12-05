@@ -12,6 +12,7 @@ import {
   isPlainDocumentId,
   serializeCustomerVoucher,
 } from "@/lib/customer-voucher";
+import { sellsAtSeveralLocations } from "@/lib/selling-location";
 
 /**
  * The signed-in customer's own vouchers at one tenant, newest first.
@@ -38,16 +39,19 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const rows = await db()
-      .select()
-      .from(vouchers)
-      .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.userId, user.uid)))
-      .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
-      .limit(CUSTOMER_VOUCHER_PAGE);
+    const [rows, showLocation] = await Promise.all([
+      db()
+        .select()
+        .from(vouchers)
+        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.userId, user.uid)))
+        .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+        .limit(CUSTOMER_VOUCHER_PAGE),
+      sellsAtSeveralLocations(tenantId),
+    ]);
 
     return NextResponse.json({
       success: true,
-      data: rows.map((row) => serializeCustomerVoucher(row.id, row)),
+      data: rows.map((row) => serializeCustomerVoucher(row.id, row, showLocation)),
     });
   } catch (error) {
     const { message, status } = handleAuthError(error);

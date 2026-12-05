@@ -144,3 +144,22 @@ export async function resolveSellingLocation(args: {
   ]);
   return decideSellingLocation({ ...args, locations, plans });
 }
+
+/**
+ * Whether location means anything to this tenant's customers: true only
+ * when two or more locations are selling. With one, the business's name
+ * already says where, and a location name (often the owner's own label for
+ * a router) is noise; so the portal's "Connected at" chip and a voucher's
+ * "Works at" appear only past one. Read against the current locations, so
+ * a tenant who adds a second one shows it from then on, old vouchers too.
+ */
+export function locationMatters(selling: SellingLocation): boolean {
+  if (selling.kind === "known") return selling.choices.length > 1;
+  return selling.kind === "choose";
+}
+
+export async function sellsAtSeveralLocations(tenantId: string): Promise<boolean> {
+  return locationMatters(
+    await resolveSellingLocation({ tenantId, mode: "storefront", requestedKey: null })
+  );
+}
