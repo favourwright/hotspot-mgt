@@ -184,6 +184,18 @@ const STOCK_PATTERNS: ReadonlyArray<[RegExp, string]> = [
 export function friendlyPortalError(
   raw: string | null | undefined
 ): PortalErrorMessage | null {
+  const key = portalErrorKey(raw);
+  if (key === null) return null;
+  return ERRORS[key] ?? UNKNOWN;
+}
+
+/**
+ * MikroTik's key for whatever the router said: null for no error, "" when
+ * it is not one we recognise. The portal uses it to tell a wrong code
+ * ("invalid-username") from the rest, which is the failure a voucher from
+ * another of the tenant's locations produces (lib/voucher-elsewhere.ts).
+ */
+export function portalErrorKey(raw: string | null | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
 
@@ -194,15 +206,13 @@ export function friendlyPortalError(
 
   const lower = value.toLowerCase();
 
-  if (lower.startsWith(TOKEN_PREFIX)) {
-    return ERRORS[lower.slice(TOKEN_PREFIX.length)] ?? UNKNOWN;
-  }
+  if (lower.startsWith(TOKEN_PREFIX)) return lower.slice(TOKEN_PREFIX.length);
 
   for (const [pattern, key] of STOCK_PATTERNS) {
-    if (pattern.test(lower)) return ERRORS[key] ?? UNKNOWN;
+    if (pattern.test(lower)) return key;
   }
 
-  return UNKNOWN;
+  return "";
 }
 
 /** The file RouterOS reads its messages from. Lives in our own directory. */

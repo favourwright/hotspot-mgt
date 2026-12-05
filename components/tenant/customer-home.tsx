@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import {
   SurfaceCard,
@@ -22,7 +22,8 @@ import { PageContent } from "@/components/system/page-content"
 import { PageHeader } from "@/components/system/page-header"
 import { Greeting } from "@/components/system/greeting"
 import { Amount } from "@/components/system/amount"
-import { formatDeviceLimit, formatNaira } from "@/lib/utils"
+import { cn, formatDeviceLimit, formatNaira } from "@/lib/utils"
+import { Toolbar } from "@/components/system/toolbar"
 import { useAuth } from "@/providers/auth-provider"
 import { Plan } from "@/types/schemas"
 import { LocationPicker } from "@/components/shared/location-picker"
@@ -70,6 +71,9 @@ export function TenantCustomerHome({
 }: TenantCustomerHomeProps) {
   const { user } = useAuth()
   const router = useRouter()
+  // Switching location is a server render; the grid fades until it lands,
+  // as the reports do when their month changes.
+  const [switching, startSwitch] = useTransition()
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   // Bumped on every open so the dialog starts each purchase fresh.
@@ -201,17 +205,23 @@ export function TenantCustomerHome({
       <PageContent>
         <PageHeader
           title={<Greeting />}
-          description="Select a plan to get started with internet access"
-          action={
-            view.switcher.length > 1 ? (
-              <LocationSwitcher
-                name={view.location.name}
-                currentKey={view.location.key}
-                options={view.switcher}
-              />
-            ) : undefined
-          }
+          description="Pick a plan to get online"
         />
+
+        {/* A scope control, so the scope band rather than the header's
+            action slot, which is for the page's one primary action. */}
+        {view.switcher.length > 1 && (
+          <Toolbar>
+            <LocationSwitcher
+              name={view.location.name}
+              currentKey={view.location.key}
+              options={view.switcher}
+              onSelect={(href) =>
+                startSwitch(() => router.push(href, { scroll: false }))
+              }
+            />
+          </Toolbar>
+        )}
 
         {blockedMessage && (
           <Alert variant="destructive">
@@ -220,7 +230,13 @@ export function TenantCustomerHome({
           </Alert>
         )}
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div
+          className={cn(
+            "grid gap-4 transition-opacity md:grid-cols-2 lg:grid-cols-3",
+            switching && "opacity-60"
+          )}
+          aria-busy={switching}
+        >
                 {view.plans.map((plan) => (
                   <SurfaceCard key={plan.id} className="flex flex-col">
                     <SurfaceCardHeader>

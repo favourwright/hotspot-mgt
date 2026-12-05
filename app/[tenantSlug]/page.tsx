@@ -72,7 +72,7 @@ export default async function TenantHomePage({ params, searchParams }: TenantHom
             kind: "choose" as const,
             items: selling.choices.map((c) => ({ ...c, href: hrefFor(c.key) })),
             notice: selling.notice
-              ? "That location isn't selling plans right now. Choose where you're connecting instead."
+              ? "That location isn't selling right now."
               : null,
           }
         : { kind: "empty" as const };

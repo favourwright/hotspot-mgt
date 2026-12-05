@@ -56,7 +56,7 @@ export function LocationPicker({ items, notice }: LocationPickerProps) {
       ))}
 
       <p className="pt-1 text-center text-sm text-muted-foreground">
-        A plan only works on the wifi of the location it&apos;s bought for.
+        Plans work only at their own location.
       </p>
     </div>
   );
@@ -64,6 +64,6 @@ export function LocationPicker({ items, notice }: LocationPickerProps) {
 
 function describe(item: LocationChoice): string {
   return item.planCount === 1
-    ? `1 plan, ${formatNaira(item.fromPrice)}`
-    : `${item.planCount} plans, from ${formatNaira(item.fromPrice)}`;
+    ? `1 plan · ${formatNaira(item.fromPrice)}`
+    : `${item.planCount} plans · from ${formatNaira(item.fromPrice)}`;
 }

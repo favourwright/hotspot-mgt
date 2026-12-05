@@ -142,11 +142,14 @@ export default async function PortalPlansPage({
               <EmptyMedia variant="icon">
                 <MapPin />
               </EmptyMedia>
-              <EmptyTitle>No plans on sale here yet</EmptyTitle>
-              <EmptyDescription>
-                {selling.name ?? "This wifi"} doesn&apos;t have any plans on
-                sale right now. Please ask {tenant.businessName} for help.
-              </EmptyDescription>
+              <EmptyTitle>
+                {selling.name ? `No plans at ${selling.name} yet` : "No plans here yet"}
+              </EmptyTitle>
+              {/* Points at the help already on the page rather than
+                  adding a second way to reach it. */}
+              {tenant.supportPhone && (
+                <EmptyDescription>Contact {tenant.businessName} below.</EmptyDescription>
+              )}
             </EmptyHeader>
           </Empty>
         ) : (

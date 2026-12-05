@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TriangleAlert } from "lucide-react";
 
@@ -16,8 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { portalHref, type PortalSession } from "@/lib/captive-portal";
-import { friendlyPortalError } from "@/lib/hotspot-errors";
+import { friendlyPortalError, portalErrorKey } from "@/lib/hotspot-errors";
 import { usePrivateMacConfirm } from "@/components/portal/private-mac-confirm";
+
+/** The sign-in attempt kept for the round trip through the router. */
+const ATTEMPT_KEY = "portal-attempt";
+const ATTEMPT_TTL_MS = 5 * 60_000;
 
 interface PortalLoginProps {
   session: PortalSession;
@@ -69,9 +73,60 @@ export function PortalLogin({
       continueLabel: "Connect anyway",
     });
 
+  // Set when the code that just failed belongs to another of this tenant's
+  // locations: then that, not "check the username", is the whole story.
+  const [elsewhere, setElsewhere] = useState<string | null>(null);
+
   // Whatever RouterOS said, turned into something the customer can act on.
   // Null when the attempt did not fail, so nothing renders on a first visit.
-  const failure = friendlyPortalError(session.error);
+  const failure = elsewhere
+    ? {
+        title: `This voucher is for ${elsewhere}`,
+        body: `It only works on ${elsewhere}'s wifi.`,
+        offerPlans: true,
+      }
+    : friendlyPortalError(session.error);
+
+  // A wrong code comes back from the router as "invalid username" without
+  // the code itself, so the attempt waits in this tab's session storage
+  // (it has just been in the router URL, so nothing new is exposed) and is
+  // read once, then dropped. See lib/voucher-elsewhere.ts.
+  useEffect(() => {
+    const raw = sessionStorage.getItem(ATTEMPT_KEY);
+    sessionStorage.removeItem(ATTEMPT_KEY);
+    if (!raw || !session.location) return;
+    if (portalErrorKey(session.error) !== "invalid-username") return;
+
+    let attempt: { username?: string; password?: string; at?: number };
+    try {
+      attempt = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!attempt.username || !attempt.password || Date.now() - (attempt.at ?? 0) > ATTEMPT_TTL_MS) return;
+
+    let cancelled = false;
+    fetch("/api/portal/voucher-location", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tenantSlug,
+        location: session.location,
+        username: attempt.username,
+        password: attempt.password,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((result) => {
+        const name = result?.data?.locationName;
+        if (!cancelled && typeof name === "string" && name) setElsewhere(name);
+      })
+      // A nicety: the generic message is still right if this fails.
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.error, session.location, tenantSlug]);
 
   /**
    * Hands the credentials to the router as a navigation.
@@ -89,15 +144,22 @@ export function PortalLogin({
     event.preventDefault();
 
     const form = new FormData(event.currentTarget);
+    const username = String(form.get("username") ?? "");
+    const password = String(form.get("password") ?? "");
     const url = new URL(session.linkLoginOnly);
-    url.searchParams.set("username", String(form.get("username") ?? ""));
-    url.searchParams.set("password", String(form.get("password") ?? ""));
+    url.searchParams.set("username", username);
+    url.searchParams.set("password", password);
     if (session.linkOrig) url.searchParams.set("dst", session.linkOrig);
 
     // Credentials are read before the warning opens, so what the customer
     // typed is what gets sent even if the form re-renders behind it.
     confirmPrivateMac(() => {
       setSubmitting(true);
+      try {
+        sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ username, password, at: Date.now() }));
+      } catch {
+        // Storage refused (private mode): only the nicer error is lost.
+      }
       // `assign`, not `replace`: a failed login bounces back to the router's
       // own error page, and Back has to return here rather than to whatever
       // the client was originally trying to reach.

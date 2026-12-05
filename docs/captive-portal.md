@@ -409,6 +409,17 @@ router's comment (the router wins) and the user profile's
 
 ## Sign-in errors, and the errors.txt we install
 
+**A code from another of the tenant's locations** fails on this router as
+"invalid username", and the message for that ("check the username and
+password") sends the customer to retype a code that is right. So after that
+failure the portal asks `/api/portal/voucher-location` whether the code and
+password belong to another location, and if so says "This voucher is for
+Graceland". The router does not hand the attempted code back, so the form
+keeps it in the tab's session storage for the round trip (it has just been in
+the router URL anyway) and drops it on read. Both credentials must match,
+so the lookup reveals nothing about codes the asker does not hold.
+→ `lib/voucher-elsewhere.ts`
+
 RouterOS reports a failed login by substituting `$(error)` into `login.html`,
 which our shim forwards to the portal as a query parameter. Left alone the
 customer reads the router's own words: *invalid username or password*, *no
