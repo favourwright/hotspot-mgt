@@ -55,6 +55,7 @@
     "test:portal-errors": "tsx scripts/test-portal-errors.mts",
     "test:mac-address": "tsx scripts/test-mac-address.mts",
     "test:portal-pages": "tsx scripts/test-portal-pages.mts",
+    "test:selling-location": "tsx scripts/test-selling-location.mts",
     "test:phone": "tsx scripts/test-phone.mts",
     "test:hotspot-drift": "tsx scripts/test-hotspot-drift.mts",
     "test:usage-totals": "tsx scripts/test-usage-totals.mts",

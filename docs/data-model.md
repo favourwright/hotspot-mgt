@@ -157,9 +157,11 @@ clear, and the customer reaches it through
 
 ### `Location`
 ```ts
-{ id, name, routerId, active, createdAt, updatedAt }
+{ id, name, routerId, active, publicKey, createdAt, updatedAt }
 ```
 A physical/logical site (e.g. "Main Branch") that references one `Router` by ID. Router credentials are never duplicated onto a location - always fetched via `routerId` when needed, so a credential only ever lives in one place.
+
+`publicKey` is the location's name in links (`graceland`): the router's portal redirect and the storefront's `?location=`. Unique per tenant, set once at create and **never changed on rename**, so a printed QR code keeps working. Nullable only for a row created by a build from before it existed; readers fall back to the id (`locationLinkKey`). → `lib/location-key.ts`, `lib/selling-location.ts`
 
 The schema permits many locations per router, but **the relationship is enforced as 1-1** in the UI and the API, because every router-side operation a location drives is router-wide rather than location-scoped. → [`docs/locations-and-routers.md`](locations-and-routers.md)
 

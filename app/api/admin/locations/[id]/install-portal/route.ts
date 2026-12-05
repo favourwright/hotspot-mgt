@@ -39,9 +39,11 @@ import {
   PORTAL_HTML_DIRECTORY,
   REQUIRED_PORTAL_FILES,
   buildPortalShim,
+  tenantPortalUrl,
   walledGardenHosts,
 } from "@/lib/hotspot-portal";
 import { refreshPlanMap } from "@/lib/plan-map";
+import { locationLinkKey } from "@/lib/location-key";
 
 /**
  * Installs the captive portal on a location's router.
@@ -209,14 +211,17 @@ export async function POST(
     //    them: `/tool fetch` is gated by RouterOS device-mode, which can
     //    only be changed by physically pressing the device's reset button.
     //    `fetch` stays as a fallback for the reverse case.
-    const { protocol, host: appHost } = new URL(appUrl);
-    const portalUrl = `${protocol}//${slug}.${appHost}/portal`;
-    const templateUrl = `${appUrl}/api/hotspot/portal-template/${slug}`;
+    //
+    //    The shim names this location, so the portal sells its plans and no
+    //    other location's (lib/selling-location.ts).
+    const portalUrl = tenantPortalUrl(slug)!;
+    const locationKey = locationLinkKey(locationData);
+    const templateUrl = `${appUrl}/api/hotspot/portal-template/${slug}?location=${encodeURIComponent(locationKey)}`;
 
     let shim = await writePortalShim(
       routerConfig,
       portalDirectory,
-      buildPortalShim(portalUrl)
+      buildPortalShim(portalUrl, locationKey)
     );
     let shimMethod = "rest";
 
@@ -273,6 +278,7 @@ export async function POST(
     const brandWrite = await writePortalBrand(routerConfig, portalDirectory, {
       brandName,
       branding,
+      shim: { portalUrl, locationKey },
     });
     pageErrors.push(...brandWrite.errors);
 

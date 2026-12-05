@@ -439,6 +439,13 @@ safe for the build still running, so migrate first, then deploy:
 npm run db:migrate -- --target production
 ```
 
+**Location link keys (`0019_location_public_key`)**: adds `locations.public_key` and fills it
+for every existing location in the same migration. Migrate first, then deploy. The
+first router-health pass after the deploy rewrites every installed portal once
+(`PORTAL_PAGES_VERSION` 4), which is what sends each router's location to the portal;
+until a router has had that pass, its visitors see the location step instead of plans
+when the tenant has more than one location.
+
 **The provider's fee on sales (`0015_sale_provider_fee`), once**, in this order:
 
 1. Knomad Pay deployed with `feeKobo` on charges (its repo; client 0.4.0 published).

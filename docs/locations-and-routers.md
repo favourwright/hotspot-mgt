@@ -28,7 +28,7 @@ So without the guard, a second location on the same router doesn't get its own a
 
 Two failures, neither of which raises an error - both look like success:
 
-**1. Portal install clobbers the other location.** `PORTAL_HTML_DIRECTORY` is the module-level constant `"hotspot-oga"` (`lib/hotspot-portal.ts`) - one directory for the whole router - and `setHotspotHtmlDirectory()` points *every* hotspot server profile on the router at it. Installing for location B overwrites location A's portal. Worse, the shim redirects to `https://<slug>.<host>/portal`, which is tenant-scoped rather than location-scoped, so A's customers land on B's checkout.
+**1. Portal install clobbers the other location.** `PORTAL_HTML_DIRECTORY` is the module-level constant `"hotspot-oga"` (`lib/hotspot-portal.ts`) - one directory for the whole router - and `setHotspotHtmlDirectory()` points *every* hotspot server profile on the router at it. Installing for location B overwrites location A's portal. Worse, the shim names one location (`?location=<key>`, see `docs/captive-portal.md`), so A's customers would be sold B's plans.
 
 **2. Uninstall then restores onto our own directory.** Install used to record `portalPreviousHtmlDirectory: directory.data?.previous?.[0] ?? "hotspot"`. On B's install the previous directory is *already* `"hotspot-oga"`, so B stored our own directory as the thing to restore. Uninstall then points the router back at `hotspot-oga` - which still exists, because the shim is deliberately left on disk - so our portal keeps serving after an uninstall that reported success, with the walled garden withdrawn from under it. Customers get sent to a page their own router now blocks. The tenant's original pages aren't recoverable from what we stored.
 

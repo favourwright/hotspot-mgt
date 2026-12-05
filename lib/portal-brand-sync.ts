@@ -1,6 +1,7 @@
 /**
  * Keeps the router-rendered portal pages (every file in `routerPortalPages`:
- * the redirect and error pages, `alogin.html`, `status.html`) and the
+ * the login shim, the redirect and error pages, `alogin.html`,
+ * `status.html`) and the
  * `brand.json` they read in step with the tenant's branding and with the
  * page builders.
  *
@@ -52,7 +53,11 @@ export function brandSyncKey(
 export async function writePortalBrand(
   config: RouterConfig,
   directory: string,
-  values: { brandName: string; branding: EffectiveBranding | null }
+  values: {
+    brandName: string;
+    branding: EffectiveBranding | null;
+    shim: { portalUrl: string; locationKey: string };
+  }
 ): Promise<{ success: boolean; errors: string[] }> {
   const errors: string[] = [];
 
@@ -60,7 +65,7 @@ export async function writePortalBrand(
   // file it reads is there.
   const files: Array<[string, string]> = [
     [BRAND_FILE, buildBrandFile(values.branding)],
-    ...routerPortalPages({ brandName: values.brandName }),
+    ...routerPortalPages({ brandName: values.brandName, shim: values.shim }),
   ];
   for (const [filename, contents] of files) {
     const written = await writePortalFile(config, directory, filename, contents);

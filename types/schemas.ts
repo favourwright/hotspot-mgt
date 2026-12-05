@@ -29,6 +29,8 @@ export const LocationSchema = z.object({
   name: z.string().min(2),
   routerId: z.string().min(1, "Router is required"),
   active: z.boolean(),
+  /** Its name in links, set once at create; see lib/location-key.ts. */
+  publicKey: z.string().nullable().optional(),
   createdAt: z.date(),
   updatedAt: z.date().optional(),
   // Captive portal state, written by the install/uninstall endpoints.

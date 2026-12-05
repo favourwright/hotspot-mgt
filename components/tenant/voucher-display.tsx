@@ -164,6 +164,13 @@ export function TenantVoucherDisplay({
                     <p className="text-xs text-muted-foreground">Plan</p>
                     <p className="font-medium">{voucher.planName}</p>
                   </div>
+                  {/* A voucher works only on its own location's router. */}
+                  {voucher.locationName && (
+                    <div>
+                      <p className="text-xs text-muted-foreground">Works at</p>
+                      <p className="font-medium">{voucher.locationName}</p>
+                    </div>
+                  )}
                   <div>
                     <p className="text-xs text-muted-foreground">Created</p>
                     <p className="font-medium">

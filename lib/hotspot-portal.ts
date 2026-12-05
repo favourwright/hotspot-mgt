@@ -58,14 +58,21 @@ export function walledGardenHosts(rootDomain: string): string[] {
  * `-esc` variants are used wherever MikroTik offers one, since these values
  * land in a query string -- an unescaped `link-orig` containing its own
  * `?foo=bar` would otherwise truncate everything after it.
+ *
+ * `location` is ours, not a MikroTik variable: the location this router
+ * backs, as its link key, so the portal sells that location's plans and no
+ * other's (lib/selling-location.ts). It is fixed at write time, which is
+ * why the shim is one of the pages router-health keeps in step
+ * (`routerPortalPages`). Null only from a caller that has no location.
  */
-export function buildPortalShim(portalUrl: string): string {
+export function buildPortalShim(portalUrl: string, locationKey: string | null): string {
   const query = [
     "mac=$(mac-esc)",
     "ip=$(ip)",
     "link-login-only=$(link-login-only)",
     "link-orig=$(link-orig-esc)",
     "error=$(error)",
+    ...(locationKey ? [`location=${encodeURIComponent(locationKey)}`] : []),
   ].join("&");
 
   const target = `${portalUrl}?${query}`;
@@ -376,13 +383,32 @@ function showData(quota){
  * router page on every installed portal on the next pass, without anyone
  * reinstalling. Version 2 is the first to read brand.json; version 3 is the
  * first to write rlogin.html, redirect.html and error.html, which repairs
- * every portal installed without them.
+ * every portal installed without them. Version 4 writes `login.html` (the
+ * shim) here too, carrying the location's key, which is how every router
+ * installed before keys existed starts sending its location.
  */
-export const PORTAL_PAGES_VERSION = 3;
+export const PORTAL_PAGES_VERSION = 4;
 
 interface PageValues {
   /** The tenant's own name, so the page is not anonymous. */
   brandName: string;
+}
+
+/**
+ * Where a tenant's portal lives: their own subdomain, so it arrives already
+ * branded and the walled garden only has to allow one wildcard. Null when
+ * the app URL is not configured.
+ */
+export function tenantPortalUrl(slug: string): string | null {
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (!appUrl) return null;
+  const { protocol, host } = new URL(appUrl);
+  return `${protocol}//${slug}.${host}/portal`;
+}
+
+interface RouterPageValues extends PageValues {
+  /** The shim's target and the location it names; see buildPortalShim. */
+  shim: { portalUrl: string; locationKey: string };
 }
 
 function shell(
@@ -666,8 +692,9 @@ export const REQUIRED_PORTAL_FILES = [
  * the login shim and the data files. One list, so install and router-health
  * can never write different sets.
  */
-export function routerPortalPages(values: PageValues): Array<[string, string]> {
+export function routerPortalPages(values: RouterPageValues): Array<[string, string]> {
   return [
+    ["login.html", buildPortalShim(values.shim.portalUrl, values.shim.locationKey)],
     ["rlogin.html", buildRedirectPage("rlogin")],
     ["redirect.html", buildRedirectPage("redirect")],
     ["error.html", buildErrorPage(values)],

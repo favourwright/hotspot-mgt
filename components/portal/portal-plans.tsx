@@ -57,6 +57,12 @@ interface PortalPlansProps {
   checkout: PortalCheckoutConfig;
   /** The tenant's `portalMacNotice` switch - see usePrivateMacConfirm. */
   showMacNotice: boolean;
+  /**
+   * The location this page is selling for. Sent with the purchase instead
+   * of each plan's own, so the server refuses a plan from anywhere else
+   * (lib/purchase-eligibility.ts) rather than trusting the list it came from.
+   */
+  locationId: string;
 }
 
 /**
@@ -83,6 +89,7 @@ export function PortalPlans({
   tenantSlug,
   checkout,
   showMacNotice,
+  locationId,
 }: PortalPlansProps) {
   const { user, loading: authLoading } = useAuth();
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
@@ -195,6 +202,7 @@ export function PortalPlans({
           plan={selectedPlan}
           session={session}
           tenantSlug={tenantSlug}
+          locationId={locationId}
           amount={pricing ?? selectedPlan?.price ?? 0}
         />
       )}

@@ -5,6 +5,8 @@ interface PortalBrandHeaderProps {
   subtitle: string;
   /** Null for the default look: the plan lacks it, or nothing is saved. */
   branding: EffectiveBranding | null;
+  /** Under the subtitle: the location chip or switcher, when there is one. */
+  children?: React.ReactNode;
 }
 
 /**
@@ -26,6 +28,7 @@ export function PortalBrandHeader({
   businessName,
   subtitle,
   branding,
+  children,
 }: PortalBrandHeaderProps) {
   const accent = normalizeAccentColor(branding?.accentColor);
 
@@ -44,6 +47,7 @@ export function PortalBrandHeader({
       )}
       <h1 className="text-3xl font-semibold tracking-tight">{businessName}</h1>
       <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
+      {children && <div className="mt-3 flex justify-center">{children}</div>}
     </div>
   );
 }

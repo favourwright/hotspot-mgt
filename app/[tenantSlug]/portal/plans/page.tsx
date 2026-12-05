@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { requireTenant } from "@/lib/tenant-context";
-import { getCachedActivePlans } from "@/lib/plans-cache";
+import { resolveSellingLocation } from "@/lib/selling-location";
 import {
   parsePortalSession,
   portalHref,
@@ -18,6 +18,16 @@ import { PortalPlans } from "@/components/portal/portal-plans";
 import { PortalSupport } from "@/components/portal/portal-support";
 import { PortalUnavailable } from "@/components/portal/portal-unavailable";
 import { PortalBrandHeader } from "@/components/portal/portal-brand-header";
+import { LocationPicker } from "@/components/shared/location-picker";
+import { ConnectedLocationChip } from "@/components/shared/location-chip";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/system/empty-state";
+import { MapPin } from "lucide-react";
 
 interface PortalPlansPageProps {
   params: Promise<{ tenantSlug: string }>;
@@ -70,33 +80,84 @@ export default async function PortalPlansPage({
     return <PortalUnavailable businessName={tenant.businessName} />;
   }
 
-  const plans = await getCachedActivePlans(tenant.id);
+  // Only the plans of the location whose router sent this visitor, never a
+  // list across locations: a voucher works on its own router alone. The
+  // router names its location in the redirect (`session.location`); see
+  // lib/selling-location.ts for what happens when it does not.
+  const [selling, branding] = await Promise.all([
+    resolveSellingLocation({
+      tenantId: tenant.id,
+      mode: "portal",
+      requestedKey: session.location,
+    }),
+    // No database read: the plan lookup is cached, and a tenant with
+    // nothing saved skips even that.
+    getPortalBranding(tenant.planId, tenant.branding),
+  ]);
+
+  const plans = selling.kind === "known" ? selling.plans : [];
 
   // Amount, split and customer-limit check, all resolved here rather than
   // through the authenticated checkout APIs -- a guest on the paywall has no
   // token to call those with. See lib/portal-checkout.ts.
   const checkout = await getPortalCheckoutConfig(tenant, plans);
 
-  // No Firestore read: the plan lookup is cached, and a tenant with nothing
-  // saved skips even that.
-  const branding = await getPortalBranding(tenant.planId, tenant.branding);
+  const plansPath = `/${tenantSlug}/portal/plans`;
 
   return (
     <AppShell>
       <PageContent width="prose" className="py-6">
         <PortalBrandHeader
           businessName={tenant.businessName}
-          subtitle="Pick a plan to get online"
+          subtitle={
+            selling.kind === "choose"
+              ? "Which wifi are you connected to?"
+              : "Pick a plan to get online"
+          }
           branding={branding}
-        />
+        >
+          {/* Only when the router said so: "connected at" is a claim about
+              this wifi, which a lone location's fallback cannot make. */}
+          {selling.kind === "known" && session.location && (
+            <ConnectedLocationChip name={selling.location.name} />
+          )}
+        </PortalBrandHeader>
 
-        <PortalPlans
-          plans={plans}
-          session={session}
-          tenantSlug={tenantSlug}
-          checkout={checkout}
-          showMacNotice={tenant.portalMacNotice}
-        />
+        {selling.kind === "choose" ? (
+          <LocationPicker
+            notice={
+              selling.notice
+                ? "We couldn't tell which location this wifi belongs to. Choose the one you're connected to."
+                : null
+            }
+            items={selling.choices.map((choice) => ({
+              ...choice,
+              href: portalHref(plansPath, { ...session, location: choice.key }),
+            }))}
+          />
+        ) : selling.kind === "not-selling" ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <MapPin />
+              </EmptyMedia>
+              <EmptyTitle>No plans on sale here yet</EmptyTitle>
+              <EmptyDescription>
+                {selling.name} doesn&apos;t have any plans on sale right now.
+                Please ask {tenant.businessName} for help.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <PortalPlans
+            plans={plans}
+            session={session}
+            tenantSlug={tenantSlug}
+            checkout={checkout}
+            showMacNotice={tenant.portalMacNotice}
+            locationId={selling.kind === "known" ? selling.location.id : ""}
+          />
+        )}
 
         <PortalSupport
           supportPhone={tenant.supportPhone}

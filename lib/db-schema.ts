@@ -249,10 +249,15 @@ export const locations = app.table(
     portalPreviousProfiles: jsonb(),
     portalPreviousHtmlDirectory: text(),
     macLoginSupported: boolean(),
+    // The location's name in links: the router's portal redirect, the
+    // storefront's ?location=. Set once at create, never on rename, so a
+    // printed QR code keeps working. Nullable only for rows created by a
+    // build from before it existed; readers fall back to the id.
+    publicKey: text(),
     createdAt: createdAt(),
     updatedAt: ts(),
   },
-  (t) => [index().on(t.tenantId, t.createdAt)],
+  (t) => [index().on(t.tenantId, t.createdAt), uniqueIndex().on(t.tenantId, t.publicKey)],
 );
 
 export const plans = app.table(

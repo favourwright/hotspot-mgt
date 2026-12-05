@@ -103,6 +103,7 @@ import {
 import { missingLoginChanges, type MissingLoginView } from "@/lib/missing-logins";
 import { getPortalBranding } from "@/lib/portal-branding";
 import { brandSyncKey, portalBrandName, writePortalBrand } from "@/lib/portal-brand-sync";
+import { locationLinkKey } from "@/lib/location-key";
 import type { EffectiveBranding } from "@/lib/branding";
 import { TenantBrandingSchema, type TenantBranding } from "@/types/schemas";
 import { writePortalFile } from "@/lib/mikrotik";
@@ -116,7 +117,7 @@ import { ensureTenantPayee } from "@/lib/knomad-pay-payees";
 import { resolveSaleBuyer } from "@/lib/sale-buyer";
 import { runDueDeliveries } from "@/lib/webhooks";
 import { runStatsRollup } from "@/lib/stats-rollup";
-import { PLAN_MAP_FILE, buildPlanMap } from "@/lib/hotspot-portal";
+import { PLAN_MAP_FILE, buildPlanMap, tenantPortalUrl } from "@/lib/hotspot-portal";
 import { getPlanFeeState } from "@/lib/fee-waivers";
 import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
 import { sendDueOverflowStatements } from "@/lib/overflow-statement";
@@ -173,6 +174,8 @@ async function activeTenants(): Promise<
     businessName: string;
     /** The name on the router-rendered portal pages (lib/portal-brand-sync.ts). */
     portalName: string;
+    /** Where the router's login shim sends visitors (tenantPortalUrl). */
+    portalUrl: string | null;
     /** Whether the plan includes custom branding is read off this. */
     planId: string | null;
     branding: TenantBranding | null;
@@ -198,6 +201,7 @@ async function activeTenants(): Promise<
       id: data.id,
       businessName: data.businessName || data.id,
       portalName: portalBrandName(data),
+      portalUrl: data.slug ? tenantPortalUrl(data.slug) : null,
       planId: data.planId || null,
       branding: branding.success ? branding.data : null,
     };
@@ -246,6 +250,7 @@ async function runRouterHealth(): Promise<Omit<CronResult, "job" | "ms">> {
       (portalBrand ??= getPortalBranding(tenant.planId, tenant.branding).then(
         (branding) => ({
           brandName: tenant.portalName,
+          portalUrl: tenant.portalUrl,
           branding,
           key: brandSyncKey(branding, tenant.branding?.version ?? 0),
         })
@@ -462,6 +467,7 @@ async function syncRouterUsers(
       name: locationsTable.name,
       portalHtmlDirectory: locationsTable.portalHtmlDirectory,
       portalBrandSynced: locationsTable.portalBrandSynced,
+      publicKey: locationsTable.publicKey,
     })
     .from(locationsTable)
     .where(and(eq(locationsTable.tenantId, tenantId), eq(locationsTable.routerId, routerId)))
@@ -849,11 +855,13 @@ interface LocationOnRouter {
   name: string;
   portalHtmlDirectory: string | null;
   portalBrandSynced: string | null;
+  publicKey: string | null;
 }
 
 /** What router-health writes into a tenant's portals, and the key it is recorded under. */
 interface PortalBrand {
   brandName: string;
+  portalUrl: string | null;
   branding: EffectiveBranding | null;
   key: string;
 }
@@ -870,6 +878,10 @@ async function syncPortalBrands(
   locations: LocationOnRouter[],
   brand: PortalBrand
 ): Promise<void> {
+  // Without it there is no shim to write, and pages without their shim
+  // must not be recorded as in step.
+  const portalUrl = brand.portalUrl;
+  if (!portalUrl) return;
   const written = new Map<string, boolean>();
 
   for (const location of locations) {
@@ -877,11 +889,18 @@ async function syncPortalBrands(
     if (!directory) continue;
     if (location.portalBrandSynced === brand.key) continue;
 
-    let ok = written.get(directory);
+    // The shim names its location, so a write is only shared by locations
+    // that would write the same one.
+    const locationKey = locationLinkKey(location);
+    const writeKey = `${directory}\n${locationKey}`;
+    let ok = written.get(writeKey);
     if (ok === undefined) {
-      const result = await writePortalBrand(config, directory, brand);
+      const result = await writePortalBrand(config, directory, {
+        ...brand,
+        shim: { portalUrl, locationKey },
+      });
       ok = result.success;
-      written.set(directory, ok);
+      written.set(writeKey, ok);
       if (!ok) {
         console.error(
           `[router-health] portal branding in ${directory}: ${result.errors.join("; ")}`

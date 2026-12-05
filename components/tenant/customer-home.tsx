@@ -24,7 +24,10 @@ import { Greeting } from "@/components/system/greeting"
 import { Amount } from "@/components/system/amount"
 import { formatDeviceLimit, formatNaira } from "@/lib/utils"
 import { useAuth } from "@/providers/auth-provider"
-import { Plan, Location } from "@/types/schemas"
+import { Plan } from "@/types/schemas"
+import { LocationPicker } from "@/components/shared/location-picker"
+import { LocationSwitcher } from "@/components/shared/location-chip"
+import type { LocationChoice } from "@/lib/selling-location"
 import {
   Empty,
   EmptyDescription,
@@ -40,14 +43,30 @@ interface TenantCustomerHomeProps {
     slug: string
     businessName: string
   }
-  plans: Plan[]
-  locations: Location[]
+  /**
+   * What the storefront is showing, as lib/selling-location.ts decided it:
+   * one location's plans, the "where are you connecting?" step, or nothing
+   * on sale anywhere. Never plans from more than one location.
+   */
+  view:
+    | {
+        kind: "plans"
+        location: LocationChoice
+        plans: Plan[]
+        /** Every selling location to switch to; one or none hides it. */
+        switcher: Array<{ key: string; name: string; href: string }>
+      }
+    | {
+        kind: "choose"
+        items: Array<LocationChoice & { href: string }>
+        notice: string | null
+      }
+    | { kind: "empty" }
 }
 
 export function TenantCustomerHome({
   tenant,
-  plans,
-  locations,
+  view,
 }: TenantCustomerHomeProps) {
   const { user } = useAuth()
   const router = useRouter()
@@ -87,7 +106,9 @@ export function TenantCustomerHome({
       const response = await fetch(
         `/api/tenant/${tenant.slug}/can-purchase?planId=${encodeURIComponent(
           plan.id
-        )}&locationId=${encodeURIComponent(plan.locationId)}`
+        )}&locationId=${encodeURIComponent(
+          view.kind === "plans" ? view.location.id : plan.locationId
+        )}`
       )
       const data = await response.json()
 
@@ -127,15 +148,22 @@ export function TenantCustomerHome({
     }
   }
 
-  // Group plans by location
-  const plansByLocation = locations
-    .map((location) => ({
-      location,
-      plans: plans.filter((plan) => plan.locationId === location.id),
-    }))
-    .filter((group) => group.plans.length > 0)
+  if (view.kind === "choose") {
+    return (
+      <AppShell>
+        <TenantNav businessName={tenant.businessName} slug={tenant.slug} />
+        <PageContent width="prose">
+          <PageHeader
+            title={<Greeting />}
+            description="Where are you connecting?"
+          />
+          <LocationPicker items={view.items} notice={view.notice} />
+        </PageContent>
+      </AppShell>
+    )
+  }
 
-  if (plansByLocation.length === 0) {
+  if (view.kind === "empty") {
     return (
       <AppShell>
         <TenantNav businessName={tenant.businessName} slug={tenant.slug} />
@@ -174,6 +202,15 @@ export function TenantCustomerHome({
         <PageHeader
           title={<Greeting />}
           description="Select a plan to get started with internet access"
+          action={
+            view.switcher.length > 1 ? (
+              <LocationSwitcher
+                name={view.location.name}
+                currentKey={view.location.key}
+                options={view.switcher}
+              />
+            ) : undefined
+          }
         />
 
         {blockedMessage && (
@@ -183,15 +220,8 @@ export function TenantCustomerHome({
           </Alert>
         )}
 
-        <div className="space-y-10">
-          {plansByLocation.map(({ location, plans }) => (
-            <section key={location.id} className="space-y-4">
-              <h2 className="text-xl font-medium tracking-tight">
-                {location.name}
-              </h2>
-
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {plans.map((plan) => (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {view.plans.map((plan) => (
                   <SurfaceCard key={plan.id} className="flex flex-col">
                     <SurfaceCardHeader>
                       <SurfaceCardTitle>{plan.name}</SurfaceCardTitle>
@@ -234,9 +264,6 @@ export function TenantCustomerHome({
                     </SurfaceCardFooter>
                   </SurfaceCard>
                 ))}
-              </div>
-            </section>
-          ))}
         </div>
       </PageContent>
 

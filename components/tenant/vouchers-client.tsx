@@ -111,6 +111,9 @@ export function TenantVouchersClient({
                       <SurfaceCardTitle>{voucher.planName}</SurfaceCardTitle>
                       <SurfaceCardDescription>
                         {formatDate(voucher.createdAt)}
+                        {/* A voucher works only on its own location's
+                            router, so say which. */}
+                        {voucher.locationName && ` · Works at ${voucher.locationName}`}
                       </SurfaceCardDescription>
                     </div>
                     <Badge

@@ -20,6 +20,13 @@ export interface PortalSession {
   linkOrig: string | null;
   /** A failure message from a previous attempt, passed back by the router. */
   error: string | null;
+  /**
+   * The location whose router sent the visitor, as its link key. Written
+   * into the router's redirect at install (lib/hotspot-portal.ts), so it is
+   * the router's answer, not the visitor's; lib/selling-location.ts never
+   * swaps it for another location. Null from a router not yet sent its key.
+   */
+  location: string | null;
 }
 
 const PARAM_KEYS = {
@@ -28,6 +35,7 @@ const PARAM_KEYS = {
   linkLoginOnly: ["link-login-only", "linkLoginOnly"],
   linkOrig: ["link-orig", "linkOrig", "dst"],
   error: ["error"],
+  location: ["location"],
 } as const;
 
 type RawParams = Record<string, string | string[] | undefined>;
@@ -66,6 +74,7 @@ export function parsePortalSession(params: RawParams): PortalSession {
     linkLoginOnly: safeLoginUrl(read(params, PARAM_KEYS.linkLoginOnly)),
     linkOrig: read(params, PARAM_KEYS.linkOrig),
     error: read(params, PARAM_KEYS.error),
+    location: read(params, PARAM_KEYS.location),
   };
 }
 
@@ -84,6 +93,7 @@ export function withDevFallback(session: PortalSession): PortalSession {
     linkLoginOnly: "http://10.5.50.1/login",
     linkOrig: session.linkOrig ?? "http://example.com",
     error: session.error,
+    location: session.location,
   };
 }
 
@@ -114,6 +124,7 @@ export function portalSessionQuery(session: PortalSession): string {
   if (session.linkLoginOnly)
     params.set("link-login-only", session.linkLoginOnly);
   if (session.linkOrig) params.set("link-orig", session.linkOrig);
+  if (session.location) params.set("location", session.location);
 
   return params.toString();
 }

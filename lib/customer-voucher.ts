@@ -13,6 +13,8 @@
 export interface CustomerVoucher {
   id: string;
   planName: string;
+  /** Where it works: a voucher logs in only on its own location's router. */
+  locationName: string | null;
   status: "active" | "expired" | "failed" | "superseded";
   username: string;
   password: string;
@@ -38,6 +40,7 @@ export function serializeCustomerVoucher(
   return {
     id,
     planName: String(data.planName ?? ""),
+    locationName: typeof data.locationName === "string" && data.locationName ? data.locationName : null,
     status: data.status as CustomerVoucher["status"],
     username: String(data.username ?? ""),
     password: String(data.password ?? ""),

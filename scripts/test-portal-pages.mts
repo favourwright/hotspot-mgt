@@ -34,14 +34,15 @@ function check(label: string, ok: boolean, detail = "") {
 
 // ------------------------------------------------ every required file is written
 
-const pages = routerPortalPages({ brandName: "Test Venue" });
+const pages = routerPortalPages({
+  brandName: "Test Venue",
+  shim: { portalUrl: "https://x.example/portal", locationKey: "graceland" },
+});
 const written = new Set(pages.map(([name]) => name));
-// login.html is the shim, written separately by install.
-written.add("login.html");
 
 check(
   "routerPortalPages writes each filename once",
-  written.size === pages.length + 1,
+  written.size === pages.length,
   pages.map(([name]) => name).join(", ")
 );
 
@@ -60,7 +61,20 @@ for (const [name, contents] of pages) {
   check(`${name} is not empty`, contents.trim().length > 0);
 }
 
-check("the shim is not empty", buildPortalShim("https://x.example/portal").length > 0);
+check("the shim is not empty", buildPortalShim("https://x.example/portal", null).length > 0);
+
+// ------------------------------------------------ the shim names its location
+
+const shim = pages.find(([name]) => name === "login.html")?.[1] ?? "";
+check("the synced shim carries location=graceland", shim.includes("location=graceland"), shim);
+check(
+  "a location key is escaped into the shim",
+  buildPortalShim("https://x.example/portal", 'a"<b').includes("location=a%22%3Cb"),
+);
+check(
+  "a shim without a location has no location param",
+  !buildPortalShim("https://x.example/portal", null).includes("location="),
+);
 
 // ------------------------------------------------ the redirect pages send a 302
 

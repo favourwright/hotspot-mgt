@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { getTenant } from "@/lib/tenant-context";
-import { buildPortalShim } from "@/lib/hotspot-portal";
+import { buildPortalShim, tenantPortalUrl } from "@/lib/hotspot-portal";
 
 /**
  * Serves the `login.html` shim a router installs for a tenant.
@@ -12,7 +12,7 @@ import { buildPortalShim } from "@/lib/hotspot-portal";
  * and the slug is already in every portal URL.
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
@@ -22,17 +22,17 @@ export async function GET(
     return new Response("Unknown portal", { status: 404 });
   }
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
-  if (!appUrl) {
+  const portalUrl = tenantPortalUrl(tenant.slug);
+  if (!portalUrl) {
     return new Response("App URL not configured", { status: 500 });
   }
 
-  // The tenant's own subdomain, so the portal arrives already branded and
-  // the walled garden only has to allow one wildcard.
-  const { protocol, host } = new URL(appUrl);
-  const portalUrl = `${protocol}//${tenant.slug}.${host}/portal`;
+  // The location the install asked for, passed through as given: it only
+  // picks which plans the portal shows, and the portal checks it against
+  // the tenant's own locations (lib/selling-location.ts).
+  const location = request.nextUrl.searchParams.get("location");
 
-  return new Response(buildPortalShim(portalUrl), {
+  return new Response(buildPortalShim(portalUrl, location), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       // The router re-fetches this on every install; a stale cached copy

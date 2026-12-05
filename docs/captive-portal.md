@@ -29,6 +29,30 @@ Signing in to the Wi-Fi with an existing voucher is unaffected and still
 needs no account: that is the "Have a voucher?" form, which posts straight to
 the router.
 
+## Every visit is for one location
+
+A voucher works only on its own location's router, so the portal sells the
+plans of the location whose router sent the visitor and no other's. The
+router says which: the shim it serves as `login.html` carries
+`location=<publicKey>` beside the MikroTik variables, and `PortalSession`
+carries it between the two routes like `mac`. `lib/selling-location.ts` is
+the one place that turns it into plans, for the portal and the storefront
+alike, and the checkout sends the page's location rather than the plan's,
+so `purchase-eligibility.ts` refuses a plan from anywhere else.
+
+On the portal the router's answer is final. A key naming a location with
+nothing on sale shows "no plans on sale here", never the other location's
+plans; no key at all (a router not yet sent one) shows the location step,
+never a mixed list. The page says "Connected at <name>" only when the router
+named it.
+
+Before 2026-12-05 the shim carried no location and `/portal/plans` listed
+every plan the tenant had: starlinkkonnect's second router, "Graceland",
+offered the first router's plans, and buying one would have put the voucher
+on a router the buyer was not on. The shim is now one of the pages
+router-health keeps in step (`PORTAL_PAGES_VERSION` 4), which is how every
+router installed before then got its key without a reinstall.
+
 ## Two routes, not one page
 
 The portal is `/{slug}/portal` and `/{slug}/portal/plans`, and the split is
@@ -209,7 +233,7 @@ The order is load-bearing, and `install-portal/route.ts` says so inline. Briefly
 
 1. **Walled garden first.** Clients must be able to reach `ogawifi.online` *before* anything redirects them there. Swapping the pages first would send every customer to a host their own router still blocks. **Any host failing stops the install** with a 502, before anything is switched. It used to be reported and ignored. If the tenant's decision hook has a verification page, its host is added here too, under its own comment (`ogawifi hook`), so "Verify your account" works from behind the paywall. That one alone is not fatal.
 2. **Create the directory.** `hotspot-oga`, from `PORTAL_HTML_DIRECTORY` in `lib/hotspot-portal.ts`. `/tool fetch` won't create one.
-3. **Write the shim** - a one-line redirect page - over the REST API, falling back to `/tool fetch` if that's refused. MikroTik's stock pages are never overwritten; we write a *new* directory alongside them.
+3. **Write the shim** - a one-line redirect page naming this location - over the REST API, falling back to `/tool fetch` (`portal-template/{slug}?location=`) if that's refused. MikroTik's stock pages are never overwritten; we write a *new* directory alongside them.
 4. **Write every other page** (`routerPortalPages`), `brand.json`, `errors.txt` and `plan.json`.
 5. **Check the files are there.** `missingPortalFiles` looks up each name in `REQUIRED_PORTAL_FILES` on the router, and any miss stops the install with a 502 while the tenant's own pages are still serving. A write that reported success is not proof; a missing file is a 404 in front of customers.
 6. **Switch the hotspot over**, by pointing every hotspot server profile's `html-directory` at ours.
@@ -345,7 +369,8 @@ Unlike `plan.json` it is **not rewritten on every pass**.
 `lib/portal-brand-sync.ts` builds a key from `PORTAL_PAGES_VERSION` and the
 branding's version (or none, while the plan lacks the feature), and each location stores
 the key it was last written with in `portalBrandSynced`. `router-health`
-writes `brand.json` and every page in `routerPortalPages` only where that
+writes `brand.json` and every page in `routerPortalPages` (the shim
+included, since version 4) only where that
 key has fallen behind, and records it only when all of them landed. Three things move it: an
 owner saving, a move to or from a plan with the feature, and a bump of
 `PORTAL_PAGES_VERSION`.

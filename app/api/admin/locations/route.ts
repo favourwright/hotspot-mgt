@@ -14,6 +14,7 @@ import { assertWithinPlanLimit, planLimitCheck } from "@/lib/plan-resource-limit
 import { CapacityError, createWithinCapacity } from "@/lib/tenant-capacity";
 import { testRouterConnection } from "@/lib/mikrotik";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
+import { uniqueLocationKey } from "@/lib/location-key";
 import { z } from "zod";
 
 const createLocationSchema = z.object({
@@ -206,9 +207,15 @@ export async function POST(request: NextRequest) {
       },
       write: async (tx) => {
         const now = new Date();
+        // Inside the capacity lock, so two creates cannot pick the same key.
+        const keys = await tx
+          .select({ key: locationsTable.publicKey })
+          .from(locationsTable)
+          .where(eq(locationsTable.tenantId, tenantId));
+        const publicKey = uniqueLocationKey(name, keys.map((k) => k.key));
         const [row] = await tx
           .insert(locationsTable)
-          .values({ id: newId(), tenantId, name, routerId, active: true, createdAt: now, updatedAt: now })
+          .values({ id: newId(), tenantId, name, routerId, active: true, publicKey, createdAt: now, updatedAt: now })
           .returning();
         return row;
       },

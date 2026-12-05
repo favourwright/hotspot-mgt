@@ -35,6 +35,12 @@ interface PortalCheckoutDialogProps {
   session: PortalSession;
   tenantSlug: string;
   /**
+   * The location the page is selling for, sent in place of the plan's own:
+   * the server refuses a plan that is not this location's, so a stale or
+   * edited page cannot put a voucher on another router.
+   */
+  locationId: string;
+  /**
    * Server-computed, in kobo, fee passthrough already applied. For display:
    * the charge itself is created by /api/purchase/initiate.
    */
@@ -70,6 +76,7 @@ export function PortalCheckoutDialog({
   plan,
   session,
   tenantSlug,
+  locationId,
   amount,
 }: PortalCheckoutDialogProps) {
   const { user } = useAuth();
@@ -106,7 +113,7 @@ export function PortalCheckoutDialog({
         const response = await fetch(
           `/api/tenant/${tenantSlug}/can-purchase?planId=${encodeURIComponent(
             plan.id
-          )}&locationId=${encodeURIComponent(plan.locationId)}`
+          )}&locationId=${encodeURIComponent(locationId)}`
         );
         const data = await response.json();
         if (cancelled) return;
@@ -141,7 +148,7 @@ export function PortalCheckoutDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, plan, user, tenantSlug]);
+  }, [open, plan, user, tenantSlug, locationId]);
 
   const handlePay = async () => {
     if (!plan || !user) return;
@@ -166,7 +173,7 @@ export function PortalCheckoutDialog({
         body: JSON.stringify({
           tenantSlug,
           planId: plan.id,
-          locationId: plan.locationId,
+          locationId,
           // Kept with the checkout so the `charge.success` webhook can
           // fulfil this sale, and log this device in, without the browser.
           // This is the flow where that matters most: the buyer is behind
@@ -180,11 +187,11 @@ export function PortalCheckoutDialog({
           intent,
           // A checkout an earlier tap could not start because the payment
           // provider did not answer; the server resumes it if it still can.
-          resumeReference: resumableCheckout(tenantSlug, plan.id, plan.locationId),
+          resumeReference: resumableCheckout(tenantSlug, plan.id, locationId),
         }),
       });
       const result = await response.json();
-      rememberCheckoutAnswer(tenantSlug, plan.id, plan.locationId, result.data?.resumeReference);
+      rememberCheckoutAnswer(tenantSlug, plan.id, locationId, result.data?.resumeReference);
 
       if (!response.ok || !result.success) {
         setLinkHref(result.data?.canLink ? linkStartHref(tenantSlug) : null);
