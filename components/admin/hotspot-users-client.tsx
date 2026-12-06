@@ -82,9 +82,12 @@ import {
 import { LiveToggle, useLivePreference } from "@/components/admin/live-toggle"
 import type { MergedHotspotUser, UserStatus } from "@/lib/hotspot-users"
 import type { ActiveSession } from "@/lib/mikrotik"
+import { rememberAdminLocation } from "@/lib/location-cookie"
 
 interface HotspotUsersClientProps {
   locations: { id: string; name: string }[]
+  /** The location last chosen on an admin page (lib/admin-location.ts). */
+  initialLocationId: string | null
 }
 
 const STATUS_FILTERS: { value: string; label: string }[] = [
@@ -209,7 +212,7 @@ function formatDate(iso: string | null): string {
   })
 }
 
-export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
+export function HotspotUsersClient({ locations, initialLocationId }: HotspotUsersClientProps) {
   const searchParams = useSearchParams()
 
   // Filters live in the URL so a reload, a shared link, or coming back from
@@ -218,7 +221,7 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
   const [locationId, setLocationId] = useState<string | null>(() => {
     const requested = searchParams.get("location")
     if (requested && locations.some((l) => l.id === requested)) return requested
-    return locations[0]?.id ?? null
+    return initialLocationId
   })
   const [tab, setTab] = useState(() =>
     searchParams.get("tab") === "active" ? "active" : "users"
@@ -416,6 +419,7 @@ export function HotspotUsersClient({ locations }: HotspotUsersClientProps) {
                 onValueChange={(value) => {
                   if (!value) return
                   setLocationId(value)
+                  rememberAdminLocation(value)
                   leaveDisconnectMode()
                 }}
               >

@@ -2,6 +2,7 @@ import { requireTenantOwner } from "@/lib/tenant-context";
 import { getTenantPlans, getTenantLocations } from "@/lib/firestore-helpers";
 import { getServerUser } from "@/lib/server-auth";
 import { PlansTable } from "@/components/admin/plans-table";
+import { initialAdminLocationId } from "@/lib/admin-location";
 import { RenewalSettings } from "@/components/admin/renewal-settings";
 
 export default async function TenantPlansPage({
@@ -21,7 +22,10 @@ export default async function TenantPlansPage({
   // A superadmin viewing this page sees the settings and no Save button. The
   // API behind it is owner-only regardless; this just stops offering an
   // action that would be refused, exactly as on the settings page.
-  const viewer = await getServerUser();
+  const [viewer, initialLocationId] = await Promise.all([
+    getServerUser(),
+    initialAdminLocationId(locations),
+  ]);
   const isOwner = viewer?.role === "owner" && viewer.tenantId === tenant.id;
 
   return (
@@ -29,6 +33,7 @@ export default async function TenantPlansPage({
       <PlansTable
         initialPlans={plans}
         initialLocations={locations}
+        initialLocationId={initialLocationId}
       />
 
       {/*

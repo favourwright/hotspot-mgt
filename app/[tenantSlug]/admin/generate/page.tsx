@@ -11,6 +11,7 @@ import {
   listBatchDetails,
 } from "@/lib/voucher-generation";
 import { VoucherGenerationClient } from "@/components/admin/voucher-generation-client";
+import { initialAdminLocationId } from "@/lib/admin-location";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,7 @@ export default async function TenantGenerateCodesPage({
       maxCreditPurchase={MAX_CREDIT_PURCHASE}
       initialBatches={batches}
       locations={locations.map((l) => ({ id: l.id, name: l.name }))}
+      initialLocationId={await initialAdminLocationId(locations)}
       plans={plans
         .filter((p) => p.active)
         .map((p) => ({

@@ -78,6 +78,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
+import { rememberAdminLocation } from "@/lib/location-cookie"
 
 interface PlanOption {
   id: string
@@ -106,6 +107,8 @@ interface VoucherGenerationClientProps {
   maxCreditPurchase: number
   initialBatches: BatchDetail[]
   locations: Array<{ id: string; name: string }>
+  /** The location last chosen on an admin page (lib/admin-location.ts). */
+  initialLocationId: string | null
   plans: PlanOption[]
 }
 
@@ -321,6 +324,7 @@ export function VoucherGenerationClient({
   maxCreditPurchase,
   initialBatches,
   locations,
+  initialLocationId,
   plans,
 }: VoucherGenerationClientProps) {
   const [quota, setQuota] = useState(initialQuota)
@@ -334,7 +338,7 @@ export function VoucherGenerationClient({
   const [statusFilter, setStatusFilter] = useState("all")
   const [pageIndex, setPageIndex] = useState(0)
 
-  const [locationId, setLocationId] = useState(locations[0]?.id ?? "")
+  const [locationId, setLocationId] = useState(initialLocationId ?? "")
   const [planId, setPlanId] = useState("")
   // 1, not a batch: a mistyped generate costs quota that is never given back.
   const [count, setCount] = useState("1")
@@ -649,7 +653,10 @@ export function VoucherGenerationClient({
                     id="gen-location"
                     value={locationId}
                     options={locations.map((l) => ({ value: l.id, label: l.name }))}
-                    onChange={setLocationId}
+                    onChange={(id) => {
+                      setLocationId(id)
+                      rememberAdminLocation(id)
+                    }}
                   />
                 </div>
                 <div className="space-y-1.5">

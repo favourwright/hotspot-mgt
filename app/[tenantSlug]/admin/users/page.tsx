@@ -1,6 +1,7 @@
 import { requireTenantOwner } from "@/lib/tenant-context";
 import { getTenantLocations } from "@/lib/firestore-helpers";
 import { HotspotUsersClient } from "@/components/admin/hotspot-users-client";
+import { initialAdminLocationId } from "@/lib/admin-location";
 
 export default async function TenantUsersPage({
   params,
@@ -18,6 +19,7 @@ export default async function TenantUsersPage({
   return (
     <HotspotUsersClient
       locations={locations.map((l) => ({ id: l.id, name: l.name }))}
+      initialLocationId={await initialAdminLocationId(locations)}
     />
   );
 }

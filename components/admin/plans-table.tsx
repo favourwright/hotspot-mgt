@@ -79,6 +79,7 @@ import {
 import { Plan } from "@/types/schemas"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
+import { rememberAdminLocation } from "@/lib/location-cookie"
 
 interface Location {
   id: string
@@ -96,11 +97,14 @@ interface Location {
 interface PlansTableProps {
   initialPlans: Plan[];
   initialLocations: Location[];
+  /** The location last chosen on an admin page (lib/admin-location.ts). */
+  initialLocationId: string | null;
 }
 
 export function PlansTable({
   initialPlans,
   initialLocations,
+  initialLocationId,
 }: PlansTableProps) {
   // Seeded with the server component's fetch for an instant first paint -
   // every mutation below invalidates this query, which refetches just this
@@ -122,11 +126,14 @@ export function PlansTable({
   )
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null)
   const [planToDelete, setPlanToDelete] = useState<Plan | null>(null)
-  const [filterLocationId, setFilterLocationId] = useState<string>("")
+  const [filterLocationId, setFilterLocationId] = useState(initialLocationId ?? "")
   const [refreshingScript, setRefreshingScript] = useState<string | null>(null)
 
-  // Set default filter to first location when locations load
-  const effectiveLocationId = filterLocationId || locations[0]?.id || ""
+  // The first location when the remembered one is gone (deleted since).
+  const effectiveLocationId =
+    (locations.some((l) => l.id === filterLocationId) && filterLocationId) ||
+    locations[0]?.id ||
+    ""
 
   const handleToggleActive = async (planId: string, currentActive: boolean) => {
     try {
@@ -289,7 +296,11 @@ export function PlansTable({
               <DropdownMenuContent align="end" className="w-[200px]">
                 <DropdownMenuRadioGroup
                   value={effectiveLocationId}
-                  onValueChange={(value) => value && setFilterLocationId(value)}
+                  onValueChange={(value) => {
+                    if (!value) return
+                    setFilterLocationId(value)
+                    rememberAdminLocation(value)
+                  }}
                 >
                   {locations.map((location) => (
                     <DropdownMenuRadioItem
