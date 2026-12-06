@@ -35,6 +35,12 @@ export function useActiveSessions(locationId: string | null, live: boolean) {
   const failuresRef = useRef(0);
 
   const query = useQuery({
+    // Read off a router: the nav's auto-refresh skips it, and returning to
+    // the tab refetches it only while Live is on. With staleTime 0 the
+    // focus refetch otherwise read the router on every return to the tab,
+    // even with Live off.
+    meta: { router: true },
+    refetchOnWindowFocus: live,
     queryKey: ACTIVE_SESSIONS_QUERY_KEY(locationId ?? ""),
     queryFn: async () => {
       const result = await hotspotService.getActiveSessions(locationId!);

@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/system/button";
 import { RefreshCw } from "lucide-react";
@@ -79,17 +86,26 @@ interface LiveToggleProps {
 }
 
 const DOT_TONE: Record<LiveState, string> = {
-  polling: "bg-black",
+  polling: "bg-foreground",
   "paused-hidden": "bg-amber-500",
   failing: "bg-red-500",
   off: "bg-muted-foreground/40",
 };
 
+// Short, because they share one pill with the time and two controls. The
+// long form of each is in TITLE, on hover and for screen readers.
 const LABEL: Record<LiveState, string> = {
   polling: "Live",
-  "paused-hidden": "Paused - tab inactive",
-  failing: "Not responding",
-  off: "Live off",
+  "paused-hidden": "Paused",
+  failing: "No response",
+  off: "Off",
+};
+
+const TITLE: Record<LiveState, string> = {
+  polling: "Live updates from the router",
+  "paused-hidden": "Paused while this tab is in the background",
+  failing: "The router is not responding",
+  off: "Live updates are off",
 };
 
 function relativeTime(iso: string): string {
@@ -102,9 +118,13 @@ function relativeTime(iso: string): string {
 }
 
 /**
- * The indicator reports what is actually happening, not what the toggle is
- * set to - a green "Live" dot while the tab is backgrounded or the router
- * is dead would be worse than no dot at all.
+ * One pill: what the router poll is doing and when it last answered, the
+ * switch that turns it on and off, and refresh. It reports what is
+ * actually happening, not what the switch is set to - a "Live" dot while
+ * the tab is backgrounded or the router is dead would be worse than no dot.
+ *
+ * It used to be four loose pieces across the row (time, Refresh button,
+ * dot and label, switch). Grouped, it reads as one thing about one table.
  */
 export function LiveToggle({
   live,
@@ -121,45 +141,108 @@ export function LiveToggle({
     return () => clearInterval(id);
   }, []);
 
+  const failing = state === "failing";
+
   return (
-    // `justify-between` on phones, where this sits on its own full-width
-    // row above the tabs: left-packed controls leave a dead gap there.
-    <div className="flex items-center justify-between gap-3 sm:justify-start">
-      <div className="flex max-md:flex-col md:items-center gap-1">
-        {lastUpdated && (
-          <span className="text-sm text-muted-foreground">
-            Updated {relativeTime(lastUpdated)}
-          </span>
-        )}
-
-        <Button
-          tone="raised"
-          size="sm"
-          onClick={onRefresh}
-          disabled={isFetching}
-          aria-label="Refresh now"
-        >
-          <RefreshCw className={cn("size-4", isFetching && "animate-spin")} />
-          Refresh
-        </Button>
-      </div>
-
-      <label className="flex items-center gap-2 text-sm">
-        <span
-          className={cn(
-            "size-2 rounded-full",
-            live && "animate-pulse",
-            DOT_TONE[state]
-          )}
-          aria-hidden
-        />
-        <span className="text-muted-foreground">{LABEL[state]}</span>
+    <div className="inline-flex h-9 w-fit items-center gap-2.5 rounded-full bg-raised pr-1 pl-3.5 text-sm">
+      <label
+        className="flex cursor-pointer items-center gap-2.5"
+        title={TITLE[state]}
+      >
+        <span className="flex items-center gap-2" aria-live="polite">
+          <span
+            aria-hidden
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              state === "polling" && "motion-safe:animate-pulse",
+              DOT_TONE[state]
+            )}
+          />
+          <SmoothWidth>
+            {/* Keyed on the text so a change fades in rather than snapping;
+                the width around it glides (SmoothWidth). */}
+            <span
+              key={LABEL[state]}
+              className="font-medium motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-300"
+            >
+              {LABEL[state]}
+            </span>
+            {/* When failing, the last answer's age would read as part of the
+                error ("No response 2m"), so it is left to the title. */}
+            {lastUpdated && !failing && (
+              <TimeAgo iso={lastUpdated} />
+            )}
+          </SmoothWidth>
+        </span>
         <Switch
+          size="sm"
           checked={live}
           onCheckedChange={onChange}
           aria-label="Live updates"
         />
       </label>
+
+      <span aria-hidden className="h-4 w-px bg-border" />
+
+      <Button
+        tone="ghost"
+        scale="icon-sm"
+        className="size-7 rounded-full"
+        onClick={onRefresh}
+        disabled={isFetching}
+        aria-label={failing ? "Retry" : "Refresh now"}
+        title={failing ? "Retry" : "Refresh now"}
+      >
+        <RefreshCw className={cn("size-3.5", isFetching && "motion-safe:animate-spin")} />
+      </Button>
     </div>
+  );
+}
+
+/**
+ * Lets the status text change length without the pill jumping: the width
+ * follows the text's natural width with a short transition, so the switch
+ * and refresh beside it slide instead of snapping.
+ *
+ * Measured rather than `transition: width` on `auto`, which only Chromium
+ * can animate (`interpolate-size`). Unset until measured, so the server
+ * render and the first client paint are the plain inline layout.
+ */
+function SmoothWidth({ children }: { children: React.ReactNode }) {
+  const innerRef = useRef<HTMLSpanElement>(null);
+  const [width, setWidth] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    const observer = new ResizeObserver(() => {
+      setWidth(inner.getBoundingClientRect().width);
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <span
+      className="inline-flex overflow-hidden motion-safe:transition-[width] motion-safe:duration-300 motion-safe:ease-out"
+      style={width === null ? undefined : { width }}
+    >
+      <span ref={innerRef} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+        {children}
+      </span>
+    </span>
+  );
+}
+
+/** The age, fading between values so "just now" to "10s ago" reads as one change. */
+function TimeAgo({ iso }: { iso: string }) {
+  const text = relativeTime(iso);
+  return (
+    <span
+      key={text}
+      className="text-muted-foreground tabular-nums motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-300"
+    >
+      {text}
+    </span>
   );
 }

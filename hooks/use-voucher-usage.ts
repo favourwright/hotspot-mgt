@@ -29,6 +29,11 @@ export function useVoucherUsage(
   enabled: boolean
 ) {
   return useQuery({
+    // Read off a router, so nothing refetches it in passing: the nav's
+    // auto-refresh skips it and returning to the tab does not trigger it
+    // (components/system/live-refresh.tsx).
+    meta: { router: true },
+    refetchOnWindowFocus: false,
     queryKey: VOUCHER_USAGE_QUERY_KEY(voucherId ?? ""),
     queryFn: async (): Promise<VoucherUsage> => {
       const response = await apiClient.get(

@@ -396,41 +396,59 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
     )
   }
 
+  // Rendered in one of two places: beside the location picker on phones,
+  // where the header stacks and the picker leaves the rest of its row empty,
+  // and in the tabs row from md up (where PageHeader goes side by side).
+  const liveToggle =
+    tab === "active" ? (
+      <LiveToggle
+        live={live}
+        onChange={setLive}
+        state={liveState}
+        lastUpdated={sessionData?.fetchedAt ?? null}
+        isFetching={sessions.isFetching}
+        onRefresh={sessions.resume}
+      />
+    ) : null
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Users"
         description="Everyone on your hotspot - sold through the platform or created on the router"
         action={
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button tone="raised" />}
-              className="w-[200px] justify-between"
-            >
-              <span className="truncate">
-                {locations.find((loc) => loc.id === locationId)?.name ||
-                  "Select location"}
-              </span>
-              <ChevronDown />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[200px]">
-              <DropdownMenuRadioGroup
-                value={locationId ?? ""}
-                onValueChange={(value) => {
-                  if (!value) return
-                  setLocationId(value)
-                  rememberAdminLocation(value)
-                  leaveDisconnectMode()
-                }}
+          <div className="flex items-center justify-between gap-3">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button tone="raised" />}
+                className="w-[200px] justify-between"
               >
-                {locations.map((location) => (
-                  <DropdownMenuRadioItem key={location.id} value={location.id}>
-                    {location.name}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <span className="truncate">
+                  {locations.find((loc) => loc.id === locationId)?.name ||
+                    "Select location"}
+                </span>
+                <ChevronDown />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[200px]">
+                <DropdownMenuRadioGroup
+                  value={locationId ?? ""}
+                  onValueChange={(value) => {
+                    if (!value) return
+                    setLocationId(value)
+                    rememberAdminLocation(value)
+                    leaveDisconnectMode()
+                  }}
+                >
+                  {locations.map((location) => (
+                    <DropdownMenuRadioItem key={location.id} value={location.id}>
+                      {location.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {liveToggle && <div className="md:hidden">{liveToggle}</div>}
+          </div>
         }
       />
 
@@ -445,10 +463,9 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
             table, and the toggle only appears for the tab it actually
             drives, so it never implies control over the Users list.
             
-            Stacked and reversed on phones, so the live controls sit above
-            the tabs rather than below them -- the tab track is full width
-            there, and anything underneath it reads as belonging to the
-            panel it's sitting on top of. */}
+            Below md the live controls move up beside the location picker
+            instead (see liveToggle): stacked under the picker they took a
+            row of their own for a pill a third of its width. */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <TabsList className="sm:w-fit flex-none">
             <TabsTrigger value="users">
@@ -512,16 +529,7 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
             </div>
           )}
 
-          {tab === "active" && (
-            <LiveToggle
-              live={live}
-              onChange={setLive}
-              state={liveState}
-              lastUpdated={sessionData?.fetchedAt ?? null}
-              isFetching={sessions.isFetching}
-              onRefresh={sessions.resume}
-            />
-          )}
+          {liveToggle && <div className="max-md:hidden">{liveToggle}</div>}
         </div>
 
         <TabsContent value="users" className="mt-4">

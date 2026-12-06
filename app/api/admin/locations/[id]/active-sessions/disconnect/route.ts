@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth-helpers";
 import { getActiveSessions, removeActiveSession } from "@/lib/mikrotik";
 import { getRouterForLocation } from "@/lib/router-config";
+import { invalidateActiveSessions } from "@/lib/active-sessions-cache";
 
 /**
  * Disconnects one device from the hotspot.
@@ -87,6 +88,8 @@ export async function POST(
         { status: 502 }
       );
     }
+
+    invalidateActiveSessions(tenantId, locationId);
 
     return NextResponse.json({
       success: true,

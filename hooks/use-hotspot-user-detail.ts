@@ -16,6 +16,11 @@ export function useHotspotUserDetail(
   username: string | null
 ) {
   return useQuery({
+    // Read off a router, so nothing refetches it in passing: the nav's
+    // auto-refresh skips it and returning to the tab does not trigger it
+    // (components/system/live-refresh.tsx).
+    meta: { router: true },
+    refetchOnWindowFocus: false,
     queryKey: HOTSPOT_USER_DETAIL_QUERY_KEY(locationId ?? "", username ?? ""),
     queryFn: () => hotspotService.getUserDetail(locationId!, username!),
     enabled: Boolean(locationId && username),

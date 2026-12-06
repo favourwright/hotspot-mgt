@@ -10,17 +10,14 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, RefreshCwOff } from "lucide-react";
+import { RefreshCw, RefreshCwOff, Timer } from "lucide-react";
 
 import { Button } from "@/components/system/button";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/system/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -41,8 +38,14 @@ const PAUSED_KEY = "live-refresh:paused";
  * read live, but only when they render; TanStack's refetch on focus never
  * reaches them. This re-renders them with `router.refresh()`, which merges
  * the new server payload in place and keeps client state and scroll, and
- * refetches whichever client queries are already stale. Queries that read a
- * router keep their own longer stale times, so this never adds router load.
+ * refetches whichever client queries are already stale.
+ *
+ * It never reads a router, not even on "Refresh now". Queries tagged
+ * `meta: { router: true }` belong to the panel that shows them, which has
+ * its own Live switch and Refresh (`components/admin/live-toggle.tsx`) and
+ * its own cadence and backoff. Two scopes on purpose: database reads are
+ * cheap and should always be fresh, router reads load a customer's device
+ * and are opt-in per panel. Pausing one never pauses the other.
  *
  * Triggers: every minute while the tab is visible, and on returning to the
  * tab when the last refresh is over 15s old. A hidden tab costs nothing.
@@ -60,14 +63,21 @@ export function LiveRefresh() {
   const [updatedAt, setUpdatedAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
   const lastRef = useRef(updatedAt);
-  const paused = useSyncExternalStore(subscribePaused, readPaused, () => false);
+  const [autoRefresh, setAutoRefresh] = useAutoRefresh();
+  const paused = !autoRefresh;
 
-  const refresh = useCallback(() => {
+  // `manual` is a click, which refetches every database query on screen;
+  // automatic refreshes only the stale ones. Neither touches router reads.
+  const refresh = useCallback((manual: boolean) => {
     const started = Date.now();
     lastRef.current = started;
     setSpinning(true);
     startTransition(() => router.refresh());
-    void queryClient.refetchQueries({ type: "active", stale: true });
+    void queryClient.refetchQueries({
+      type: "active",
+      predicate: (query) =>
+        query.meta?.router !== true && (manual || query.isStale()),
+    });
     window.setTimeout(() => setSpinning(false), MIN_SPIN_MS);
     setUpdatedAt(started);
     setNow(started);
@@ -77,7 +87,7 @@ export function LiveRefresh() {
     if (paused) return;
     const auto = () => {
       if (document.visibilityState !== "visible" || isBusy()) return;
-      refresh();
+      refresh(false);
     };
     const timer = window.setInterval(auto, INTERVAL_MS);
     const onVisible = () => {
@@ -104,8 +114,12 @@ export function LiveRefresh() {
 
   return (
     <DropdownMenu>
+      {/* Ghost, like the nav's pills: no fill until hovered, and held
+          filled while its menu is open so the menu has an anchor. Smaller
+          than the bar's other icon buttons because it is a status first. */}
       <DropdownMenuTrigger
-        render={<Button tone="sunken" scale="icon" />}
+        render={<Button tone="ghost" scale="icon-sm" />}
+        className="rounded-full data-popup-open:bg-sunken data-popup-open:text-foreground"
         aria-label={`${paused ? "Auto-refresh paused" : "Auto-refresh on"}. ${label}`}
       >
         <Icon
@@ -113,26 +127,37 @@ export function LiveRefresh() {
           className={cn("size-4", busy && "motion-safe:animate-spin")}
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        {/* Base UI's label throws outside a Group (see TopNav). */}
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>
-            <span className="block tabular-nums">{label}</span>
-            <span className="block text-xs font-normal text-muted-foreground">
-              {paused ? "Auto-refresh is paused" : "Refreshes every minute"}
-            </span>
-          </DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={refresh}>
-          <RefreshCw className="size-4" />
+      {/* Two rows, no header: each row carries its own status on the
+          right, so the menu says when the page updated and whether it
+          will again without a label block above the controls. */}
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuItem
+          // Stays open, so the spin and "just now" are seen to land.
+          closeOnClick={false}
+          onClick={() => refresh(true)}
+        >
+          <RefreshCw
+            className={cn("size-4", busy && "motion-safe:animate-spin")}
+          />
           Refresh now
+          <span className="ml-auto text-xs font-normal text-muted-foreground tabular-nums">
+            {busy ? "Updating" : ago(now - updatedAt)}
+          </span>
         </DropdownMenuItem>
         <DropdownMenuCheckboxItem
           checked={!paused}
-          onCheckedChange={(on) => writePaused(!on)}
+          onCheckedChange={setAutoRefresh}
+          // The tick is replaced by the switch drawn below.
+          className="pr-3 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
         >
-          Auto-refresh
+          <Timer className="size-4" />
+          <span className="flex flex-col">
+            Auto-refresh
+            <span className="text-xs font-normal text-muted-foreground">
+              {paused ? "Paused on this browser" : "Every minute"}
+            </span>
+          </span>
+          <SwitchMark on={!paused} />
         </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -169,6 +194,40 @@ function writePaused(next: boolean) {
     return; // Storage blocked: cannot be remembered, so nothing changes.
   }
   pausedListeners.forEach((listener) => listener());
+}
+
+/**
+ * Whether the nav's automatic refresh is on. Database data only: a router
+ * panel's Live switch is separate and is not affected by this.
+ */
+function useAutoRefresh() {
+  const paused = useSyncExternalStore(subscribePaused, readPaused, () => false);
+  const set = useCallback((on: boolean) => writePaused(!on), []);
+  return [!paused, set] as const;
+}
+
+/**
+ * A switch's look inside a menu row. Drawn, not the real `Switch`: the row
+ * is already the checkbox (`aria-checked`), and a second control inside it
+ * would be a button within a button.
+ */
+function SwitchMark({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "ml-auto flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
+        on ? "bg-primary" : "bg-input/90"
+      )}
+    >
+      <span
+        className={cn(
+          "size-3 rounded-full bg-background shadow-sm transition-transform",
+          on && "translate-x-3"
+        )}
+      />
+    </span>
+  );
 }
 
 /**

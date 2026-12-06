@@ -4,13 +4,14 @@ import {
   handleAuthError,
   TENANT_SLUG_HEADER,
 } from "@/lib/auth-helpers";
-import { getActiveSessions } from "@/lib/mikrotik";
+import { getCachedActiveSessions } from "@/lib/active-sessions-cache";
 import { getRouterForLocation } from "@/lib/router-config";
 
 /**
  * Who is connected right now. This is the one endpoint the UI polls, so it
  * is deliberately thin: no Firestore reads (the router config is cached in
- * lib/router-config.ts) and a bounded router call.
+ * lib/router-config.ts) and a bounded router call, shared by every viewer
+ * of the location for 10 seconds (lib/active-sessions-cache.ts).
  *
  * An unreachable router is a 200 with reachable:false, not an error - the
  * client shows "couldn't reach the router" and backs off, rather than
@@ -34,7 +35,7 @@ export async function GET(
       );
     }
 
-    const result = await getActiveSessions(resolved.config);
+    const result = await getCachedActiveSessions(tenantId, locationId, resolved.config);
 
     return NextResponse.json({
       success: true,
@@ -44,7 +45,7 @@ export async function GET(
         error: result.success ? null : result.error ?? "Unknown error",
         routerName: resolved.routerName,
         locationName: resolved.locationName,
-        fetchedAt: new Date().toISOString(),
+        fetchedAt: result.fetchedAt,
       },
     });
   } catch (error) {
