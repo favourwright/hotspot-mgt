@@ -19,6 +19,7 @@ import {
 
 import { useAuth } from "@/providers/auth-provider";
 import { TopNav, type NavItem } from "@/components/system/top-nav";
+import { LiveRefresh } from "@/components/system/live-refresh";
 import { getAvatarUrl } from "@/lib/utils";
 import { tenantBasePath } from "@/lib/tenant-url";
 import { DEVELOPER_PAGES } from "@/components/admin/developer-tabs";
@@ -113,6 +114,7 @@ export function TenantAdminNav({
         avatarUrl: getAvatarUrl(user?.uid),
       }}
       onLogout={logout}
+      action={<LiveRefresh />}
     />
   );
 }

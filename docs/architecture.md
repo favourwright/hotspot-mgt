@@ -277,6 +277,12 @@ These things about this are load-bearing:
 
 When a cached value must survive serialization, convert explicitly. `lib/tenant-cache.ts` round-trips `Date` fields through ISO strings in both directions, because the cache returns JSON and `TenantSchema` declares real `Date`s - callers would otherwise get strings that work until something calls a `Date` method on them.
 
+## Keeping pages current
+
+Signed-in dashboards refresh themselves; nobody should have to reload to see a sale. `components/system/live-refresh.tsx` sits in the admin and superadmin nav bars as a quiet refresh button. Every 60 seconds while the tab is visible, and on returning to the tab after 15 seconds away, it calls `router.refresh()` (re-renders the server components in place, keeping client state and scroll) and refetches the client queries that are already stale. Hidden tabs do nothing. Automatic refreshes wait while a field is focused or a dialog is open; the button opens a small menu saying when the page last updated, with "Refresh now" and an "Auto-refresh" toggle. Pausing stops every automatic refresh, is remembered per browser (`localStorage`), and swaps the icon for a crossed-out one so a paused page never passes for a live one.
+
+Why polling and not Supabase Realtime `postgres_changes`: Realtime authorizes each subscriber with RLS on a Supabase JWT, and this app uses Better Auth with Drizzle on a schema the Data API does not expose; the dashboard figures are aggregates and rollups, so a row event would only say "re-query" anyway; and change streams are checked per subscriber, which scales poorly. If near-instant updates are ever wanted, the next step is a Realtime **Broadcast** carrying no data ("tenant X: payments changed"), sent by the few writers that matter (payment webhook, redemption, router health) and answered by the same refresh. Polling stays as the fallback. Not `LISTEN/NOTIFY` (it holds one of the pool's 5 connections) and not hand-rolled SSE (long-lived connections on a 956 MB VPS).
+
 ## Reading live data off the router
 
 `/{tenantSlug}/admin/users` is the one page whose data does not come from Firestore. It joins the platform's vouchers with the router's own hotspot users, read live over the tunnel (`lib/hotspot-users.ts`), and splits into two tabs: **Users** (one reconciled row per person) and **Active now** (live sessions).

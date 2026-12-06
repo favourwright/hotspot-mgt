@@ -5,6 +5,7 @@ import { Blocks, Building2, ChartColumn, CircleAlert, CreditCard, LayoutDashboar
 import { useAuth } from "@/providers/auth-provider";
 import { LogoMark } from "@/components/system/logo-mark";
 import { TopNav, type NavItem } from "@/components/system/top-nav";
+import { LiveRefresh } from "@/components/system/live-refresh";
 import { getAvatarUrl } from "@/lib/utils";
 
 export function SuperAdminNav() {
@@ -49,6 +50,7 @@ export function SuperAdminNav() {
         avatarUrl: getAvatarUrl(user?.uid),
       }}
       onLogout={logout}
+      action={<LiveRefresh />}
     />
   );
 }
