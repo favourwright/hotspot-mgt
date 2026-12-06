@@ -30,7 +30,9 @@ export function estimateProcessingFee(amountKobo: number, config: ProcessingFeeC
  */
 export function paymentFeeForPrice(amountKobo: number, config: ProcessingFeeConfig): number {
   if (amountKobo <= 0) return 0;
-  let fee = Math.round((amountKobo * config.percent) / 100);
+  // Rounded to 6 places first, so a half kobo at a rate like 1.6125% (Monnify's 1.5% plus
+  // VAT) rounds up as Monnify's does, never down for a float landing at .4999.
+  let fee = Math.round(Number(((amountKobo * config.percent) / 100).toFixed(6)));
   if (amountKobo > config.waiveFlatFeeBelowKobo) fee += config.flatFeeKobo;
   if (config.capKobo > 0) fee = Math.min(fee, config.capKobo);
   return fee;

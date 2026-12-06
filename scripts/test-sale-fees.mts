@@ -142,6 +142,14 @@ const over = feeRateDrift([{ amount: 10_000, providerFeeKobo: 100 }], RATE)!;
 check("the rate above Monnify: positive drift", Math.round(over.driftPercent) === 50, JSON.stringify(over));
 const under = feeRateDrift([{ amount: 10_000, providerFeeKobo: 300 }], RATE)!;
 check("the rate below Monnify: negative drift", Math.round(under.driftPercent) === -50, JSON.stringify(under));
+// Monnify's real pricing, fitted from 204 production sales on 2026-12-06: 1.5% plus 7.5%
+// VAT, no flat fee, no cap seen. The rate must give its exact figure on every amount.
+{
+  const MONNIFY = { enabled: false, percent: 1.6125, flatFeeKobo: 0, capKobo: 0, waiveFlatFeeBelowKobo: 0 };
+  const seen: [number, number][] = [[10_000, 161], [50_000, 806], [80_000, 1_290], [185_000, 2_983], [200_000, 3_225], [400_000, 6_450], [700_000, 11_288]];
+  const fit = feeRateDrift(seen.map(([amount, providerFeeKobo]) => ({ amount, providerFeeKobo })), MONNIFY)!;
+  check("Monnify's 1.6125%: the rate's figure on every amount seen", fit.driftPercent === 0, JSON.stringify(fit));
+}
 const recent = await recentFeeRateDrift(RATE);
 check("recent drift reads only sales with a recorded fee", recent !== null && recent.sales === 6, JSON.stringify(recent));
 

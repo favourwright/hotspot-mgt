@@ -15,7 +15,7 @@ export function SaleShare({ payment }: { payment: Payment }) {
       {net.feePending ? (
         <span className="block text-xs text-muted-foreground" title="The payment provider's fee, taken from your share, is not reported yet">Payment fee pending</span>
       ) : net.feeKobo ? (
-        <span className="block text-xs text-muted-foreground" title="The payment provider's fee, taken from your share">-{formatNaira(net.feeKobo)} payment fee</span>
+        <span className="block text-xs text-muted-foreground" title="The payment fee on this sale, taken from your share">Payment fee {formatNaira(net.feeKobo)}</span>
       ) : null}
     </>
   );

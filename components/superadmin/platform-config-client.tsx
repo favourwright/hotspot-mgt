@@ -160,7 +160,7 @@ export function PlatformConfigClient({
                       type="number"
                       min={0}
                       max={100}
-                      step="0.1"
+                      step="any"
                       value={config.processingFeePassthrough.percent}
                       onChange={(e) =>
                         updateFeePassthrough("percent", Number(e.target.value || 0))
