@@ -150,7 +150,7 @@ check("a non-finite stored rate is not trusted",
 // to a 0% plan before verify. Expected share from the record matches what was
 // sent; from the tenant's new rate it would not (the alert this removes).
 {
-  const split = { amountKobo: 50750, priceKobo: 50000, feeKobo: 750, bearer: "platform" as const };
+  const split = { amountKobo: 50750, priceKobo: 50000, feeKobo: 750, bearer: "platform" as const, tenantFeeKobo: 0 };
   const sent = saleShares({ ...split, platformFeePercent: 10 }).tenantShareKobo;
   const held = saleShares({
     ...split,
@@ -171,7 +171,7 @@ check("a non-finite stored rate is not trusted",
     tenantId: "t1", userId: "u1", userEmail: "b@example.com", planId: "p1", locationId: "l1",
     intent: "fresh" as const, deviceMac: null, deviceIp: null, amountKobo: 200_000, priceKobo: 200_000, feeKobo: 0,
     platformShareKobo: 20_000, platformFeePercent: 10, commissionBasis: "plan" as const, overflowDecision: null,
-    currency: "NGN" as const, payeeReference: "payee-1", bearer: "platform" as const,
+    currency: "NGN" as const, payeeReference: "payee-1", bearer: "platform" as const, tenantFeeKobo: 0,
   };
   const stored = { ...facts, createdAt: new Date("2026-11-27T19:27:00.000Z"), startUnclearAt: new Date("2026-11-27T19:27:10.000Z") };
 
@@ -179,6 +179,7 @@ check("a non-finite stored rate is not trusted",
   check("resume: no such record", resumeRefusal(null, facts, NOW), "no such checkout");
   check("resume: a start that got a checkout may have been paid", resumeRefusal({ ...stored, startUnclearAt: null }, facts, NOW), "its start did not fail unclearly");
   check("resume: another buyer's checkout", resumeRefusal(stored, { ...facts, userId: "u2" }, NOW), "userId changed");
+  check("resume: the tenant's payment fee changed (the rate was edited)", resumeRefusal(stored, { ...facts, tenantFeeKobo: 1_500 }, NOW), "tenantFeeKobo changed");
   check("resume: the price changed", resumeRefusal(stored, { ...facts, amountKobo: 250_000, priceKobo: 250_000 }, NOW), "amountKobo changed");
   check("resume: the rate changed", resumeRefusal(stored, { ...facts, platformFeePercent: 8 }, NOW), "platformFeePercent changed");
   check("resume: a different device", resumeRefusal(stored, { ...facts, deviceMac: "AA:BB:CC:DD:EE:FF" }, NOW), "deviceMac changed");

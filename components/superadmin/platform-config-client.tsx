@@ -123,10 +123,11 @@ export function PlatformConfigClient({
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <SurfaceCard>
           <SurfaceCardHeader>
-            <SurfaceCardTitle>Payment processing fees</SurfaceCardTitle>
+            <SurfaceCardTitle>Payment fee rate</SurfaceCardTitle>
             <SurfaceCardDescription>
-              Pass the payment provider&apos;s processing fee on to whoever is paying,
-              instead of it coming out of the platform&apos;s or tenant&apos;s share
+              What a tenant on a plan that bears the payment fee is charged per sale,
+              and what the payer covers when the fee is passed on. Monnify&apos;s real
+              fee is always the platform&apos;s
             </SurfaceCardDescription>
           </SurfaceCardHeader>
           <SurfaceCardContent className="flex-1 space-y-4">
@@ -144,13 +145,13 @@ export function PlatformConfigClient({
               />
             </div>
 
-            {config.processingFeePassthrough.enabled && (
-              <>
+            <>
                 <p className="text-xs text-muted-foreground">
-                  A formula, not the real fee: Monnify&apos;s fee is only known after the
-                  charge, and it varies by payment channel. Any gap between this
-                  estimate and the real fee falls on whoever bears the fee, never on
-                  the other side&apos;s share.
+                  A rate, not the real fee: Monnify&apos;s fee is only known after the
+                  charge and varies by payment channel. Set it from Monnify&apos;s real
+                  fees (npm run sale-fees:report); the daily platform digest flags it
+                  when it drifts more than 10% from them. Applies to payments started
+                  from now on.
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
@@ -204,8 +205,7 @@ export function PlatformConfigClient({
                     />
                   </div>
                 </div>
-              </>
-            )}
+            </>
           </SurfaceCardContent>
         </SurfaceCard>
 

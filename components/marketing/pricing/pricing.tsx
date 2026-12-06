@@ -4,6 +4,7 @@ import { getPublicBillingPlans } from "@/lib/billing-plans";
 import { PlanCard } from "@/components/marketing/pricing/plan-card";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { overflowCardLine, overflowOffered } from "@/lib/overflow";
+import { paymentFeeCardLine } from "@/lib/processing-fees";
 import { PricingMotion } from "@/components/marketing/pricing/pricing-motion";
 
 /**
@@ -45,10 +46,12 @@ export async function Pricing() {
 
   // The card's overflow line, only once overflow is offered (lib/overflow.ts).
   // A failed config read shows none: a card that promises less is the safe one.
-  const offered = await getPlatformConfig()
-    .then((config) => overflowOffered(config.overflowBilling))
-    .catch(() => false);
+  const config = await getPlatformConfig().catch(() => null);
+  const offered = config ? overflowOffered(config.overflowBilling) : false;
   const overflowLine = (plan: (typeof plans)[number]) => (offered ? overflowCardLine(plan) : null);
+  // A failed config read shows no fee line rather than a wrong rate; checkout charges
+  // the same formula from the config it reads then.
+  const paymentFeeLine = (plan: (typeof plans)[number]) => (config ? paymentFeeCardLine(plan, config) : null);
 
   // The badge is what nominates a plan, so the page holds no opinion of
   // its own about which to push. First in sort order wins if more than
@@ -171,6 +174,7 @@ export async function Pricing() {
                 featured={plan.id === featuredId}
                 wide={span >= 4}
                 overflowLine={overflowLine(plan)}
+                paymentFeeLine={paymentFeeLine(plan)}
               />
             </div>
           );

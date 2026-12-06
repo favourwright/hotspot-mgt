@@ -24,7 +24,7 @@ import { getTenantBySlug } from "@/lib/firestore-helpers";
 import { checkPurchaseEligibility } from "@/lib/purchase-eligibility";
 import { getPlatformConfig } from "@/lib/platform-config";
 import { resolveFeeBearer } from "@/lib/billing-plans";
-import { estimateProcessingFee } from "@/lib/processing-fees";
+import { estimateProcessingFee, tenantPaymentFee } from "@/lib/processing-fees";
 import { knomadPaySplit, startKnomadPayCharge, tenantPaymentReturnUrl } from "@/lib/knomad-pay";
 import {
   clearStartUnclear,
@@ -197,12 +197,21 @@ export async function POST(request: NextRequest) {
     const feeKobo = estimateProcessingFee(plan.price, platformConfig.processingFeePassthrough);
     const amount = plan.price + feeKobo;
     const bearer = await resolveFeeBearer(tenant.planId);
+    // Fixed here and never recomputed: what the tenant is told they paid is what the
+    // split withholds (lib/processing-fees.ts).
+    const tenantFeeKobo = tenantPaymentFee({
+      bearer,
+      priceKobo: plan.price,
+      passedOnFeeKobo: feeKobo,
+      config: platformConfig.processingFeePassthrough,
+    });
     const division = knomadPaySplit({
       amountKobo: amount,
       priceKobo: plan.price,
       feeKobo,
       platformFeePercent: commission.platformFeePercent,
       bearer,
+      tenantFeeKobo,
       payeeReference: tenant.knomadPayeeReference,
     });
 
@@ -232,6 +241,7 @@ export async function POST(request: NextRequest) {
       currency: "NGN",
       payeeReference: division ? tenant.knomadPayeeReference : null,
       bearer,
+      tenantFeeKobo,
     };
 
     // Written before the charge exists: a charge that later arrives for this reference

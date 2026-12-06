@@ -446,6 +446,23 @@ first router-health pass after the deploy rewrites every installed portal once
 until a router has had that pass, its visitors see the location step instead of plans
 when the tenant has more than one location.
 
+**A fixed payment fee for tenants who bear it (`0020_pending_purchase_tenant_fee`), once**,
+in this order. From this deploy, a tenant on a "Tenant bears the payment fee" plan is
+charged the payment fee rate at checkout instead of Monnify's real fee
+(`docs/billing-and-payments.md`), so the rate must be right first:
+
+1. `npm run sale-fees:report -- --target production`: Monnify's real fees by sale amount
+   and how far the current rate is from them. The defaults are Paystack's figures.
+2. Set the rate's figures at `/superadmin/config` (the processing fee section; its
+   figures apply whether or not passthrough is on) from that report, and run the report
+   again until the gap is small.
+3. Tell the tenants on fee-bearing plans the rate they will be charged (the plan card
+   shows it from this deploy).
+4. `npm run db:migrate -- --target production`, then deploy as usual.
+
+After that, the platform digest flags the rate if it drifts more than 10% from Monnify's
+fees over 30 days.
+
 **The provider's fee on sales (`0015_sale_provider_fee`), once**, in this order:
 
 1. Knomad Pay deployed with `feeKobo` on charges (its repo; client 0.4.0 published).

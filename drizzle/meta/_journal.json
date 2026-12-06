@@ -141,6 +141,13 @@
       "when": 1796508180954,
       "tag": "0019_location_public_key",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796550305851,
+      "tag": "0020_pending_purchase_tenant_fee",
+      "breakpoints": true
     }
   ]
 }

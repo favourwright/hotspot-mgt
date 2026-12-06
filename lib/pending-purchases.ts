@@ -64,6 +64,12 @@ export interface PendingPurchase {
   /** The tenant's payee at Knomad Pay the sale was split to; null with no split. */
   payeeReference: string | null;
   bearer: FeeBearer;
+  /**
+   * The payment fee the tenant was charged in the split, fixed at checkout
+   * (`tenantPaymentFee`): 0 when they do not bear it. Null on records from before it was
+   * (2026-12-06), split by the old rule (`saleShares`).
+   */
+  tenantFeeKobo: number | null;
   /** Which hook call allowed this checkout, for tracing; null if none ran. */
   hookDecision: { hookId: string; requestId: string; outcome: string } | null;
   /**
@@ -152,6 +158,7 @@ function fromStored(row: typeof pendingPurchases.$inferSelect): PendingPurchase 
     // Absent on records from before they were stored: null, never undefined,
     // so "not recorded" reads the same however the record was loaded.
     platformFeePercent: typeof d.platformFeePercent === "number" ? d.platformFeePercent : null,
+    tenantFeeKobo: typeof d.tenantFeeKobo === "number" ? d.tenantFeeKobo : null,
     commissionBasis: d.commissionBasis === "plan" || d.commissionBasis === "overflow" ? d.commissionBasis : null,
     overflowDecision:
       d.overflowDecision && typeof d.overflowDecision === "object" ? (d.overflowDecision as OverflowDecision) : null,

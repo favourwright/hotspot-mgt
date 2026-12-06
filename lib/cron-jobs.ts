@@ -109,7 +109,15 @@ import { TenantBrandingSchema, type TenantBranding } from "@/types/schemas";
 import { writePortalFile } from "@/lib/mikrotik";
 import { fulfilVoucherPurchase } from "@/lib/voucher-fulfilment";
 import { knomadPayConfigured, verifyKnomadPayCharge } from "@/lib/knomad-pay";
-import { recordSaleFees, SALE_FEE_CRON_LIMIT, SALE_FEE_CRON_PACE_MS, SALE_FEE_WINDOW_MS } from "@/lib/sale-fees";
+import {
+  FEE_RATE_MIN_SALES,
+  FEE_RATE_TOLERANCE_PERCENT,
+  recentFeeRateDrift,
+  recordSaleFees,
+  SALE_FEE_CRON_LIMIT,
+  SALE_FEE_CRON_PACE_MS,
+  SALE_FEE_WINDOW_MS,
+} from "@/lib/sale-fees";
 import { saleNet } from "@/lib/sale-net";
 import { listRecentPendingPurchases } from "@/lib/pending-purchases";
 import { confirmBillingCharge, listPendingBillingCharges } from "@/lib/billing-charges";
@@ -119,6 +127,7 @@ import { runDueDeliveries } from "@/lib/webhooks";
 import { runStatsRollup } from "@/lib/stats-rollup";
 import { PLAN_MAP_FILE, buildPlanMap, tenantPortalUrl } from "@/lib/hotspot-portal";
 import { getPlanFeeState } from "@/lib/fee-waivers";
+import { getPlatformConfig } from "@/lib/platform-config";
 import { applyDueScheduledPlanChange } from "@/lib/plan-change-apply";
 import { sendDueOverflowStatements } from "@/lib/overflow-statement";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
@@ -1639,6 +1648,18 @@ async function platformAttention(): Promise<[string, string][]> {
     .from(routersTable)
     .where(eq(routersTable.active, true));
   const plural = (k: number) => (k === 1 ? "" : "s");
+
+  // The payment fee rate against what Monnify actually charged (lib/sale-fees.ts):
+  // tenants who bear the fee are charged the rate, so a rate gone stale over- or
+  // under-charges them without anything else noticing. Only on enough sales to mean it.
+  const drift = await recentFeeRateDrift((await getPlatformConfig()).processingFeePassthrough);
+  if (drift && drift.sales >= FEE_RATE_MIN_SALES && Math.abs(drift.driftPercent) > FEE_RATE_TOLERANCE_PERCENT) {
+    out.push([
+      `Payment fee rate ${drift.driftPercent > 0 ? "above" : "below"} Monnify's fees by ${Math.abs(drift.driftPercent).toFixed(0)}% (last 30 days, ${drift.sales} sales; npm run sale-fees:report)`,
+      `${formatNaira(drift.rateKobo)} vs ${formatNaira(drift.actualKobo)}`,
+    ]);
+  }
+
   if (routerTally.clockWrong > 0) {
     out.push([`Router${plural(routerTally.clockWrong)} with a wrong clock`, String(routerTally.clockWrong)]);
   }

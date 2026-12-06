@@ -100,6 +100,7 @@
     "test:payout-account": "tsx scripts/test-payout-account.mts",
     "knomad-pay:payees": "tsx scripts/knomad-pay-payees.mts",
     "sale-fees:backfill": "tsx scripts/sale-fees-backfill.mts",
+    "sale-fees:report": "tsx scripts/sale-fees-report.mts",
     "migrate:off-paystack": "tsx scripts/migrate-off-paystack.mts",
     "test:dev-guard": "tsx scripts/test-dev-guard.mts",
     "test:router-simulator": "tsx scripts/test-router-simulator.mts",

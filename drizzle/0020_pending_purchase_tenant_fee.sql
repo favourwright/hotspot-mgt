@@ -1,0 +1,1 @@
+ALTER TABLE "app"."pending_purchases" ADD COLUMN "tenant_fee_kobo" bigint;

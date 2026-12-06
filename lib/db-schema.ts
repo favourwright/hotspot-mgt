@@ -479,6 +479,8 @@ export const pendingPurchases = app.table(
     feeKobo: kobo().notNull(),
     currency: text().notNull(),
     bearer: text().notNull(),
+    /** The payment fee charged to the tenant in the split, fixed at checkout; null before 2026-12-06. */
+    tenantFeeKobo: kobo(),
     payeeReference: text(),
     subaccountCode: text(),
     platformShareKobo: kobo(),

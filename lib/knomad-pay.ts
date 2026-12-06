@@ -141,6 +141,8 @@ export function setKnomadPayClient(next: KnomadPayClient | null): void {
 /**
  * How a voucher sale is split at Knomad Pay: the tenant's share, flat, to their payee
  * (`saleShares`, lib/processing-fees.ts). Null when there is nothing to send them.
+ * Monnify's fee is always the platform's: a tenant who bears the fee was charged the
+ * rate's fee in their share already (`tenantFeeKobo`), which is final.
  */
 export function knomadPaySplit(input: {
   amountKobo: number;
@@ -148,6 +150,7 @@ export function knomadPaySplit(input: {
   feeKobo: number;
   platformFeePercent: number;
   bearer: FeeBearer;
+  tenantFeeKobo: number;
   payeeReference: string | null;
 }): { split: SplitInput; tenantShareKobo: number; platformShareKobo: number } | null {
   if (!input.payeeReference) return null;
@@ -156,7 +159,7 @@ export function knomadPaySplit(input: {
   return {
     split: {
       payees: [{ payee: input.payeeReference, share: { amountKobo: tenantShareKobo } }],
-      feeBearer: input.bearer === "tenant" ? input.payeeReference : "platform",
+      feeBearer: "platform",
     },
     tenantShareKobo,
     platformShareKobo,

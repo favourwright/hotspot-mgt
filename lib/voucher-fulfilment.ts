@@ -398,6 +398,8 @@ export async function fulfilVoucherPurchase(
       feeKobo: pending?.feeKobo ?? expectedFee,
       platformFeePercent: commission.platformFeePercent,
       bearer: pending?.bearer ?? (await resolveFeeBearer(tenantData.planId)),
+      // As the checkout fixed it; without a record, the old rule (saleShares).
+      tenantFeeKobo: pending?.tenantFeeKobo ?? null,
     });
     const actualTenantShare = paymentData.split.tenantShareKobo;
     if (actualTenantShare !== expectedTenantShare) {
@@ -528,7 +530,9 @@ export async function fulfilVoucherPurchase(
       platformShareKobo: paymentData.split?.platformShareKobo ?? null,
       tenantShareKobo: paymentData.split?.tenantShareKobo ?? null,
       providerFeeKobo: paymentData.split?.providerFeeKobo ?? null,
-      tenantFeeKobo: paymentData.split?.tenantFeeKobo ?? null,
+      // The fee the checkout charged the tenant is final; Knomad Pay's figure is only for
+      // sales split by the old rule, where Monnify took its fee from the tenant's share.
+      tenantFeeKobo: pending?.tenantFeeKobo ?? paymentData.split?.tenantFeeKobo ?? null,
       hasSplit: Boolean(paymentData.split),
       platformFeePercent: commission.platformFeePercent,
       commissionBasis: commission.commissionBasis,

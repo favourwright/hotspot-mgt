@@ -19,6 +19,7 @@ import { and, asc, eq, gte, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { payments } from "@/lib/db-schema";
 import { chargeFees, knomadPay } from "@/lib/knomad-pay";
+import { paymentFeeForPrice, type ProcessingFeeConfig } from "@/lib/processing-fees";
 
 /** A sale's fee is not asked for before this: Knomad Pay itself waits ~10 minutes. */
 export const SALE_FEE_DELAY_MS = 15 * 60 * 1000;
@@ -131,4 +132,58 @@ export async function recordSaleFees(options: {
     }
   }
   return run;
+}
+
+/** The window, the minimum sample and the gap past which the rate is reported as off. */
+export const FEE_RATE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export const FEE_RATE_MIN_SALES = 20;
+export const FEE_RATE_TOLERANCE_PERCENT = 10;
+
+export interface FeeRateDrift {
+  sales: number;
+  /** What Monnify charged on them. */
+  actualKobo: number;
+  /** What the payment fee rate gives on the same sales. */
+  rateKobo: number;
+  /** (rate - actual) / actual: positive charges bearing tenants more than Monnify costs. */
+  driftPercent: number;
+}
+
+/**
+ * How far the payment fee rate (`paymentFeeForPrice`) is from what Monnify actually
+ * charged on the same sales. Tenants who bear the fee are charged the rate, so a rate
+ * that has drifted from Monnify's pricing over- or under-charges them, silently; the
+ * platform digest says so (`platformAttention`, lib/cron-jobs.ts). Null with no sales.
+ */
+export function feeRateDrift(
+  sales: { amount: number; providerFeeKobo: number }[],
+  config: ProcessingFeeConfig
+): FeeRateDrift | null {
+  if (sales.length === 0) return null;
+  let actualKobo = 0;
+  let rateKobo = 0;
+  for (const s of sales) {
+    actualKobo += s.providerFeeKobo;
+    rateKobo += paymentFeeForPrice(s.amount, config);
+  }
+  const driftPercent = actualKobo === 0 ? (rateKobo === 0 ? 0 : 100) : ((rateKobo - actualKobo) / actualKobo) * 100;
+  return { sales: sales.length, actualKobo, rateKobo, driftPercent };
+}
+
+/** `feeRateDrift` over the last 30 days of sales with Monnify's fee recorded. */
+export async function recentFeeRateDrift(config: ProcessingFeeConfig, now = Date.now()): Promise<FeeRateDrift | null> {
+  const rows = await db()
+    .select({ amount: payments.amount, providerFeeKobo: payments.providerFeeKobo })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.status, "success"),
+        isNotNull(payments.providerFeeKobo),
+        gte(payments.createdAt, new Date(now - FEE_RATE_WINDOW_MS))
+      )
+    );
+  return feeRateDrift(
+    rows.map((r) => ({ amount: Number(r.amount), providerFeeKobo: Number(r.providerFeeKobo) })),
+    config
+  );
 }

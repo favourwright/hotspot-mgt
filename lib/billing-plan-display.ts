@@ -73,7 +73,9 @@ export function planBullets(
     includedAddons?: readonly string[];
   },
   /** What happens past the customer limit (`overflowCardLine`), right after the limits it qualifies. */
-  overflowLine: string | null = null
+  overflowLine: string | null = null,
+  /** The payment fee the tenant pays per sale, when they bear it (`paymentFeeCardLine`). */
+  paymentFeeLine: string | null = null
 ): string[] {
   // Which limits, in what order and in what words: lib/plan-limit-catalog.ts.
   const limits = PLAN_CARD_LIMITS.map((key) => allowanceText(key, plan.limits?.[key]));
@@ -85,6 +87,7 @@ export function planBullets(
   return [
     ...limits,
     ...(overflowLine ? [overflowLine] : []),
+    ...(paymentFeeLine ? [paymentFeeLine] : []),
     ...plan.featureList,
     ...flags,
     ...addonBullets(plan.includedAddons),

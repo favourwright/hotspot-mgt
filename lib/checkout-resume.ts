@@ -42,6 +42,7 @@ export type CheckoutFacts = Pick<
   | "currency"
   | "payeeReference"
   | "bearer"
+  | "tenantFeeKobo"
 >;
 
 const COMPARED: (keyof CheckoutFacts)[] = [
@@ -63,6 +64,7 @@ const COMPARED: (keyof CheckoutFacts)[] = [
   "currency",
   "payeeReference",
   "bearer",
+  "tenantFeeKobo",
 ];
 
 /** Undefined and null are the same "not recorded", and objects compare by value. */

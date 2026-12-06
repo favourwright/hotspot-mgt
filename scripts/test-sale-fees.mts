@@ -15,7 +15,7 @@ const { eq } = await import("drizzle-orm");
 const { db } = await import("../lib/db");
 const { payments, tenants } = await import("../lib/db-schema");
 const { setKnomadPayClient } = await import("../lib/knomad-pay");
-const { recordSaleFees } = await import("../lib/sale-fees");
+const { feeRateDrift, recentFeeRateDrift, recordSaleFees } = await import("../lib/sale-fees");
 const { getTransactionTotals } = await import("../lib/transactions");
 type KnomadPayClient = Parameters<typeof setKnomadPayClient>[0];
 
@@ -132,6 +132,18 @@ const want = 8 * 9_000 - 140 - 75 + 10_000;
 check("earnings: shares less the tenant's fees, unsplit sales whole", totals.earnedKobo === want, `${totals.earnedKobo} != ${want}`);
 check("collected is still what buyers paid", totals.collectedKobo === 9 * 10_000, String(totals.collectedKobo));
 check("fees pending: only the ones not known yet", totals.feesPending === 2, String(totals.feesPending));
+
+// The rate against Monnify's real fees: what the platform digest alerts on.
+const RATE = { enabled: false, percent: 1.5, flatFeeKobo: 0, capKobo: 200_000, waiveFlatFeeBelowKobo: 0 };
+check("no sales, no drift", feeRateDrift([], RATE) === null);
+const even = feeRateDrift([{ amount: 10_000, providerFeeKobo: 150 }], RATE)!;
+check("the rate matches Monnify: no drift", even.driftPercent === 0 && even.rateKobo === 150, JSON.stringify(even));
+const over = feeRateDrift([{ amount: 10_000, providerFeeKobo: 100 }], RATE)!;
+check("the rate above Monnify: positive drift", Math.round(over.driftPercent) === 50, JSON.stringify(over));
+const under = feeRateDrift([{ amount: 10_000, providerFeeKobo: 300 }], RATE)!;
+check("the rate below Monnify: negative drift", Math.round(under.driftPercent) === -50, JSON.stringify(under));
+const recent = await recentFeeRateDrift(RATE);
+check("recent drift reads only sales with a recorded fee", recent !== null && recent.sales === 6, JSON.stringify(recent));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

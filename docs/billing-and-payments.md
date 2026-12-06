@@ -351,24 +351,39 @@ how this app uses it. Where they disagree about the gateway itself, the gateway'
   payee (`knomadPaySplit`, `lib/knomad-pay.ts`), worked out by `saleShares`
   (`lib/processing-fees.ts`): the platform keeps its commission on the price (the
   tenant's `platformFeePercent`, read at checkout, so a plan change applies from the next
-  sale), plus the passed-on processing fee when the platform bears the fee; the tenant
-  gets the rest. Monnify moves the money; this app records what was split
+  sale), the processing fee passed on to the buyer, and the payment fee a tenant who
+  bears it is charged; the tenant gets the rest. Monnify moves the money; this app records what was split
   (`payeeReference`, `platformShareKobo`, `tenantShareKobo` on the `Payment`).
   `npm run test:knomad-pay`.
-- **Who bears the provider's fee**: `PlatformConfig.feeBearer` (`"platform"` by default),
+- **Who bears the payment fee**: `PlatformConfig.feeBearer` (`"platform"` by default),
   which a plan can override (`BillingPlan.feeBearer`, the "Tenant bears the payment fee"
-  switch). When the tenant bears it, Monnify takes it from their share.
-- **The provider's real fee on each sale** is recorded after the fact, never worked out:
-  Monnify reports it some minutes after the payment, Knomad Pay puts it on the charge
-  (`feeKobo`, and the payee's part of it), and `payment-reconcile` reads it back onto the
-  `Payment` (`providerFeeKobo`, `tenantFeeKobo`; `lib/sale-fees.ts`,
-  `npm run sale-fees:backfill` for history). Transactions, the earnings card, the sales
-  emails and the public API's `paymentFeeKobo` show the tenant's share after their part
-  of it, which is 0 when the platform bears the fee. The split itself still uses the
-  estimate below, because the real fee is not known at checkout. `npm run test:sale-fees`.
+  switch). **Monnify's real fee is always taken from the platform's side** (`feeBearer:
+  platform` on every split). A tenant who bears the fee is charged **the payment fee
+  rate** instead, fixed at checkout (`tenantPaymentFee`): `paymentFeeForPrice` on the
+  price, the same formula and figures as the fee passed on to the buyer, stored on the
+  pending purchase and the `Payment` (`tenantFeeKobo`). So what a tenant is shown is
+  exactly what their split withheld, final the moment they sell: no "pending", and no
+  later correction. When the buyer already pays the fee on top, the tenant is charged
+  nothing (it would be the same fee twice). Plan cards state the rate
+  (`paymentFeeCardLine`). Until 2026-12-06, Monnify took its fee from a bearing tenant's
+  share; a pending purchase from before then (`tenantFeeKobo` null) is checked by that
+  rule, and those sales' `tenantFeeKobo` is Monnify's figure, read back as below.
+- **Monnify's real fee on each sale** is the platform's cost, recorded after the fact,
+  never worked out: Monnify reports it some minutes after the payment, Knomad Pay puts it
+  on the charge (`feeKobo`), and `payment-reconcile` reads it back onto the `Payment`
+  (`providerFeeKobo`; `lib/sale-fees.ts`, `npm run sale-fees:backfill` for history).
+- **The rate is set from Monnify's real fees and watched**: `npm run sale-fees:report --
+  --target production` fits it (fees by sale amount, and how far the current rate is),
+  and the platform digest lists it under "needs attention" when the last 30 days' rate is
+  more than 10% from what Monnify charged (`feeRateDrift`). The rate is a price the
+  tenant agreed to, so a drift never makes a tenant's figures wrong; it means the platform
+  is absorbing, or keeping, the difference, and the rate wants updating.
+  `npm run test:sale-fees`.
 - **The processing fee passed on to the buyer**: `PlatformConfig.processingFeePassthrough`
-  (`/superadmin/config`), off by default. On, the buyer pays an estimate on top of the
-  price (`estimateProcessingFee`); any gap to Monnify's real fee falls on whoever bears it.
+  (`/superadmin/config`), off by default. On, the buyer pays the payment fee rate on top
+  of the price (`estimateProcessingFee`); any gap to Monnify's real fee is the platform's.
+  Its figures are **the** payment fee rate, used for a bearing tenant too, whether or not
+  passthrough is on.
 - **Fulfilment checks the split** with the same `saleShares`, from what the buyer agreed
   to on the pending record, so the expectation and the instruction cannot drift. A
   mismatch emails the superadmins (`platform.split_mismatch`) and **never blocks the

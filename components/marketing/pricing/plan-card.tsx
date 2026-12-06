@@ -36,14 +36,17 @@ export function PlanCard({
   featured,
   wide,
   overflowLine = null,
+  paymentFeeLine = null,
 }: {
   plan: BillingPlan;
   featured: boolean;
   wide: boolean;
   /** What happens past the customer limit, set only while overflow is offered (lib/overflow.ts). */
   overflowLine?: string | null;
+  /** The payment fee per sale, on a plan whose tenants bear it (lib/processing-fees.ts). */
+  paymentFeeLine?: string | null;
 }) {
-  const bullets = planBullets(plan, overflowLine);
+  const bullets = planBullets(plan, overflowLine, paymentFeeLine);
   const interval = plan.billingInterval === "yearly" ? "year" : "month";
   const isCustom = plan.billingModel === "custom";
   const isFree = plan.billingModel === "free";

@@ -29,6 +29,8 @@ export interface OnboardingPlan {
   overflowFeePercent?: number | null
   /** The card's overflow line, set by the server only while overflow is offered (lib/overflow.ts). */
   overflowLine?: string | null
+  /** The payment fee per sale, on a plan whose tenants bear it (lib/processing-fees.ts). */
+  paymentFeeLine?: string | null
 }
 
 /** The wizard's shared store slice, threaded through every step. */

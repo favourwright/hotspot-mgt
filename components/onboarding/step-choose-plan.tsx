@@ -157,6 +157,7 @@ export function Step2ChoosePlan({
             // What happens past the customer limit, when overflow is offered:
             // first, beside the limits it qualifies.
             ...(plan.overflowLine ? [plan.overflowLine] : []),
+            ...(plan.paymentFeeLine ? [plan.paymentFeeLine] : []),
             ...plan.featureList,
             ...FEATURE_LABELS.filter(({ key }) => plan.features?.[key]).map(
               ({ label }) => label

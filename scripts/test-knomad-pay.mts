@@ -14,7 +14,7 @@ import type { Charge } from "@favourwright/knomad-pay-client";
 import type { KnomadPayClient } from "@favourwright/knomad-pay-client";
 import { chargeFees, knomadPaySplit, setKnomadPayClient, startKnomadPayCharge, toVerifiedCharge } from "../lib/knomad-pay";
 import { saleNet } from "../lib/sale-net";
-import { estimateProcessingFee, saleShares } from "../lib/processing-fees";
+import { describeFeeRate, estimateProcessingFee, paymentFeeCardLine, paymentFeeForPrice, saleShares, tenantPaymentFee } from "../lib/processing-fees";
 import { worthAskingAgain } from "../lib/payment-standing";
 
 let failed = 0;
@@ -36,30 +36,59 @@ check("above the waiver: percentage plus the flat fee", estimateProcessingFee(50
 check("capped", estimateProcessingFee(50_000_000, ON) === 200_000);
 check("nothing on nothing", estimateProcessingFee(0, ON) === 0);
 
-// 1. The platform keeps its commission, plus the passed-on fee when it bears the fee.
+// 1. The tenant's payment fee, fixed at checkout: the rate on the price when they bear it,
+// nothing when the platform does, and nothing when the buyer already paid it on top.
+const RATE = { ...ON, enabled: false };
+const RATE_FEE = paymentFeeForPrice(PRICE, RATE);
+check("the rate applies whether or not it is passed on", RATE_FEE === 1_500 && estimateProcessingFee(PRICE, RATE) === 0);
+check("tenant bears it: the rate's fee", tenantPaymentFee({ bearer: "tenant", priceKobo: PRICE, passedOnFeeKobo: 0, config: RATE }) === RATE_FEE);
+check("platform bears it: nothing", tenantPaymentFee({ bearer: "platform", priceKobo: PRICE, passedOnFeeKobo: 0, config: RATE }) === 0);
+check("the buyer paid it on top: not charged twice", tenantPaymentFee({ bearer: "tenant", priceKobo: PRICE, passedOnFeeKobo: 1_500, config: ON }) === 0);
+
+// 1a. The plan card states the rate a bearing tenant is charged, and nothing otherwise.
+const cfg = (feeBearer: "platform" | "tenant", enabled: boolean) => ({ feeBearer, processingFeePassthrough: { ...ON, enabled } });
+const line = paymentFeeCardLine({ feeBearer: "tenant" }, cfg("platform", false));
+check("tenant bears it: the card states the rate", line !== null && line.includes(describeFeeRate(RATE)), String(line));
+check("platform bears it: no line", paymentFeeCardLine({ feeBearer: "platform" }, cfg("tenant", false)) === null);
+check("a plan with no bearer of its own takes the platform's", paymentFeeCardLine({ feeBearer: null }, cfg("tenant", false)) !== null);
+check("the buyer pays it on top: the tenant pays nothing, no line", paymentFeeCardLine({ feeBearer: "tenant" }, cfg("platform", true)) === null);
+
+// 1b. The split: the platform keeps its commission, the passed-on fee and the tenant's fee;
+// Monnify's real fee is always the platform's, so the tenant's share is final.
 for (const feeKobo of [0, 1_500]) {
   for (const bearer of ["platform", "tenant"] as const) {
     for (const platformFeePercent of [0, 10, 33]) {
       const amount = PRICE + feeKobo;
       const commission = Math.round((PRICE * platformFeePercent) / 100);
-      const wantPlatform = commission + (bearer === "platform" ? feeKobo : 0);
-      const ours = knomadPaySplit({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent, bearer, payeeReference: PAYEE });
+      const tenantFeeKobo = tenantPaymentFee({ bearer, priceKobo: PRICE, passedOnFeeKobo: feeKobo, config: RATE });
+      const wantPlatform = commission + feeKobo + tenantFeeKobo;
+      const ours = knomadPaySplit({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent, bearer, tenantFeeKobo, payeeReference: PAYEE });
       const label = `fee ${feeKobo}, ${bearer} bears, ${platformFeePercent}%`;
-      check(`platform share is commission + fee it bears (${label})`, ours?.platformShareKobo === wantPlatform, `got ${ours?.platformShareKobo}, want ${wantPlatform}`);
+      check(`platform share is commission + passed-on fee + tenant's fee (${label})`, ours?.platformShareKobo === wantPlatform, `got ${ours?.platformShareKobo}, want ${wantPlatform}`);
       check(`tenant + platform = what the buyer pays (${label})`, ours !== null && ours.tenantShareKobo + ours.platformShareKobo === amount);
       const payee = ours?.split.payees[0];
       check(
-        `flat tenant share, fee on the right side (${label})`,
-        payee !== undefined && "amountKobo" in payee.share && payee.share.amountKobo === ours!.tenantShareKobo &&
-          ours!.split.feeBearer === (bearer === "tenant" ? PAYEE : "platform"),
+        `flat tenant share, Monnify's fee always the platform's (${label})`,
+        payee !== undefined && "amountKobo" in payee.share && payee.share.amountKobo === ours!.tenantShareKobo && ours!.split.feeBearer === "platform",
       );
     }
   }
 }
+check("tenant bears it, nothing passed on: keeps price less commission and the rate's fee",
+  knomadPaySplit({ amountKobo: PRICE, priceKobo: PRICE, feeKobo: 0, platformFeePercent: 10, bearer: "tenant", tenantFeeKobo: RATE_FEE, payeeReference: PAYEE })?.tenantShareKobo === PRICE - 10_000 - RATE_FEE);
+check("tenant bears it, buyer paid it on top: keeps price less commission",
+  knomadPaySplit({ amountKobo: PRICE + 1_500, priceKobo: PRICE, feeKobo: 1_500, platformFeePercent: 10, bearer: "tenant", tenantFeeKobo: 0, payeeReference: PAYEE })?.tenantShareKobo === PRICE - 10_000);
+
+// 1c. A checkout from before the fixed fee (tenantFeeKobo null) is checked by the rule it
+// was split by: Monnify took the fee from a bearing tenant, who kept the passed-on fee.
+check("old rule, tenant bears: keeps the passed-on fee",
+  saleShares({ amountKobo: PRICE + 1_500, priceKobo: PRICE, feeKobo: 1_500, platformFeePercent: 10, bearer: "tenant", tenantFeeKobo: null }).tenantShareKobo === PRICE + 1_500 - 10_000);
+check("old rule, platform bears: the platform keeps it",
+  saleShares({ amountKobo: PRICE + 1_500, priceKobo: PRICE, feeKobo: 1_500, platformFeePercent: 10, bearer: "platform", tenantFeeKobo: null }).platformShareKobo === 10_000 + 1_500);
 
 // 2. No split where there is nothing to send a tenant.
-check("no payee, no split", knomadPaySplit({ amountKobo: PRICE, priceKobo: PRICE, feeKobo: 0, platformFeePercent: 10, bearer: "platform", payeeReference: null }) === null);
-check("a 100% commission leaves the tenant nothing: no split", knomadPaySplit({ amountKobo: PRICE, priceKobo: PRICE, feeKobo: 0, platformFeePercent: 100, bearer: "platform", payeeReference: PAYEE }) === null);
+check("no payee, no split", knomadPaySplit({ amountKobo: PRICE, priceKobo: PRICE, feeKobo: 0, platformFeePercent: 10, bearer: "platform", tenantFeeKobo: 0, payeeReference: null }) === null);
+check("a 100% commission leaves the tenant nothing: no split", knomadPaySplit({ amountKobo: PRICE, priceKobo: PRICE, feeKobo: 0, platformFeePercent: 100, bearer: "platform", tenantFeeKobo: 0, payeeReference: PAYEE }) === null);
 
 // 3. Reading Knomad Pay's answer back.
 function charge(overrides: Partial<Charge> = {}): Charge {
@@ -141,9 +170,10 @@ check("only awaiting payment and unknown are asked about again", worthAskingAgai
 for (const feeKobo of [0, 1_500]) {
   for (const bearer of ["platform", "tenant"] as const) {
     const amount = PRICE + feeKobo;
-    const division = knomadPaySplit({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent: 10, bearer, payeeReference: PAYEE })!;
-    const reported = toVerifiedCharge(charge({ amountKobo: amount, split: { payees: [{ payee: PAYEE, amountKobo: division.tenantShareKobo, bearsFee: bearer === "tenant" }], platformKobo: division.platformShareKobo } }));
-    const expected = saleShares({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent: 10, bearer }).tenantShareKobo;
+    const tenantFeeKobo = tenantPaymentFee({ bearer, priceKobo: PRICE, passedOnFeeKobo: feeKobo, config: RATE });
+    const division = knomadPaySplit({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent: 10, bearer, tenantFeeKobo, payeeReference: PAYEE })!;
+    const reported = toVerifiedCharge(charge({ amountKobo: amount, split: { payees: [{ payee: PAYEE, amountKobo: division.tenantShareKobo, bearsFee: false }], platformKobo: division.platformShareKobo } }));
+    const expected = saleShares({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent: 10, bearer, tenantFeeKobo }).tenantShareKobo;
     check(`fulfilment expects what Knomad Pay reports (fee ${feeKobo}, ${bearer} bears)`, expected === reported.data!.split!.tenantShareKobo, `expected ${expected}, reported ${reported.data!.split!.tenantShareKobo}`);
   }
 }
