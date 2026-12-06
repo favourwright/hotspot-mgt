@@ -1,11 +1,5 @@
-import { Search } from "lucide-react";
-
 import { cn } from "@/lib/utils";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+import { SearchInput } from "./search-input";
 
 interface ToolbarProps extends React.ComponentProps<"div"> {
   /** Pushed to the right -- search, overflow. Scope controls go in children. */
@@ -34,21 +28,16 @@ export function Toolbar({ className, end, children, ...props }: ToolbarProps) {
  * page rather than a well sunk into it.
  */
 export function SearchField({
-  className,
-  placeholder = "Search",
+  groupClassName,
   ...props
-}: React.ComponentProps<typeof InputGroupInput>) {
+}: React.ComponentProps<typeof SearchInput>) {
   return (
-    <InputGroup
-      className={cn(
+    <SearchInput
+      groupClassName={cn(
         "h-11 w-full rounded-full border-transparent bg-raised sm:w-72",
-        className
+        groupClassName
       )}
-    >
-      <InputGroupAddon>
-        <Search className="text-muted-foreground" />
-      </InputGroupAddon>
-      <InputGroupInput placeholder={placeholder} {...props} />
-    </InputGroup>
+      {...props}
+    />
   );
 }

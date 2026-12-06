@@ -81,7 +81,7 @@ export function FaqPageClient() {
           end={
             <SearchField
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onValueChange={setQuery}
               placeholder="Search questions and answers"
             />
           }

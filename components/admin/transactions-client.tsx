@@ -30,7 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/system/search-input"
 import { Button } from "@/components/system/button"
 import { PageHeader } from "@/components/system/page-header"
 import { ExpiryRangePicker } from "@/components/admin/expiry-range-picker"
@@ -50,7 +50,6 @@ import {
   ChevronRight,
   Coins,
   Receipt,
-  Search,
   Wallet,
 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -230,15 +229,12 @@ export function TransactionsClient({
         description="Complete payment history"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Exact reference or email"
-                value={lookupTerm}
-                onChange={(e) => setLookupTerm(e.target.value)}
-                className="pl-9"
-              />
-            </div>
+            <SearchInput
+              groupClassName="w-full sm:w-64"
+              placeholder="Exact reference or email"
+              value={lookupTerm}
+              onValueChange={setLookupTerm}
+            />
 
             <ExpiryRangePicker
               from={paidFrom}

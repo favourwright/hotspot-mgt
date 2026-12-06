@@ -20,7 +20,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/system/search-input"
 import { ExpiryRangePicker } from "@/components/admin/expiry-range-picker"
 import { HotspotUserDialog } from "@/components/admin/hotspot-user-dialog"
 import { Button } from "@/components/system/button"
@@ -67,7 +67,6 @@ import {
   Clock,
   Eye,
   RefreshCw,
-  Search,
   TriangleAlert,
   CircleMinus,
   Users,
@@ -483,15 +482,12 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
 
           {tab === "users" && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-64">
-                <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search by username, email, plan..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-9"
-                />
-              </div>
+              <SearchInput
+                groupClassName="w-full sm:w-64"
+                placeholder="Search by username, email, plan..."
+                value={searchTerm}
+                onValueChange={setSearchTerm}
+              />
               <ExpiryRangePicker
                 from={expiresFrom}
                 to={expiresTo}

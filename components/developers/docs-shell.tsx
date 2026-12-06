@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronDown, FileJson, LifeBuoy, Menu, Search } from "lucide-react";
+import { ChevronDown, FileJson, LifeBuoy, Menu, Search, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { NavGroup, SearchEntry } from "@/lib/docs-view";
@@ -286,6 +286,20 @@ function SearchDialog({
             placeholder="Search endpoints, events, fields..."
             className="h-14 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                setSelected(0);
+                inputRef.current?.focus();
+              }}
+              className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&>svg]:size-4"
+            >
+              <X />
+            </button>
+          )}
         </div>
         <ul className="max-h-[50vh] overflow-y-auto p-2">
           {results.length === 0 ? (

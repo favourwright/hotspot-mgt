@@ -21,7 +21,7 @@ import {
   EmptyTitle,
 } from "@/components/system/empty-state"
 import { PageHeader } from "@/components/system/page-header"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/system/search-input"
 import {
   Table,
   TableBody,
@@ -45,7 +45,6 @@ import {
   ChevronDown,
   ExternalLink,
   MoreHorizontal,
-  Search,
   Wallet,
 } from "lucide-react"
 import { tenantUrl } from "@/lib/tenant-url";
@@ -146,15 +145,12 @@ export function TenantsClient({ initialTenants }: TenantsClientProps) {
         description="Manage all platform tenants"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Search by name, slug or email..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
+            <SearchInput
+              groupClassName="w-full sm:w-64"
+              placeholder="Search by name, slug or email..."
+              value={search}
+              onValueChange={setSearch}
+            />
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={<Button tone="raised" scale="sm" />}

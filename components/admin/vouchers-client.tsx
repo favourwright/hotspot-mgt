@@ -13,7 +13,7 @@ import {
   SurfaceCardTitle,
 } from "@/components/system/surface-card"
 import { StatCard } from "@/components/system/stat-card"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/system/search-input"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,7 +50,6 @@ import {
   ChevronRight,
   CircleCheck,
   Copy,
-  Search,
   TicketIcon,
   Wifi,
 } from "lucide-react"
@@ -243,15 +242,12 @@ export function VouchersClient({
         description="Complete voucher history"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Exact username or email"
-                value={lookupTerm}
-                onChange={(e) => setLookupTerm(e.target.value)}
-                className="pl-9"
-              />
-            </div>
+            <SearchInput
+              groupClassName="w-full sm:w-64"
+              placeholder="Exact username or email"
+              value={lookupTerm}
+              onValueChange={setLookupTerm}
+            />
 
             <ExpiryRangePicker
               from={soldFrom}
