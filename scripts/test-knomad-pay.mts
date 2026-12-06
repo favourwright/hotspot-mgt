@@ -13,7 +13,7 @@
 import type { Charge } from "@favourwright/knomad-pay-client";
 import type { KnomadPayClient } from "@favourwright/knomad-pay-client";
 import { chargeFees, knomadPaySplit, setKnomadPayClient, startKnomadPayCharge, toVerifiedCharge } from "../lib/knomad-pay";
-import { saleNet } from "../lib/sale-net";
+import { recordedSaleShares, saleNet } from "../lib/sale-net";
 import { describeFeeRate, estimateProcessingFee, paymentFeeCardLine, paymentFeeForPrice, saleShares, tenantPaymentFee } from "../lib/processing-fees";
 import { worthAskingAgain } from "../lib/payment-standing";
 
@@ -78,6 +78,33 @@ check("tenant bears it, nothing passed on: keeps price less commission and the r
   knomadPaySplit({ amountKobo: PRICE, priceKobo: PRICE, feeKobo: 0, platformFeePercent: 10, bearer: "tenant", tenantFeeKobo: RATE_FEE, payeeReference: PAYEE })?.tenantShareKobo === PRICE - 10_000 - RATE_FEE);
 check("tenant bears it, buyer paid it on top: keeps price less commission",
   knomadPaySplit({ amountKobo: PRICE + 1_500, priceKobo: PRICE, feeKobo: 1_500, platformFeePercent: 10, bearer: "tenant", tenantFeeKobo: 0, payeeReference: PAYEE })?.tenantShareKobo === PRICE - 10_000);
+
+// 1b'. What is recorded and shown matches what was paid. The invariant that broke on
+// 2026-12-06 (starlinkkonnect): the tenant's earnings shown must equal the amount the
+// split sent them, and the platform share shown must be its commission, never the fee.
+for (const feeKobo of [0, 1_500]) {
+  for (const bearer of ["platform", "tenant"] as const) {
+    for (const platformFeePercent of [0, 10]) {
+      const amount = PRICE + feeKobo;
+      const tenantFeeKobo = tenantPaymentFee({ bearer, priceKobo: PRICE, passedOnFeeKobo: feeKobo, config: RATE });
+      const sent = knomadPaySplit({ amountKobo: amount, priceKobo: PRICE, feeKobo, platformFeePercent, bearer, tenantFeeKobo, payeeReference: PAYEE })!;
+      const recorded = recordedSaleShares({ tenantShareKobo: sent.tenantShareKobo, platformShareKobo: sent.platformShareKobo, tenantFeeKobo: 0 }, tenantFeeKobo);
+      const shown = saleNet({ amount, payeeReference: PAYEE, ...recorded });
+      const label = `fee ${feeKobo}, ${bearer} bears, ${platformFeePercent}%`;
+      check(`earnings shown = what the split paid (${label})`, shown.netKobo === sent.tenantShareKobo, `shown ${shown.netKobo}, paid ${sent.tenantShareKobo}`);
+      check(`platform share shown = commission + passed-on fee, no tenant fee (${label})`,
+        recorded.platformShareKobo === Math.round((PRICE * platformFeePercent) / 100) + feeKobo, String(recorded.platformShareKobo));
+      check(`the fee shown is the one withheld (${label})`, recorded.tenantFeeKobo === tenantFeeKobo);
+    }
+  }
+}
+check("starlinkkonnect's sale: N500, 0%, tenant bears N8.06: earnings N491.94, platform N0",
+  JSON.stringify(recordedSaleShares({ tenantShareKobo: 49_194, platformShareKobo: 806, tenantFeeKobo: 0 }, 806)) ===
+    JSON.stringify({ tenantShareKobo: 50_000, platformShareKobo: 0, tenantFeeKobo: 806 }) &&
+    saleNet({ amount: 50_000, payeeReference: PAYEE, tenantShareKobo: 50_000, tenantFeeKobo: 806 }).netKobo === 49_194);
+check("old rule: recorded as Knomad Pay reports it", JSON.stringify(recordedSaleShares({ tenantShareKobo: 50_000, platformShareKobo: 0, tenantFeeKobo: 806 }, null)) ===
+  JSON.stringify({ tenantShareKobo: 50_000, platformShareKobo: 0, tenantFeeKobo: 806 }));
+check("no split: nothing recorded", recordedSaleShares(undefined, 806).tenantShareKobo === null);
 
 // 1c. A checkout from before the fixed fee (tenantFeeKobo null) is checked by the rule it
 // was split by: Monnify took the fee from a bearing tenant, who kept the passed-on fee.

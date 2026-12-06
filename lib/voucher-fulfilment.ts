@@ -39,6 +39,7 @@
  * platform, because the money has moved and a person has to decide.
  */
 
+import { recordedSaleShares } from "@/lib/sale-net";
 import { routerOffsetMinutes } from "@/lib/router-clock";
 import { routerReadsOffsetTags } from "@/lib/mikrotik";
 import { routerLogin } from "@/lib/router-credentials";
@@ -527,12 +528,10 @@ export async function fulfilVoucherPurchase(
     payment: {
       amountKobo: paymentData.amount,
       payeeReference: paymentData.split?.payeeReference ?? null,
-      platformShareKobo: paymentData.split?.platformShareKobo ?? null,
-      tenantShareKobo: paymentData.split?.tenantShareKobo ?? null,
+      // One meaning for every sale: the tenant's share before the payment fee, the fee,
+      // and the platform's commission (lib/sale-net.ts says why the split as sent is not it).
+      ...recordedSaleShares(paymentData.split, pending?.tenantFeeKobo ?? null),
       providerFeeKobo: paymentData.split?.providerFeeKobo ?? null,
-      // The fee the checkout charged the tenant is final; Knomad Pay's figure is only for
-      // sales split by the old rule, where Monnify took its fee from the tenant's share.
-      tenantFeeKobo: pending?.tenantFeeKobo ?? paymentData.split?.tenantFeeKobo ?? null,
       hasSplit: Boolean(paymentData.split),
       platformFeePercent: commission.platformFeePercent,
       commissionBasis: commission.commissionBasis,
