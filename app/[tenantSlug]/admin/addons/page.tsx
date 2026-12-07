@@ -1,6 +1,7 @@
 import { requireTenantOwner } from "@/lib/tenant-context";
 import { getAllAddons } from "@/lib/addons";
 import { getEntitlementState } from "@/lib/entitlements";
+import { getGenerationQuota } from "@/lib/voucher-generation";
 import { AddonsMarketplace } from "@/components/admin/addons-marketplace";
 
 export const dynamic = "force-dynamic";
@@ -20,8 +21,26 @@ export default async function TenantAddonsPage({
     addons.map((addon) => getEntitlementState(tenant.id, addon.key))
   );
 
+  // Voucher generation's tile shows this cycle's quota when it is held. Only a
+  // nicety: if the read fails the tile falls back to its plain status.
+  const generationHeld = addons.some(
+    (addon, index) => addon.key === "voucher-generation" && states[index].entitled
+  );
+  const generationUsage = generationHeld
+    ? await getGenerationQuota(tenant.id)
+        .then(({ allowance, usedThisCycle, credits, available }) => ({
+          allowance,
+          usedThisCycle,
+          credits,
+          available,
+        }))
+        .catch(() => null)
+    : null;
+
   return (
     <AddonsMarketplace
+      tenantSlug={tenantSlug}
+      generationUsage={generationUsage}
       addons={addons
         .map((addon, index) => ({ addon, state: states[index] }))
         .filter(({ addon, state }) => addon.active || state.entitled)

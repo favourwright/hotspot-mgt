@@ -1,7 +1,16 @@
 "use client"
 
 import { useState } from "react"
-import { Check, TriangleAlert } from "lucide-react"
+import Link from "next/link"
+import {
+  ChevronRight,
+  Code,
+  MonitorSmartphone,
+  Puzzle,
+  Ticket,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react"
 
 import {
   SurfaceCard,
@@ -12,11 +21,12 @@ import {
 } from "@/components/system/surface-card"
 import { PageHeader } from "@/components/system/page-header"
 import { Button } from "@/components/system/button"
-import { Badge } from "@/components/ui/badge"
+import { MeterBar, MeterOpenTrack } from "@/components/system/meter"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { leaveForCheckout } from "@/lib/checkout-return"
 import { RENEW_WINDOW_MS } from "@/lib/billing-periods"
-import { formatNaira } from "@/lib/utils"
+import { tenantHref } from "@/lib/tenant-url"
+import { cn, formatNaira } from "@/lib/utils"
 
 export interface MarketplaceAddon {
   key: string
@@ -32,8 +42,27 @@ export interface MarketplaceAddon {
   purchasable: boolean
 }
 
+/** Voucher generation's quota this cycle, shown on its tile when held. */
+export interface GenerationUsage {
+  /** Per cycle; null is unlimited. */
+  allowance: number | null
+  usedThisCycle: number
+  credits: number
+  /** Allowance left plus credits; null is unlimited. */
+  available: number | null
+}
+
 interface AddonsMarketplaceProps {
+  tenantSlug: string
   addons: MarketplaceAddon[]
+  generationUsage: GenerationUsage | null
+}
+
+/** Per-key look and the page a held addon is used from. Unknown keys fall back. */
+const ADDON_UI: Record<string, { icon: LucideIcon; path: string; open: string }> = {
+  "captive-portal": { icon: MonitorSmartphone, path: "/admin/locations", open: "Manage portal" },
+  "api-access": { icon: Code, path: "/admin/api-keys", open: "Open developer tools" },
+  "voucher-generation": { icon: Ticket, path: "/admin/generate", open: "Generate vouchers" },
 }
 
 /**
@@ -48,19 +77,105 @@ function canPay(addon: MarketplaceAddon): boolean {
   return new Date(addon.endsAt).getTime() - Date.now() <= RENEW_WINDOW_MS
 }
 
-function priceLabel(addon: MarketplaceAddon): string {
-  if (addon.pricingModel === "free") return "Free"
-  if (addon.pricingModel === "one_time") {
-    return `${formatNaira(addon.amount)} once`
-  }
-  return `${formatNaira(addon.amount)} / ${
-    addon.billingInterval === "yearly" ? "year" : "month"
-  }`
+function showsBuyButton(addon: MarketplaceAddon): boolean {
+  return addon.purchasable && addon.pricingModel !== "free" && canPay(addon)
 }
 
-export function AddonsMarketplace({ addons }: AddonsMarketplaceProps) {
+function intervalLabel(addon: MarketplaceAddon): string {
+  return addon.billingInterval === "yearly" ? "year" : "month"
+}
+
+function priceLabel(addon: MarketplaceAddon): string {
+  if (addon.pricingModel === "free") return "Free"
+  if (addon.pricingModel === "one_time") return `${formatNaira(addon.amount)} once`
+  return `${formatNaira(addon.amount)} / ${intervalLabel(addon)}`
+}
+
+function longDate(iso: string, withYear = true): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "long",
+    ...(withYear ? { year: "numeric" } : {}),
+  })
+}
+
+/** The two facts a held addon's tile states, in place of a price to pay. */
+function heldFacts(addon: MarketplaceAddon): [string, string][] {
+  if (addon.reason === "included-in-plan") {
+    return [
+      ["Comes with", "Your plan"],
+      ["Worth", priceLabel(addon)],
+    ]
+  }
+  if (addon.pricingModel === "free") return [["Price", "Free"], ["Expires", "Never"]]
+  if (addon.pricingModel === "one_time") {
+    return [
+      ["Paid", priceLabel(addon)],
+      ["Expires", "Never"],
+    ]
+  }
+  return [
+    ["Price", priceLabel(addon)],
+    ["Paid until", addon.endsAt ? longDate(addon.endsAt) : "No end date"],
+  ]
+}
+
+function StatusBadge({ addon }: { addon: MarketplaceAddon }) {
+  const grace = addon.reason === "in-grace"
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-(--inset-bg) px-2.5 py-1 text-xs font-medium">
+      <span
+        aria-hidden
+        className={cn("size-1.5 rounded-full", grace ? "bg-amber-500" : "bg-emerald-600")}
+      />
+      {grace ? "Ending" : addon.reason === "included-in-plan" ? "In your plan" : "Active"}
+    </span>
+  )
+}
+
+function UsageBlock({ usage }: { usage: GenerationUsage }) {
+  const unlimited = usage.allowance === null
+  const allowance = usage.allowance ?? 0
+  const left = Math.max(0, allowance - usage.usedThisCycle)
+  return (
+    <div className="rounded-2xl bg-raised p-3">
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="text-muted-foreground">This cycle</span>
+        <span className="font-medium">
+          {unlimited
+            ? `${usage.usedThisCycle.toLocaleString()} generated, unlimited`
+            : `${left.toLocaleString()} of ${allowance.toLocaleString()} left`}
+        </span>
+      </div>
+      {unlimited ? (
+        <MeterOpenTrack className="mt-2.5" />
+      ) : (
+        <MeterBar
+          className="mt-2.5"
+          ratio={allowance > 0 ? usage.usedThisCycle / allowance : 1}
+          critical={allowance > 0 && left / allowance <= 0.1}
+          aria-label="Vouchers generated this cycle"
+          aria-valuenow={usage.usedThisCycle}
+          aria-valuemax={allowance}
+        />
+      )}
+      {usage.credits > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Plus {usage.credits.toLocaleString()} top-up credits
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function AddonsMarketplace({ tenantSlug, addons, generationUsage }: AddonsMarketplaceProps) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState("")
+
+  // The one thing left to buy is the page's single inverted card. With two or
+  // more it would no longer be one, so none is.
+  const forSale = addons.filter((a) => !a.entitled && showsBuyButton(a))
+  const heroKey = forSale.length === 1 ? forSale[0].key : null
 
   async function buy(addon: MarketplaceAddon) {
     setBusy(addon.key)
@@ -99,85 +214,120 @@ export function AddonsMarketplace({ addons }: AddonsMarketplaceProps) {
         </Alert>
       )}
 
-      <div className="space-y-4">
-        {addons.map((addon) => (
-          <SurfaceCard key={addon.key}>
-            <SurfaceCardHeader>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <SurfaceCardTitle className="flex items-center gap-2">
-                    {addon.name}
-                    {addon.entitled && (
-                      <Badge variant="secondary" className="gap-1">
-                        <Check className="size-3" />
-                        {addon.reason === "included-in-plan"
-                          ? "In your plan"
-                          : "Active"}
-                      </Badge>
-                    )}
-                  </SurfaceCardTitle>
-                  <SurfaceCardDescription>
-                    {addon.description}
-                  </SurfaceCardDescription>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {addons.map((addon) => {
+          const ui = ADDON_UI[addon.key]
+          const Icon = ui?.icon ?? Puzzle
+          const hero = addon.key === heroKey
+          const payable = showsBuyButton(addon)
+          const usage = addon.key === "voucher-generation" ? generationUsage : null
+
+          return (
+            <SurfaceCard key={addon.key} tone={hero ? "inverted" : "raised"} className="flex flex-col">
+              <SurfaceCardHeader className="gap-3 pt-3">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="grid size-10 place-items-center rounded-2xl bg-(--inset-bg)">
+                    <Icon className="size-5" />
+                  </span>
+                  {addon.entitled && <StatusBadge addon={addon} />}
                 </div>
-                <span className="shrink-0 text-sm font-medium">
-                  {priceLabel(addon)}
-                </span>
-              </div>
-            </SurfaceCardHeader>
+                <div>
+                  <SurfaceCardTitle>{addon.name}</SurfaceCardTitle>
+                  <SurfaceCardDescription className="mt-1">{addon.description}</SurfaceCardDescription>
+                </div>
+              </SurfaceCardHeader>
 
-            <SurfaceCardContent>
-              {addon.reason === "in-grace" && addon.endsAt && (
-                // Said plainly and early. Finding out that a feature has
-                // stopped is a far worse way to learn a payment failed.
-                <Alert variant="destructive" className="mb-3">
-                  <TriangleAlert className="size-4" />
-                  <AlertDescription>
-                    The period you paid for has ended. It keeps working until{" "}
-                    {new Date(addon.endsAt).toLocaleDateString(undefined, {
-                      day: "numeric",
-                      month: "long",
-                    })}
-                    , then stops. Renew it to keep it.
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              {addon.pricingModel === "subscription" &&
-                addon.reason === "purchased" &&
-                addon.endsAt && (
-                  <p className="mb-3 text-sm text-muted-foreground">
-                    Paid until{" "}
-                    {new Date(addon.endsAt).toLocaleDateString(undefined, {
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                    })}
-                    . Nothing is charged automatically: renew it in the last week.
-                  </p>
+              <SurfaceCardContent className="mt-auto space-y-3">
+                {addon.reason === "in-grace" && addon.endsAt && (
+                  // Said plainly and early. Finding out that a feature has
+                  // stopped is a far worse way to learn a payment failed.
+                  <Alert variant="destructive">
+                    <TriangleAlert className="size-4" />
+                    <AlertDescription>
+                      The period you paid for has ended. It keeps working until{" "}
+                      {longDate(addon.endsAt, false)}, then stops. Renew it to keep it.
+                    </AlertDescription>
+                  </Alert>
                 )}
 
-              {addon.purchasable && addon.pricingModel !== "free" && canPay(addon) && (
-                <Button
-                  tone="action"
-                  onClick={() => buy(addon)}
-                  disabled={busy === addon.key}
-                >
-                  {busy === addon.key
-                    ? "Opening payment..."
-                    : addon.entitled
-                      ? "Renew"
-                      : addon.reason === "lapsed" || addon.reason === "cancelled"
-                        ? "Reactivate"
-                        : `Get ${addon.name}`}
-                </Button>
-              )}
-            </SurfaceCardContent>
-          </SurfaceCard>
-        ))}
+                {addon.entitled ? (
+                  usage ? (
+                    <UsageBlock usage={usage} />
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {heldFacts(addon).map(([label, value]) => (
+                        <div key={label} className="rounded-2xl bg-raised px-3 py-2.5">
+                          <div className="text-xs text-muted-foreground">{label}</div>
+                          <div className="text-sm font-medium">{value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="text-xl font-medium tracking-tight">
+                    {addon.pricingModel === "subscription" ? (
+                      <>
+                        {formatNaira(addon.amount)}{" "}
+                        <span className="text-sm font-normal text-muted-foreground">
+                          / {intervalLabel(addon)}
+                        </span>
+                      </>
+                    ) : addon.pricingModel === "one_time" ? (
+                      <>
+                        {formatNaira(addon.amount)}{" "}
+                        <span className="text-sm font-normal text-muted-foreground">once</span>
+                      </>
+                    ) : (
+                      "Free"
+                    )}
+                  </div>
+                )}
+
+                {addon.entitled &&
+                  addon.pricingModel === "subscription" &&
+                  addon.reason === "purchased" &&
+                  addon.endsAt && (
+                    <p className="text-xs text-muted-foreground">
+                      Nothing is charged automatically: renew it in the last week.
+                    </p>
+                  )}
+
+                {(payable || (addon.entitled && ui)) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {payable && (
+                      <Button
+                        tone={hero ? "raised" : "action"}
+                        className={cn(!addon.entitled && "w-full")}
+                        onClick={() => buy(addon)}
+                        disabled={busy === addon.key}
+                      >
+                        {busy === addon.key
+                          ? "Opening payment..."
+                          : addon.entitled
+                            ? "Renew"
+                            : addon.reason === "lapsed" || addon.reason === "cancelled"
+                              ? "Reactivate"
+                              : `Get ${addon.name}`}
+                      </Button>
+                    )}
+                    {addon.entitled && ui && (
+                      <Link
+                        href={tenantHref(tenantSlug, ui.path)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full bg-raised px-4 text-sm text-muted-foreground transition-colors hover:bg-foreground hover:text-background"
+                      >
+                        {ui.open}
+                        <ChevronRight className="size-3.5" />
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </SurfaceCardContent>
+            </SurfaceCard>
+          )
+        })}
 
         {addons.length === 0 && (
-          <SurfaceCard>
+          <SurfaceCard className="sm:col-span-2 lg:col-span-3">
             <SurfaceCardHeader>
               <SurfaceCardTitle>Nothing available yet</SurfaceCardTitle>
               <SurfaceCardDescription>
