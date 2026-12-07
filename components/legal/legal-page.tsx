@@ -13,6 +13,7 @@ import {
   SurfaceCardTitle,
 } from "@/components/system/surface-card";
 import { NavPill } from "@/components/system/nav-pill";
+import { AnchorTitle } from "@/components/system/anchor-title";
 import { LegalBody } from "@/components/legal/legal-body";
 import { type LegalDocument } from "@/lib/legal-data";
 import { formatDay } from "@/lib/utils";
@@ -71,7 +72,9 @@ export function LegalPage({ document }: LegalPageProps) {
               >
                 <SurfaceCard>
                   <SurfaceCardHeader>
-                    <SurfaceCardTitle>{section.title}</SurfaceCardTitle>
+                    <SurfaceCardTitle>
+                      <AnchorTitle id={section.id}>{section.title}</AnchorTitle>
+                    </SurfaceCardTitle>
                     <SurfaceCardDescription>
                       {section.description}
                     </SurfaceCardDescription>

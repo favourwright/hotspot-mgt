@@ -109,7 +109,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
               {
                 title: "Pick a plan",
                 description:
-                  "Browse the plans available at that business's portal and choose one.",
+                  "Browse the plans available at that business's portal and choose one. If the business has more than one location, you're asked where you're connecting and shown that location's plans, because a voucher only works at the location it was bought for.",
               },
               {
                 title: "Pay securely",
@@ -132,6 +132,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
           {
             type: "paragraph",
             text: "Join the business's Wi-Fi and enter your username and password on the sign-in page that opens. On a business using our portal that's the \"Have a voucher?\" form, which doesn't need an account. If you bought from that page on the device you're connecting, you may be signed in automatically.",
+          },
+          {
+            type: "callout",
+            tone: "info",
+            text: "If the business has more than one location, each voucher works only at the location it was bought for, and your voucher shows which one. Entering it on another location's Wi-Fi tells you where it works rather than calling your details wrong.",
           },
         ],
       },
@@ -264,7 +269,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
               {
                 title: "Choose a billing plan",
                 description:
-                  "Pick how you want to pay the platform - see the next question for the options.",
+                  "Pick how you want to pay the platform - see the next question for the options. Each plan card lists its fees, including any payment fee or overflow fee.",
               },
               {
                 title: "Bank details",
@@ -286,7 +291,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "The platform offers a handful of billing plans, typically a mix of flat monthly fees, a percentage of each voucher sale, or a combination of both. Each sets how many routers, locations and active customers you can have, and some include a free trial or bundle addons.",
+            text: "The platform offers a handful of billing plans, typically a mix of flat monthly fees, a percentage of each voucher sale, or a combination of both. Each sets how many routers, locations and active customers you can have, and some include a free trial, bundle addons, custom branding or generated voucher codes. Some plans also have you bear a payment fee on each sale, or charge an overflow fee once you pass your customer limit; the plan card says so when it does.",
           },
           {
             type: "callout",
@@ -305,7 +310,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
           },
           {
             type: "paragraph",
-            text: "If you reach your limit, people who have never bought from you can't buy until the count falls or you move to a larger plan. Anyone who has bought from you before can always buy again, even if that takes you over the limit.",
+            text: "Anyone who has bought from you before can always buy again. What happens to brand-new customers once you're full depends on your plan: on a plan with an overflow fee they can keep buying, with a share of their sales going to the platform while you're over the limit, and otherwise they're turned away until the count falls or you move to a larger plan. See \"What happens when I reach my customer limit?\" under Billing & Payments.",
           },
         ],
       },
@@ -347,7 +352,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
               {
                 title: "Create your plans",
                 description:
-                  "Set the price, duration and data limit for what you want to sell at that location.",
+                  "Set the price, duration and data limit for what you want to sell at that location. Each location sells only its own plans, and you can drag plans to set the order customers see them in.",
               },
               {
                 title: "Start selling",
@@ -381,7 +386,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "Your bank details are shown in Settings but can't be changed from there. Email support@ogawifi.online and we'll help you update them.",
+            text: "Open Settings and change it on the payout account card. The new account is verified with your bank, and your sales switch over to it once it's ready. We email you whenever it changes, so you'll know if anyone else does it.",
           },
         ],
       },
@@ -433,12 +438,46 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
+        id: "customer-limit-reached",
+        question: "What happens when I reach my customer limit?",
+        answer: [
+          {
+            type: "paragraph",
+            text: "On a plan with an overflow fee, you keep selling. New customers beyond your limit can still buy, and a share of only their sales goes to the platform, taken from the payment itself, so there's never a bill to pay later. It stops when your active customers drop back under the limit or you move to a larger plan. Customers within your limit are never affected. We email you when it starts.",
+          },
+          {
+            type: "paragraph",
+            text: "If you'd rather turn new customers away instead, switch off \"Keep selling past the limit\" under Customer limit in Settings. They're then refused before they pay, and nothing extra is charged.",
+          },
+        ],
+      },
+      {
+        id: "payment-fee",
+        question: "Do I pay a fee on each sale?",
+        answer: [
+          {
+            type: "paragraph",
+            text: "Only if your plan says so. On some plans you bear a fixed payment fee on each sale, taken from your share. Your plan card shows the rate, and each sale under Transactions shows the fee and what reached you. If your customers already pay the fee at checkout, you aren't charged it again.",
+          },
+        ],
+      },
+      {
+        id: "reports",
+        question: "Where can I see how my business is doing?",
+        answer: [
+          {
+            type: "paragraph",
+            text: "Your dashboard shows this month's figures and trends, and Reports breaks your sales down month by month. Transactions lists every individual sale.",
+          },
+        ],
+      },
+      {
         id: "switch-plan",
         question: "Can I switch billing plans after I've registered?",
         answer: [
           {
             type: "paragraph",
-            text: "Yes. Open Settings and choose \"Change plan\". Before you confirm, it tells you when the move happens and what, if anything, it costs, and your new plan's commission applies to sales from then on. Nothing is deleted when you move to a smaller plan: anything over its limits keeps running, but you can't add more until you're back under them. You'll be asked to confirm this first.",
+            text: "Yes. Open Settings and choose \"Change plan\". Before you confirm, it tells you when the move happens and what, if anything, it costs, and your new plan's commission applies to sales from then on. Nothing is deleted when you move to a smaller plan: anything over its limits keeps running, but you can't add more until you're back under them. You'll be asked to confirm this first. The dialog also shows the new plan's customer limit and any overflow fee, and your Customer limit choice in Settings carries over.",
           },
           {
             type: "callout",
@@ -646,6 +685,10 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
             text: "We check your routers about every 15 minutes and email you when one goes offline. The status updates by itself on a later check once the router is reachable again, so a brief network hiccup clears without you doing anything.",
           },
           {
+            type: "paragraph",
+            text: "We also keep your router's hotspot setup correct ourselves, repairing it over the existing connection when something drifts, so you shouldn't need to change router settings. If a repair can't be done, we email you.",
+          },
+          {
             type: "list",
             items: [
               "Confirm the router has power and an active internet connection.",
@@ -659,8 +702,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
   },
   {
     id: "captive-portal-addons",
-    title: "Captive Portal & Addons",
-    description: "Optional features for your Wi-Fi sign-in page and your own systems.",
+    title: "Addons",
+    description: "Optional features such as the captive portal, printed voucher codes and API access.",
     entries: [
       {
         id: "what-are-addons",
@@ -668,7 +711,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         answer: [
           {
             type: "paragraph",
-            text: "Addons are features sold separately from your billing plan, and some plans include them. There are two: Captive Portal, and API Access, which lets your own systems read your data with API keys and approve or refuse purchases with decision hooks. Open Addons in your dashboard for current prices and to buy one. The technical documentation is on the Developers page.",
+            text: "Addons are optional features sold separately from your billing plan, and some plans include them. Open Addons in your dashboard to see every addon available, what each does, its current price, and which you already have. The technical documentation for API Access is on the Developers page.",
           },
           {
             type: "callout",
@@ -724,6 +767,40 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
           {
             type: "paragraph",
             text: "Yes. In Settings you can add a support phone number, with an option to mark it as WhatsApp. You can also turn off the private address note above the sign-in form, and the confirmation customers with a private address see before they connect.",
+          },
+        ],
+      },
+      {
+        id: "portal-branding",
+        question: "Can I put my own logo and colours on the portal?",
+        answer: [
+          {
+            type: "paragraph",
+            text: "Yes, if your billing plan includes custom branding. Under Branding in Settings, upload a logo and pick an accent colour, with a preview as you go. Your installed portals pick up the change by themselves.",
+          },
+        ],
+      },
+      {
+        id: "voucher-generation",
+        question: "Can I print my own voucher codes to sell for cash?",
+        answer: [
+          {
+            type: "paragraph",
+            text: "Yes, with the Voucher Generation addon. Open Generate codes in your dashboard, pick a plan and how many codes you want, and we put them on that location's router. You can then print or export the batch, and void codes you no longer want.",
+          },
+          {
+            type: "paragraph",
+            text: "A code's time starts when a customer first uses it, and only then does it count as a sale. Codes already printed keep working even if the addon lapses.",
+          },
+        ],
+      },
+      {
+        id: "generation-credits",
+        question: "How many codes can I generate?",
+        answer: [
+          {
+            type: "paragraph",
+            text: "Your billing plan gives you an allowance for each billing cycle, which doesn't carry over. Beyond that, buy top-up credits with \"Buy credits\" on the Generate codes page; credits never expire. The allowance is used first, then credits. Codes that never make it onto the router are given back, but voiding a code doesn't return it.",
           },
         ],
       },
