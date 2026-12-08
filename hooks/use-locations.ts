@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { locationsService } from "@/services/admin-service";
+import { PLANS_QUERY_KEY } from "@/hooks/use-plans";
 import { Location } from "@/types/schemas";
 
 export const LOCATIONS_QUERY_KEY = ["locations"];
@@ -31,12 +32,16 @@ export function useCreateLocation() {
 
 export function useUpdateLocation() {
   const queryClient = useQueryClient();
+  // A rename also rewrites the name copied onto plans, vouchers and sales.
+  const navigation = useRouter();
 
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Partial<Location> }) =>
       locationsService.update(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: LOCATIONS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+      navigation.refresh();
     },
   });
 }

@@ -10,6 +10,7 @@ import {
 } from "@/hooks/use-locations"
 import { useAuthStore } from "@/stores/auth-store"
 import { AddLocationDialog } from "./add-location-dialog"
+import { EditLocationDialog } from "./edit-location-dialog"
 import { PlanLimitNotice } from "./plan-limit-notice"
 import { isAtPlanLimit } from "@/lib/plan-resource-limits"
 import { PortalProgressDialog } from "./portal-progress-dialog"
@@ -60,6 +61,7 @@ import {
 import {
   MapPin,
   MoreHorizontal,
+  Pencil,
   Plus,
   Shield,
   Wifi,
@@ -95,6 +97,11 @@ export function LocationsTable({
   const toggleLocation = useToggleLocation()
   const deleteLocation = useDeleteLocation()
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [editDialogOpen, setEditDialogOpen] = useState(false)
+  const [locationToEdit, setLocationToEdit] = useState<Location | null>(null)
+  // Remounts the edit dialog on every open so its form starts from the
+  // location being edited, as on the routers page.
+  const [editSession, setEditSession] = useState(0)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [locationToDelete, setLocationToDelete] = useState<Location | null>(
     null
@@ -138,6 +145,12 @@ export function LocationsTable({
       console.error("Toggle error:", error)
       alert("Failed to update location status")
     }
+  }
+
+  const handleEditClick = (location: Location) => {
+    setLocationToEdit(location)
+    setEditSession((n) => n + 1)
+    setEditDialogOpen(true)
   }
 
   const handleDeleteClick = (location: Location) => {
@@ -372,6 +385,13 @@ export function LocationsTable({
                             />
                             <DropdownMenuContent align="end">
                               <DropdownMenuItem
+                                onClick={() => handleEditClick(location)}
+                              >
+                                <Pencil className="mr-2 h-4 w-4" />
+                                Edit
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
                                 onClick={() => handleSetupExpiry(location.id)}
                                 disabled={settingUpExpiry === location.id}
                               >
@@ -443,6 +463,15 @@ export function LocationsTable({
             onSuccess={() => setDialogOpen(false)}
             routers={routers}
             locations={locations}
+          />
+
+          <EditLocationDialog
+            key={editSession}
+            open={editDialogOpen}
+            onOpenChange={setEditDialogOpen}
+            onSuccess={() => setEditDialogOpen(false)}
+            location={locationToEdit}
+            router={locationToEdit ? getRouterForLocation(locationToEdit) : null}
           />
 
           <AlertDialog

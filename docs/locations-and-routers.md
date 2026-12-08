@@ -46,6 +46,15 @@ Three places:
 
 **Not covered:** nothing detects or repairs *existing* duplicates. The guard blocks creation only. If you need the invariant to hold for data that predates it, query each tenant's `locations` subcollection for repeated `routerId` values first.
 
+## Editing a location
+
+Only the **name** is editable (`components/admin/edit-location-dialog.tsx`, `PATCH /api/admin/locations/[id]`); activate/deactivate stays in the actions menu. Neither of the other two fields can move:
+
+- **The router**, because the portal is installed on it and its state is router-wide. Moving a location would strand both. To use another router, add a new location.
+- **The `publicKey`**, because it is printed on walls.
+
+`locationName` is a copy on `plans`, `vouchers`, `payments` and `voucher_batches`, so a rename rewrites all four in the same transaction as the location. The id is the identity, the name is only what people read; leaving history on the old name made one location appear as two on the vouchers and transactions pages.
+
 ## If we ever want real many-to-1
 
 The unit that actually partitions a hotspot on RouterOS is the **hotspot server** - one per interface or bridge, each with its own server profile, HTML directory, and user and session namespace. That, not the router, is what a location should map to.

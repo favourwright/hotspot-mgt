@@ -1,15 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { locations } from "@/lib/db-schema";
+import { locations, plans, vouchers, payments, voucherBatches } from "@/lib/db-schema";
 import { invalidateRouterCache } from "@/lib/router-config";
+import { invalidateTenantPlans } from "@/lib/plans-cache";
 import { invalidateTenantFleet } from "@/lib/tenant-fleet";
 import { handleAuthError } from "@/lib/auth-helpers";
 import { requireUnlockedOwner } from "@/lib/billing-lock";
 import { z } from "zod";
 
+// Name and active only. The router is deliberately not editable: a router
+// backs exactly one location and the portal is installed on it, so moving a
+// location would strand the portal and the router's state. The public key is
+// not editable either - it is printed on walls. See docs/locations-and-routers.md.
 const updateLocationSchema = z.object({
-  name: z.string().min(2).optional(),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(80, "Name must be 80 characters or fewer").optional(),
   active: z.boolean().optional(),
 });
 
@@ -39,11 +44,27 @@ export async function PATCH(
 
     const updateData = validationResult.data;
 
-    const [updatedData] = await db()
-      .update(locations)
-      .set({ ...updateData, updatedAt: new Date() })
-      .where(and(eq(locations.tenantId, tenantId), eq(locations.id, id)))
-      .returning();
+    // Plans, vouchers, payments and batches each carry a copy of the
+    // location's name, so a rename is one transaction across all of them:
+    // the id is the identity, the name is only what people read.
+    const updatedData = await db().transaction(async (tx) => {
+      const [row] = await tx
+        .update(locations)
+        .set({ ...updateData, updatedAt: new Date() })
+        .where(and(eq(locations.tenantId, tenantId), eq(locations.id, id)))
+        .returning();
+      if (row && updateData.name !== undefined) {
+        for (const table of [plans, vouchers, payments, voucherBatches]) {
+          await tx
+            .update(table)
+            .set({ locationName: updateData.name })
+            // Rows already on the name are left alone, so saving an
+            // unchanged name rewrites nothing.
+            .where(and(eq(table.tenantId, tenantId), eq(table.locationId, id), sql`${table.locationName} is distinct from ${updateData.name}`));
+        }
+      }
+      return row;
+    });
 
     if (!updatedData) {
       return NextResponse.json(
@@ -52,8 +73,10 @@ export async function PATCH(
       );
     }
 
-    // The location may now point at a different router.
+    // The router config cache carries the location's name.
     invalidateRouterCache(tenantId, id);
+    // So do the cached plans the storefront and portal read. See lib/plans-cache.ts.
+    if (updateData.name !== undefined) invalidateTenantPlans(tenantId);
 
 
     return NextResponse.json({
