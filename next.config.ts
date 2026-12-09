@@ -80,6 +80,16 @@ const nextConfig: NextConfig = {
   // reconnaissance and buys nothing.
   poweredByHeader: false,
 
+  experimental: {
+    // Without it, a `router.refresh()` that fails on the network falls back
+    // to a full browser navigation, which offline lands on the browser's
+    // "no internet" page and the app never comes back by itself. With it,
+    // Next holds the request, polls until the server is reachable and
+    // retries. Read only through hooks/use-connection.ts. Do not remove as
+    // unused config: see docs/architecture.md, "Keeping pages current".
+    useOffline: true,
+  },
+
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }]
   },

@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, RefreshCwOff, Timer } from "lucide-react";
+import { RefreshCw, RefreshCwOff, Timer, WifiOff } from "lucide-react";
 
 import { Button } from "@/components/system/button";
 import {
@@ -20,6 +20,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/system/dropdown-menu";
+import { useConnection } from "@/hooks/use-connection";
 import { cn } from "@/lib/utils";
 
 /** How often a visible page re-reads what it shows. */
@@ -52,8 +53,12 @@ const PAUSED_KEY = "live-refresh:paused";
  * Automatic refreshes wait while someone is typing or a dialog is open; the
  * menu's "Refresh now" always does. "Auto-refresh" in the same menu pauses
  * all automatic refreshes, remembered in this browser, and the icon changes
- * so a paused page never passes for a live one. See docs/architecture.md,
- * "Keeping pages current".
+ * so a paused page never passes for a live one.
+ *
+ * Offline (`hooks/use-connection.ts`), automatic refreshes stop, "Refresh
+ * now" is disabled and the icon carries a "!" badge in the brand colour; the menu says
+ * why. When the connection returns the page refreshes once, unless paused.
+ * See docs/architecture.md, "Keeping pages current".
  */
 export function LiveRefresh() {
   const router = useRouter();
@@ -65,6 +70,7 @@ export function LiveRefresh() {
   const lastRef = useRef(updatedAt);
   const [autoRefresh, setAutoRefresh] = useAutoRefresh();
   const paused = !autoRefresh;
+  const { online } = useConnection();
 
   // `manual` is a click, which refetches every database query on screen;
   // automatic refreshes only the stale ones. Neither touches router reads.
@@ -83,8 +89,17 @@ export function LiveRefresh() {
     setNow(started);
   }, [router, queryClient]);
 
+  // Offline there is nothing to fetch: a refresh would only sit in Next's
+  // retry queue. Coming back, catch up once rather than waiting a minute.
+  const wasOnline = useRef(online);
   useEffect(() => {
-    if (paused) return;
+    const cameBack = online && !wasOnline.current;
+    wasOnline.current = online;
+    if (cameBack && !paused) refresh(false);
+  }, [online, paused, refresh]);
+
+  useEffect(() => {
+    if (paused || !online) return;
     const auto = () => {
       if (document.visibilityState !== "visible" || isBusy()) return;
       refresh(false);
@@ -100,7 +115,7 @@ export function LiveRefresh() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [refresh, paused]);
+  }, [refresh, paused, online]);
 
   // Keeps "Updated 40s ago" honest while the menu could be open.
   useEffect(() => {
@@ -108,8 +123,14 @@ export function LiveRefresh() {
     return () => window.clearInterval(tick);
   }, []);
 
-  const busy = isPending || spinning;
-  const label = busy ? "Updating..." : `Updated ${ago(now - updatedAt)}`;
+  // A refresh held by Next while offline stays pending; it is not
+  // "updating", so it must not spin.
+  const busy = online && (isPending || spinning);
+  const label = !online
+    ? `Offline. Updated ${ago(now - updatedAt)}`
+    : busy
+      ? "Updating..."
+      : `Updated ${ago(now - updatedAt)}`;
   const Icon = paused ? RefreshCwOff : RefreshCw;
 
   return (
@@ -122,16 +143,43 @@ export function LiveRefresh() {
         className="rounded-full data-popup-open:bg-sunken data-popup-open:text-foreground"
         aria-label={`${paused ? "Auto-refresh paused" : "Auto-refresh on"}. ${label}`}
       >
-        <Icon
-          aria-hidden
-          className={cn("size-4", busy && "motion-safe:animate-spin")}
-        />
+        <span className="relative">
+          <Icon
+            aria-hidden
+            className={cn("size-4", busy && "motion-safe:animate-spin")}
+          />
+          {!online && (
+            <span
+              aria-hidden
+              className="absolute -top-1.5 -right-1.5 grid size-3 place-items-center rounded-full bg-primary text-[9px] leading-none font-bold text-primary-foreground ring-2 ring-raised"
+            >
+              !
+            </span>
+          )}
+        </span>
       </DropdownMenuTrigger>
       {/* Two rows, no header: each row carries its own status on the
           right, so the menu says when the page updated and whether it
           will again without a label block above the controls. */}
       <DropdownMenuContent align="end" className="w-60">
+        {!online && (
+          // Status, not an action: laid out like the Auto-refresh row so
+          // the menu still reads as one list.
+          <div
+            role="status"
+            className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium"
+          >
+            <WifiOff className="size-4 shrink-0 text-primary" />
+            <span className="flex flex-col">
+              No connection
+              <span className="text-xs font-normal text-muted-foreground">
+                Updates when you&apos;re back online
+              </span>
+            </span>
+          </div>
+        )}
         <DropdownMenuItem
+          disabled={!online}
           // Stays open, so the spin and "just now" are seen to land.
           closeOnClick={false}
           onClick={() => refresh(true)}
