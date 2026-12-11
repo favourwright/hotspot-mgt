@@ -10,7 +10,8 @@ import {
 import { PageHeader } from "@/components/system/page-header";
 import { MaskedValue } from "@/components/system/masked-value";
 import { Badge } from "@/components/ui/badge";
-import { CopyButton } from "@/components/shared/copy-button";
+import { PortalLinkField } from "@/components/tenant/portal-link-field";
+import { resolveSellingLocation } from "@/lib/selling-location";
 import { NotificationSettings } from "@/components/tenant/notification-settings";
 import { PortalSettings } from "@/components/tenant/portal-settings";
 import { BrandingSettings } from "@/components/tenant/branding-settings";
@@ -98,6 +99,18 @@ export default async function TenantSettingsPage({
   // copies here is byte-identical to the one they were first given.
   const portalUrl = tenantUrl(tenant.slug);
 
+  // The locations a link can open on: the selling ones, the same list the
+  // storefront's own picker offers. Past one, the field offers a link each.
+  const selling = await resolveSellingLocation({
+    tenantId: tenant.id,
+    mode: "storefront",
+    requestedKey: null,
+  });
+  const linkLocations =
+    selling.kind === "known" || selling.kind === "choose"
+      ? selling.choices.map((c) => ({ key: c.key, name: c.name }))
+      : [];
+
   // Pricing shown here is the tenant's own snapshotted fields (locked in at
   // signup), not a live lookup against the current plan definition - editing
   // a plan later must never retroactively change an existing tenant's price.
@@ -125,14 +138,7 @@ export default async function TenantSettingsPage({
             </Field>
           </div>
           {/* Full width: a complete URL doesn't fit a third of the row. */}
-          <Field label="Portal URL">
-            <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate font-mono text-sm">
-                {portalUrl}
-              </code>
-              <CopyButton value={portalUrl} />
-            </div>
-          </Field>
+          <PortalLinkField url={portalUrl} locations={linkLocations} />
         </SurfaceCardContent>
       </SurfaceCard>
 
