@@ -156,3 +156,40 @@ export async function ensureTenantPayee(
   }
   return { kind: "ready", reference, created: true, bank };
 }
+
+export type PayeeRepair =
+  | { kind: "repaired" }
+  | { kind: "no_bank_details" }
+  | { kind: "unavailable"; detail: string }
+  | { kind: "refused"; detail: string };
+
+/**
+ * Sets the tenant's payee up again at Knomad Pay after a charge was refused with
+ * PAYEE_STALE: the sub-account behind it is gone, as after the Monnify account behind the
+ * gateway changed. Knomad Pay keeps only the last four digits, so the full number comes
+ * from here; the bank is the one the payee was made with, read back from the gateway,
+ * since older tenants chose theirs by name. The reference stays, so nothing is written.
+ */
+export async function repairTenantPayee(
+  tenant: Pick<Tenant, "businessName" | "ownerEmail" | "accountNumber" | "knomadPayeeReference">
+): Promise<PayeeRepair> {
+  const reference = tenant.knomadPayeeReference;
+  if (!reference || !tenant.accountNumber) return { kind: "no_bank_details" };
+  const pay = knomadPay();
+  const payee = await pay.getPayee(reference);
+  if (!payee.ok) {
+    return payee.status >= 500 || payee.status === 0
+      ? { kind: "unavailable", detail: `${payee.code} ${payee.message}` }
+      : { kind: "refused", detail: `${payee.code} ${payee.message}` };
+  }
+  const sent = await pay.createPayee(
+    { reference, name: tenant.businessName, email: tenant.ownerEmail, accountNumber: tenant.accountNumber, bankCode: payee.data.bankCode },
+    { idempotencyKey: `payee:${reference}:${randomUUID()}` }
+  );
+  if (!sent.ok) {
+    return sent.status >= 500 || sent.status === 0
+      ? { kind: "unavailable", detail: `${sent.code} ${sent.message}` }
+      : { kind: "refused", detail: `${sent.code} ${sent.message}` };
+  }
+  return { kind: "repaired" };
+}

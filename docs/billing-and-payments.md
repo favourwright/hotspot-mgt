@@ -393,6 +393,11 @@ how this app uses it. Where they disagree about the gateway itself, the gateway'
   `npm run knomad-pay:payees -- --target production` (a dry run unless `--apply`). Until it exists, checkout
   refuses their sales: without a split the tenant's share would land in Knomad's account,
   and Knomad does not hold its tenants' money.
+- **A stale payee** (`PAYEE_STALE` from Knomad Pay): the sub-account behind it is gone,
+  as after the Monnify account behind the gateway changed. Nothing was charged. Checkout
+  sends the payee again from the tenant's bank details (`repairTenantPayee`,
+  `lib/knomad-pay-payees.ts`; the gateway keeps only the last four digits), with the bank
+  it was made with, then starts one new checkout.
 - **Changing the payout account** (Settings, "Payout account"): the new account is named
   by its bank, its payee is made, and only then does the tenant switch to it; a tenant who
   is selling keeps their working payee until the new one exists. The owner is emailed

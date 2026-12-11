@@ -26,6 +26,7 @@ import { getPlatformConfig } from "@/lib/platform-config";
 import { resolveFeeBearer } from "@/lib/billing-plans";
 import { estimateProcessingFee, tenantPaymentFee } from "@/lib/processing-fees";
 import { knomadPaySplit, startKnomadPayCharge, tenantPaymentReturnUrl } from "@/lib/knomad-pay";
+import { repairTenantPayee } from "@/lib/knomad-pay-payees";
 import {
   clearStartUnclear,
   createPendingPurchase,
@@ -308,6 +309,18 @@ export async function POST(request: NextRequest) {
       console.info(`[initiate] ${reference} cannot be resumed (${started.ok ? started.charge.status : started.code}); starting a new checkout`);
       reference = await freshCheckout();
       started = await start(reference);
+    }
+
+    // The tenant's sub-account is gone at the provider (Knomad Pay keeps no full account
+    // numbers, so it cannot set it up again itself). Set up again from the tenant's bank
+    // details, then one new checkout: the refused one is failed and cannot be paid.
+    if (!started.ok && started.code === "PAYEE_STALE" && division) {
+      const repair = await repairTenantPayee(tenant).catch((error: Error) => ({ kind: "unavailable" as const, detail: error.message }));
+      console.warn(`[initiate] ${tenant.slug}'s payee was stale; repair: ${repair.kind}`);
+      if (repair.kind === "repaired") {
+        reference = await freshCheckout();
+        started = await start(reference);
+      }
     }
 
     if (!started.ok || !started.charge.checkoutUrl) {

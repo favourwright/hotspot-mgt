@@ -11,7 +11,7 @@
 import { readFileSync } from "fs";
 import { createKnomadPayClient } from "@favourwright/knomad-pay-client";
 import { setKnomadPayClient } from "../lib/knomad-pay";
-import { bankCandidates, ensureTenantPayee, namesAgree } from "../lib/knomad-pay-payees";
+import { bankCandidates, ensureTenantPayee, namesAgree, repairTenantPayee } from "../lib/knomad-pay-payees";
 
 let failed = 0;
 let total = 0;
@@ -106,6 +106,42 @@ check("a bank code from signup is used as it is", outcome.kind === "ready" && ou
 
 outcome = await ensureTenantPayee({ ...tenant, bankCode: "000000" }, { dryRun: true, banks: banks });
 check("a code not in the list falls back to the name", outcome.kind !== "bank_unmatched", JSON.stringify(outcome));
+
+// 4. repairTenantPayee: a stale payee sent again, with the bank it was made with.
+{
+  const sent: { reference: string; bankCode: string; accountNumber: string }[] = [];
+  const stub = (payee: Response | (() => Response), create: Response) => {
+    const fetch = (async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (init?.method === "POST" && path === "/v1/payees") {
+        sent.push(JSON.parse(String(init.body)));
+        return create.clone();
+      }
+      if (path.startsWith("/v1/payees/")) return typeof payee === "function" ? payee() : payee.clone();
+      return new Response(JSON.stringify({ data: null, error: { code: "NOT_FOUND", message: path } }), { status: 404 });
+    }) as typeof globalThis.fetch;
+    setKnomadPayClient(createKnomadPayClient({ baseUrl: "https://pay.example", apiKey: "kp_test_x", fetch }));
+  };
+  const payeeAt = (bankCode: string) =>
+    new Response(JSON.stringify({ data: { reference: "tenant_t1", name: "Ada Wifi", email: "ada@example.com", bankCode, accountNumber: "******6789", accountName: "ADA OKAFOR", active: true, createdAt: "2026-11-26T10:00:00.000Z" }, error: null }));
+  const repairing = { ...tenant, knomadPayeeReference: "tenant_t1" };
+
+  stub(payeeAt("50211"), new Response(JSON.stringify({ data: {}, error: null })));
+  let repair = await repairTenantPayee(repairing);
+  check("a stale payee is sent again under its reference, with the bank it was made with", repair.kind === "repaired" && sent[0]?.reference === "tenant_t1" && sent[0]?.bankCode === "50211" && sent[0]?.accountNumber === "0123456789", JSON.stringify({ repair, sent }));
+
+  stub(payeeAt("50211"), new Response(JSON.stringify({ data: null, error: { code: "PROVIDER_REFUSED", message: "no" } }), { status: 422 }));
+  repair = await repairTenantPayee(repairing);
+  check("a refusal to set it up again is reported, not hidden", repair.kind === "refused", JSON.stringify(repair));
+
+  stub(payeeAt("50211"), new Response(JSON.stringify({ data: null, error: { code: "OUTCOME_UNKNOWN", message: "no answer" } }), { status: 503 }));
+  repair = await repairTenantPayee(repairing);
+  check("no answer while setting it up again is unavailable", repair.kind === "unavailable", JSON.stringify(repair));
+
+  sent.length = 0;
+  repair = await repairTenantPayee({ ...repairing, knomadPayeeReference: null });
+  check("a tenant with no payee has nothing to repair, and nothing is sent", repair.kind === "no_bank_details" && sent.length === 0);
+}
 
 setKnomadPayClient(null);
 if (failed > 0) {
