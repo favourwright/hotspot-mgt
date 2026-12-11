@@ -692,14 +692,26 @@ export async function getBatch(tenantId: string, batchId: string): Promise<Batch
  * The newest batches with every code in them, for the one codes table the
  * owner works from. A batch document already carries its codes, so this
  * costs one read per batch and nothing more.
+ *
+ * `locationId` narrows it in the query, not after: the list stops at `max`,
+ * so filtering the newest thirty in the browser would show a quieter site's
+ * older batches as missing.
  */
-export async function listBatchDetails(tenantId: string, max = 30): Promise<BatchDetail[]> {
+export async function listBatchDetails(
+  tenantId: string,
+  options: { locationId?: string | null; max?: number } = {}
+): Promise<BatchDetail[]> {
   const rows = await db()
     .select()
     .from(voucherBatches)
-    .where(eq(voucherBatches.tenantId, tenantId))
+    .where(
+      and(
+        eq(voucherBatches.tenantId, tenantId),
+        options.locationId ? eq(voucherBatches.locationId, options.locationId) : undefined
+      )
+    )
     .orderBy(desc(voucherBatches.createdAt), desc(byteOrder(voucherBatches.id)))
-    .limit(max);
+    .limit(options.max ?? 30);
   return rows.map(parseBatch).map(detailOf);
 }
 

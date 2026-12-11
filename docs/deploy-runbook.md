@@ -439,6 +439,12 @@ safe for the build still running, so migrate first, then deploy:
 npm run db:migrate -- --target production
 ```
 
+**Location filter indexes (`0021_location_filter_indexes`)**: two plain indexes,
+`(tenant_id, location_id, created_at)` on `payments` and on `voucher_batches`, for the
+location filter on Transactions and the Generate codes list. Nothing breaks without them,
+the filter is only slower, but migrate first, then deploy, as usual. Each `CREATE INDEX`
+blocks writes to its table while it builds, so run it outside a busy hour.
+
 **Location link keys (`0019_location_public_key`)**: adds `locations.public_key` and fills it
 for every existing location in the same migration. Migrate first, then deploy. The
 first router-health pass after the deploy rewrites every installed portal once

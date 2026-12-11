@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Voucher } from "@/types/schemas";
 import { useRetryVoucher } from "@/hooks/use-failed-vouchers";
 import { useAuthStore } from "@/stores/auth-store";
@@ -41,6 +42,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/system/page-header";
 import { apiClient } from "@/lib/api-client";
+import {
+  LocationFilter,
+  locationFromParam,
+  type LocationOption,
+} from "@/components/admin/location-picker";
 
 interface FailedVouchersClientProps {
   initialVouchers: Voucher[];
@@ -48,6 +54,8 @@ interface FailedVouchersClientProps {
   /** The whole queue, not this page - counted by Firestore. */
   initialTotal: number;
   pageSize: number;
+  /** Every location the tenant has, for the filter. */
+  locations: LocationOption[];
 }
 
 export function FailedVouchersClient({
@@ -55,9 +63,19 @@ export function FailedVouchersClient({
   initialCursor,
   initialTotal,
   pageSize,
+  locations,
 }: FailedVouchersClientProps) {
   const { userRole } = useAuthStore();
   const isSuperAdmin = userRole === "superadmin";
+  const searchParams = useSearchParams();
+
+  // Failures usually come from one router at a time, so "which site is
+  // broken" is the question this answers. In the URL, like the other lists,
+  // so a link from elsewhere can open the queue on one location.
+  const [locationFilter, setLocationFilter] = useState(() =>
+    locationFromParam(locations, searchParams.get("location"))
+  );
+  const locationName = locations.find((l) => l.id === locationFilter)?.name ?? null;
 
   const [vouchers, setVouchers] = useState(initialVouchers);
   const [total, setTotal] = useState(initialTotal);
@@ -84,6 +102,7 @@ export function FailedVouchersClient({
         const response = await apiClient.get("/api/admin/vouchers", {
           params: {
             view: "failed",
+            location: locationFilter || undefined,
             cursor: cursor || undefined,
             // Page one always carries the count; deeper pages only ask for
             // it when a retry has actually changed the queue.
@@ -105,8 +124,32 @@ export function FailedVouchersClient({
         setLoading(false);
       }
     },
-    []
+    [locationFilter]
   );
+
+  // The server rendered page one of the whole queue. A location in the URL
+  // means that page is the wrong one; otherwise the first run is skipped.
+  const primed = useRef(!locationFilter);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (locationFilter) params.set("location", locationFilter);
+    else params.delete("location");
+    const query = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      query ? `${window.location.pathname}?${query}` : window.location.pathname
+    );
+
+    if (primed.current) {
+      primed.current = false;
+      return;
+    }
+    setCursors([null]);
+    setPageIndex(0);
+    setMessage(null);
+    load(null);
+  }, [locationFilter, load]);
 
   /**
    * After a retry the queue has changed underneath us: the voucher that
@@ -206,20 +249,30 @@ export function FailedVouchersClient({
         description={
           isSuperAdmin
             ? "Viewing as superadmin - read only"
-            : `${total} voucher${total !== 1 ? "s" : ""} require${total === 1 ? "s" : ""} attention`
+            : `${total} voucher${total !== 1 ? "s" : ""} require${total === 1 ? "s" : ""} attention${locationName ? ` at ${locationName}` : ""}`
         }
         action={
-          !isSuperAdmin &&
-          vouchers.length > 0 && (
-            <Button tone="action" onClick={handleRetryBatch} disabled={busy}>
-              <RefreshCw className={retryingAll ? "animate-spin" : undefined} />
-              {retryingAll
-                ? "Retrying..."
-                : isWholeQueue
-                  ? `Retry all (${vouchers.length})`
-                  : `Retry this page (${vouchers.length})`}
-            </Button>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            <LocationFilter
+              locations={locations}
+              value={locationFilter}
+              onChange={setLocationFilter}
+            />
+            {!isSuperAdmin && vouchers.length > 0 && (
+              <Button tone="action" onClick={handleRetryBatch} disabled={busy}>
+                <RefreshCw className={retryingAll ? "animate-spin" : undefined} />
+                {/* "All" is only said when this page is the whole queue in
+                    view - and the view is every location's queue. */}
+                {retryingAll
+                  ? "Retrying..."
+                  : isWholeQueue && !locationFilter
+                    ? `Retry all (${vouchers.length})`
+                    : isWholeQueue
+                      ? `Retry these (${vouchers.length})`
+                      : `Retry this page (${vouchers.length})`}
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -237,7 +290,7 @@ export function FailedVouchersClient({
                 <EmptyMedia variant="icon">
                   <CircleCheck />
                 </EmptyMedia>
-                <EmptyTitle>Nothing failed</EmptyTitle>
+                <EmptyTitle>{locationName ? `Nothing failed at ${locationName}` : "Nothing failed"}</EmptyTitle>
                 <EmptyDescription>
                   All vouchers have been generated successfully. Failed
                   vouchers will appear here if MikroTik generation encounters
@@ -264,7 +317,7 @@ export function FailedVouchersClient({
                   <TableRow>
                     <TableHead>Date</TableHead>
                     <TableHead>Customer</TableHead>
-                    <TableHead>Location</TableHead>
+                    {!locationFilter && locations.length > 1 && <TableHead>Location</TableHead>}
                     <TableHead>Plan</TableHead>
                     <TableHead>Failure reason</TableHead>
                     <TableHead>Retries</TableHead>
@@ -284,7 +337,9 @@ export function FailedVouchersClient({
                       <TableCell className="text-sm">
                         {voucher.userEmail ?? "Generated code"}
                       </TableCell>
-                      <TableCell>{voucher.locationName}</TableCell>
+                      {!locationFilter && locations.length > 1 && (
+                        <TableCell>{voucher.locationName}</TableCell>
+                      )}
                       <TableCell>{voucher.planName}</TableCell>
                       <TableCell className="max-w-xs">
                         <div className="flex items-start gap-2">

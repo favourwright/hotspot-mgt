@@ -1,6 +1,8 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
+import { tenantBasePath } from "@/lib/tenant-url"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   useLocations,
@@ -62,6 +64,7 @@ import {
   MapPin,
   MoreHorizontal,
   Pencil,
+  Receipt,
   Plus,
   Shield,
   Wifi,
@@ -91,6 +94,7 @@ export function LocationsTable({
   // every mutation below invalidates this query, which refetches just this
   // list in the background, no full page reload needed.
   const { data: locations = initialLocations } = useLocations(initialLocations)
+  const navigation = useRouter()
   const { userRole } = useAuthStore()
   const isSuperAdmin = userRole === "superadmin"
   const atLimit = isAtPlanLimit(locations.length, locationLimit)
@@ -390,6 +394,20 @@ export function LocationsTable({
                                 <Pencil className="mr-2 h-4 w-4" />
                                 Edit
                               </DropdownMenuItem>
+                              {/* Only where Transactions has a location
+                                  filter to open on (components/admin/location-picker.tsx). */}
+                              {locations.length > 1 && (
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    navigation.push(
+                                      `${tenantBasePath(tenantSlug)}/admin/transactions?location=${encodeURIComponent(location.id)}`
+                                    )
+                                  }
+                                >
+                                  <Receipt className="mr-2 h-4 w-4" />
+                                  View sales
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 onClick={() => handleSetupExpiry(location.id)}

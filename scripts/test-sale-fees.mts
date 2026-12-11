@@ -125,7 +125,7 @@ await recordSaleFees({ since, apply: true, paceMs: 1 });
 check("the next run carries on", (await row("limited-1")).providerFeeKobo === 50 && (await row("limited-2")).providerFeeKobo === 50);
 
 // The transactions page: collected is what buyers paid; earnings is what reached the tenant.
-const totals = await getTransactionTotals({ tenantId: "t1", filters: { status: null, from: null, to: null } });
+const totals = await getTransactionTotals({ tenantId: "t1", filters: { status: null, locationId: null, from: null, to: null } });
 // Eight successful split sales at a 9,000 share, less the tenant's fees (140 and 75), and
 // the unsplit one at its whole 10,000.
 const want = 8 * 9_000 - 140 - 75 + 10_000;

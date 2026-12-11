@@ -54,6 +54,11 @@ import {
 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiClient } from "@/lib/api-client"
+import {
+  LocationFilter,
+  locationFromParam,
+  type LocationOption,
+} from "@/components/admin/location-picker"
 
 const STATUS_OPTIONS = [
   { value: "all", label: "All status" },
@@ -91,6 +96,8 @@ interface TransactionsClientProps {
   initialCursor: string | null
   initialTotals: Totals
   pageSize: number
+  /** Every location the tenant has, for the filter and the Location column. */
+  locations: LocationOption[]
 }
 
 export function TransactionsClient({
@@ -98,6 +105,7 @@ export function TransactionsClient({
   initialCursor,
   initialTotals,
   pageSize,
+  locations,
 }: TransactionsClientProps) {
   const searchParams = useSearchParams()
 
@@ -111,6 +119,9 @@ export function TransactionsClient({
   )
   const [paidFrom, setPaidFrom] = useState(() => searchParams.get("from") ?? "")
   const [paidTo, setPaidTo] = useState(() => searchParams.get("to") ?? "")
+  const [locationFilter, setLocationFilter] = useState(() =>
+    locationFromParam(locations, searchParams.get("location"))
+  )
 
   const [payments, setPayments] = useState(initialPayments)
   const [totals, setTotals] = useState<Totals | null>(initialTotals)
@@ -130,7 +141,7 @@ export function TransactionsClient({
   // arrived with a filter - a dashboard card links here for "this month" -
   // in which case the unfiltered page is the wrong one and must be replaced.
   const primed = useRef(
-    !lookupTerm && statusFilter === "all" && !paidFrom && !paidTo
+    !lookupTerm && statusFilter === "all" && !paidFrom && !paidTo && !locationFilter
   )
 
   // Native history.replaceState rather than router.replace: the latter is a
@@ -141,6 +152,7 @@ export function TransactionsClient({
     const params = new URLSearchParams()
     if (lookupTerm) params.set("q", lookupTerm)
     if (statusFilter !== "all") params.set("status", statusFilter)
+    if (locationFilter) params.set("location", locationFilter)
     if (paidFrom) params.set("from", paidFrom)
     if (paidTo) params.set("to", paidTo)
 
@@ -150,7 +162,7 @@ export function TransactionsClient({
       "",
       query ? `${window.location.pathname}?${query}` : window.location.pathname
     )
-  }, [lookupTerm, statusFilter, paidFrom, paidTo])
+  }, [lookupTerm, statusFilter, locationFilter, paidFrom, paidTo])
 
   const load = useCallback(
     async (cursor: string | null, lookup: string) => {
@@ -161,6 +173,7 @@ export function TransactionsClient({
         const response = await apiClient.get("/api/admin/transactions", {
           params: {
             status: statusFilter === "all" ? undefined : statusFilter,
+            location: locationFilter || undefined,
             from: paidFrom || undefined,
             to: paidTo || undefined,
             cursor: cursor || undefined,
@@ -181,7 +194,7 @@ export function TransactionsClient({
         setTotalsLoading(false)
       }
     },
-    [statusFilter, paidFrom, paidTo]
+    [statusFilter, locationFilter, paidFrom, paidTo]
   )
 
   // Any filter change starts the list over: a cursor is a position in one
@@ -195,7 +208,7 @@ export function TransactionsClient({
     setCursors([null])
     setPageIndex(0)
     load(null, lookupTerm)
-  }, [statusFilter, paidFrom, paidTo, lookupTerm, load])
+  }, [statusFilter, locationFilter, paidFrom, paidTo, lookupTerm, load])
 
   const goNext = () => {
     if (!nextCursor) return
@@ -212,7 +225,17 @@ export function TransactionsClient({
   }
 
   const hasFilters =
-    statusFilter !== "all" || Boolean(paidFrom) || Boolean(paidTo)
+    statusFilter !== "all" ||
+    Boolean(locationFilter) ||
+    Boolean(paidFrom) ||
+    Boolean(paidTo)
+
+  // Which location a row is from only says something when the list mixes
+  // them. Looked up by id: the payment schema carries no name.
+  const locationNames = useMemo(
+    () => (locations.length > 1 && !locationFilter ? new Map(locations.map((l) => [l.id, l.name])) : null),
+    [locations, locationFilter]
+  )
 
   // Numbering is derived rather than stored: with a cursor there is no
   // total page count to count towards, only where this page starts.
@@ -244,6 +267,12 @@ export function TransactionsClient({
                 setPaidTo(to)
               }}
               label="Payment date"
+            />
+
+            <LocationFilter
+              locations={locations}
+              value={locationFilter}
+              onChange={setLocationFilter}
             />
 
             <DropdownMenu>
@@ -372,7 +401,7 @@ export function TransactionsClient({
               </Empty>
             )
           ) : (
-            <TransactionsTable payments={payments} />
+            <TransactionsTable payments={payments} locationNames={locationNames} />
           )}
         </SurfaceCardContent>
 
@@ -417,13 +446,21 @@ export function TransactionsClient({
   )
 }
 
-function TransactionsTable({ payments }: { payments: Payment[] }) {
+function TransactionsTable({
+  payments,
+  locationNames,
+}: {
+  payments: Payment[]
+  /** Null hides the Location column. */
+  locationNames: Map<string, string> | null
+}) {
   return (
     <Table>
       <TableHeader>
         <TableRow>
           <TableHead>Date</TableHead>
           <TableHead>Customer</TableHead>
+          {locationNames && <TableHead>Location</TableHead>}
           <TableHead>Plan</TableHead>
           <TableHead>Reference</TableHead>
           <TableHead>Status</TableHead>
@@ -439,6 +476,11 @@ function TransactionsTable({ payments }: { payments: Payment[] }) {
               {formatDate(payment.createdAt)}
             </TableCell>
             <TableCell className="font-medium">{payment.userEmail}</TableCell>
+            {locationNames && (
+              <TableCell>
+                {locationNames.get(payment.locationId) ?? "-"}
+              </TableCell>
+            )}
             <TableCell>{payment.planName}</TableCell>
             {/* Constrained and truncating: a payment reference is long
                 enough that letting it size the column pushes the table

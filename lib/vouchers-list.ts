@@ -41,6 +41,8 @@ export const FAILED_PAGE_SIZE = 20;
 
 export interface VoucherFilters {
   status: VoucherStatus | null;
+  /** One location's vouchers, or every location's when null. See TransactionFilters. */
+  locationId: string | null;
   /** Inclusive, in the viewer's day terms - the caller resolves the zone. */
   from: Date | null;
   to: Date | null;
@@ -48,6 +50,7 @@ export interface VoucherFilters {
 
 export const NO_VOUCHER_FILTERS: VoucherFilters = {
   status: null,
+  locationId: null,
   from: null,
   to: null,
 };
@@ -81,6 +84,7 @@ function applyFilters(tenantId: string, filters: VoucherFilters, extra?: SQL): S
   return and(
     eq(vouchers.tenantId, tenantId),
     filters.status ? eq(vouchers.status, filters.status) : undefined,
+    filters.locationId ? eq(vouchers.locationId, filters.locationId) : undefined,
     filters.from ? gte(vouchers.createdAt, filters.from) : undefined,
     filters.to ? lte(vouchers.createdAt, filters.to) : undefined,
     extra
@@ -154,7 +158,8 @@ export interface VoucherTotals {
  * does not describe reads as describing it.
  *
  * Today deliberately ignores the date filter - it is a fixed reference point
- * beside the filtered figures, not another view of them - and it is a real
+ * beside the filtered figures, not another view of them - but follows the
+ * location, as the transactions page's does. It is a real
  * Lagos day, not the server's UTC one.
  *
  * Archived vouchers are counted. The reconciliation view in
@@ -176,7 +181,13 @@ export async function getVoucherTotals(params: {
     activeApplies
       ? countVouchers(applyFilters(params.tenantId, { ...params.filters, status: "active" }))
       : 0,
-    countVouchers(and(eq(vouchers.tenantId, params.tenantId), gte(vouchers.createdAt, todayStart))),
+    countVouchers(
+      and(
+        eq(vouchers.tenantId, params.tenantId),
+        params.filters.locationId ? eq(vouchers.locationId, params.filters.locationId) : undefined,
+        gte(vouchers.createdAt, todayStart)
+      )
+    ),
   ]);
 
   return { count: filtered, activeCount: active, todayCount: today };
@@ -199,11 +210,10 @@ export async function getVoucherCount(params: {
  * that box only worked *because* the page read everything, which is the cost
  * this change exists to remove.
  *
- * Location is deliberately not searchable here. It was in the old filter,
- * but "which vouchers at this location" is a question the page's own data
- * cannot answer by exact string match the way a username can, and a lookup
- * that silently needs the location's name typed perfectly is worse than not
- * offering it.
+ * Location is deliberately not searchable here: "which vouchers at this
+ * location" is the location filter's job (`VoucherFilters.locationId`, by
+ * id), and a lookup that silently needs the location's name typed perfectly
+ * is worse than not offering it.
  */
 export async function lookupVouchers(params: {
   tenantId: string;

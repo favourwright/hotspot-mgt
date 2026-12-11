@@ -204,8 +204,34 @@ wrong:
   collected figure beside a list of failed charges reads as though those
   charges collected it.
 - "Today" deliberately ignores the date filter: it is a fixed reference point
-  next to the filtered figures, not another view of them. It is also a real
-  Lagos day - see `startOfTodayInDisplayZone`, never `setHours(0,0,0,0)`.
+  next to the filtered figures, not another view of them. It does follow the
+  location filter, which says *whose* figures these are rather than which
+  window of them. It is also a real Lagos day - see
+  `startOfTodayInDisplayZone`, never `setHours(0,0,0,0)`.
+
+### Choosing a location
+
+Admin pages choose a location in one of two ways, both drawn by
+`components/admin/location-picker.tsx` so they look the same everywhere:
+
+- **`LocationPicker`, required.** Plans, Users and Generate codes' form act
+  on one router, so there is no "all". The choice is remembered in the
+  `admin-location` cookie and shared between them (`lib/admin-location.ts`).
+- **`LocationFilter`, optional.** Transactions, Vouchers, the Failed queue
+  and the Generate codes list show the whole business, default to "All
+  locations", keep the choice in `?location=` (the codes list in page
+  state, like its other filters) and **never touch the cookie**: otherwise picking a site on Users would open Transactions
+  filtered to it later, with totals that look wrong for no visible reason.
+  It draws nothing for a tenant with one location, and `locationFromParam`
+  drops a `?location=` there too, so no filter can be on that cannot be
+  seen. The Location column shows only while the list mixes locations.
+
+The filter is a `where` on `locationId` in the list's query
+(`TransactionFilters`, `VoucherFilters`, `listBatchDetails`), each with a
+`(tenant_id, location_id, created_at)` index, and the public API's
+`/v1/payments` and `/v1/vouchers` take the same `locationId`. The codes list
+is narrowed on the server, not in the browser, because it stops at the
+newest thirty batches.
 
 ### Search becomes a lookup
 

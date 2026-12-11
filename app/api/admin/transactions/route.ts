@@ -24,6 +24,8 @@ import { endOfDisplayZoneDate, startOfDisplayZoneDate } from "@/lib/utils";
 
 const paramsSchema = z.object({
   status: z.enum(["success", "pending", "failed"]).nullable().default(null),
+  /** A location id; the tenant scoping keeps another tenant's id empty. */
+  location: z.string().max(100).nullable().default(null),
   from: z.string().nullable().default(null),
   to: z.string().nullable().default(null),
   cursor: z.string().nullable().default(null),
@@ -41,6 +43,7 @@ export async function GET(request: NextRequest) {
     const url = request.nextUrl.searchParams;
     const parsed = paramsSchema.safeParse({
       status: url.get("status"),
+      location: url.get("location"),
       from: url.get("from"),
       to: url.get("to"),
       cursor: url.get("cursor"),
@@ -54,7 +57,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { status, from, to, cursor, lookup } = parsed.data;
+    const { status, location, from, to, cursor, lookup } = parsed.data;
 
     // A lookup answers on its own terms: filters and paging do not apply to
     // "show me this exact reference".
@@ -68,6 +71,7 @@ export async function GET(request: NextRequest) {
 
     const filters = {
       status,
+      locationId: location,
       // Dates arrive as plain days. The end of a day is inclusive, which a
       // bare `new Date("2026-10-16")` is not - it is that day's midnight,
       // and would exclude everything that happened during it.

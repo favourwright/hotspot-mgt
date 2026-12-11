@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import {
   AlertCircle,
@@ -79,6 +79,7 @@ import {
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { rememberAdminLocation } from "@/lib/location-cookie"
+import { LocationFilter } from "@/components/admin/location-picker"
 
 interface PlanOption {
   id: string
@@ -334,6 +335,12 @@ export function VoucherGenerationClient({
   const canBuyCredits = canEdit && entitled && limits.creditPriceKobo > 0
   const [batches, setBatches] = useState(initialBatches)
 
+  // Which location's codes the list shows. Separate from the form's
+  // location below, which is where the next batch goes: tying them together
+  // would make other sites' codes vanish while someone is only preparing a
+  // batch. Narrowed on the server (listBatchDetails), as the list stops at
+  // the newest thirty.
+  const [codesLocation, setCodesLocation] = useState<string | null>(null)
   const [batchFilter, setBatchFilter] = useState("all")
   const [statusFilter, setStatusFilter] = useState("all")
   const [pageIndex, setPageIndex] = useState(0)
@@ -385,11 +392,25 @@ export function VoucherGenerationClient({
       apiClient.get("/api/admin/voucher-generation") as unknown as Promise<{
         data: { quota: GenerationQuotaView }
       }>,
-      apiClient.get("/api/admin/voucher-batches") as unknown as Promise<{ data: BatchDetail[] }>,
+      apiClient.get("/api/admin/voucher-batches", {
+        params: { location: codesLocation || undefined },
+      }) as unknown as Promise<{ data: BatchDetail[] }>,
     ])
     setQuota(q.data.quota)
     setBatches(b.data)
-  }, [])
+  }, [codesLocation])
+
+  // The page rendered every location's batches; choosing one refetches.
+  const codesPrimed = useRef(true)
+  useEffect(() => {
+    if (codesPrimed.current) {
+      codesPrimed.current = false
+      return
+    }
+    refresh().catch(() => {
+      toast.add({ title: "Couldn't load codes", description: "Try again.", type: "error" })
+    })
+  }, [refresh])
 
   // While any batch is going onto the router, watch it land. The poll is
   // also what restarts a run whose process died (see the batch route).
@@ -441,7 +462,10 @@ export function VoucherGenerationClient({
         requestId,
       })
       setRequestId(newRequestId())
-      await refresh()
+      // A list showing another site would hide the batch just made, so it
+      // moves to this one; the effect on codesLocation does the refetch.
+      if (codesLocation !== null && codesLocation !== locationId) setCodesLocation(locationId)
+      else await refresh()
       setBatchFilter("all")
       setStatusFilter("all")
       setPageIndex(0)
@@ -527,6 +551,16 @@ export function VoucherGenerationClient({
         description="Print voucher codes to sell for cash. They work on your router as soon as they are generated."
         action={
           <div className="flex flex-wrap items-center gap-2">
+            <LocationFilter
+              locations={locations}
+              value={codesLocation}
+              onChange={(value) => {
+                setCodesLocation(value)
+                setBatchFilter("all")
+                setPageIndex(0)
+              }}
+            />
+
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={<SystemButton tone="raised" scale="sm" />}

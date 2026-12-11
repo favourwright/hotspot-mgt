@@ -81,7 +81,7 @@ import {
 import { LiveToggle, useLivePreference } from "@/components/admin/live-toggle"
 import type { MergedHotspotUser, UserStatus } from "@/lib/hotspot-users"
 import type { ActiveSession } from "@/lib/mikrotik"
-import { rememberAdminLocation } from "@/lib/location-cookie"
+import { LocationPicker } from "@/components/admin/location-picker"
 
 interface HotspotUsersClientProps {
   locations: { id: string; name: string }[]
@@ -417,35 +417,14 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
         description="Everyone on your hotspot - sold through the platform or created on the router"
         action={
           <div className="flex items-center justify-between gap-3">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button tone="raised" />}
-                className="w-[200px] justify-between"
-              >
-                <span className="truncate">
-                  {locations.find((loc) => loc.id === locationId)?.name ||
-                    "Select location"}
-                </span>
-                <ChevronDown />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[200px]">
-                <DropdownMenuRadioGroup
-                  value={locationId ?? ""}
-                  onValueChange={(value) => {
-                    if (!value) return
-                    setLocationId(value)
-                    rememberAdminLocation(value)
-                    leaveDisconnectMode()
-                  }}
-                >
-                  {locations.map((location) => (
-                    <DropdownMenuRadioItem key={location.id} value={location.id}>
-                      {location.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <LocationPicker
+              locations={locations}
+              value={locationId}
+              onChange={(value) => {
+                setLocationId(value)
+                leaveDisconnectMode()
+              }}
+            />
             {liveToggle && <div className="md:hidden">{liveToggle}</div>}
           </div>
         }

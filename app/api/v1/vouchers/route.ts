@@ -14,6 +14,7 @@ export const GET = publicApi(
     query: z.object({
       ...listQuery,
       status: PublicVoucherSchema.shape.status.optional().describe("Only vouchers in this state"),
+      locationId: z.string().max(100).optional().describe("Only vouchers at this location"),
       from: dateQuery("Created on or after"),
       to: dateQuery("Created on or before"),
     }),
@@ -22,7 +23,12 @@ export const GET = publicApi(
   async ({ tenantId, query }) => {
     const page = await queryVouchers({
       tenantId,
-      filters: { status: query.status ?? null, from: parseDate(query.from), to: parseDate(query.to) },
+      filters: {
+        status: query.status ?? null,
+        locationId: query.locationId ?? null,
+        from: parseDate(query.from),
+        to: parseDate(query.to),
+      },
       cursor: query.cursor ?? null,
       pageSize: query.limit,
     });

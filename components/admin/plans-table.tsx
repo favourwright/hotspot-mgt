@@ -36,8 +36,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/system/dropdown-menu"
@@ -67,7 +65,6 @@ import {
 } from "@/components/system/empty-state"
 import {
   MapPin,
-  ChevronDown,
   CreditCard,
   MoreHorizontal,
   Pencil,
@@ -79,7 +76,7 @@ import {
 import { Plan } from "@/types/schemas"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
-import { rememberAdminLocation } from "@/lib/location-cookie"
+import { LocationPicker } from "@/components/admin/location-picker"
 
 interface Location {
   id: string
@@ -282,37 +279,11 @@ export function PlansTable({
         }
         action={
           <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button tone="raised" />}
-                className="w-[200px] justify-between"
-              >
-                <span className="truncate">
-                  {locations.find((loc) => loc.id === effectiveLocationId)
-                    ?.name || "Select location"}
-                </span>
-                <ChevronDown />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[200px]">
-                <DropdownMenuRadioGroup
-                  value={effectiveLocationId}
-                  onValueChange={(value) => {
-                    if (!value) return
-                    setFilterLocationId(value)
-                    rememberAdminLocation(value)
-                  }}
-                >
-                  {locations.map((location) => (
-                    <DropdownMenuRadioItem
-                      key={location.id}
-                      value={location.id}
-                    >
-                      {location.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <LocationPicker
+              locations={locations}
+              value={effectiveLocationId || null}
+              onChange={setFilterLocationId}
+            />
 
             {!isSuperAdmin && (
               <Button

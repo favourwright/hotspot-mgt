@@ -29,7 +29,12 @@ const createSchema = z.object({
 export async function GET(request: NextRequest) {
   try {
     const { tenantId } = await verifyOwnerWithTenant(request.headers.get("authorization"));
-    return NextResponse.json({ success: true, data: await listBatchDetails(tenantId) });
+    // A location id; the tenant scoping keeps another tenant's id empty.
+    const location = request.nextUrl.searchParams.get("location")?.slice(0, 100) || null;
+    return NextResponse.json({
+      success: true,
+      data: await listBatchDetails(tenantId, { locationId: location }),
+    });
   } catch (error) {
     return generationErrorResponse(error);
   }

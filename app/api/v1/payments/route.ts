@@ -14,6 +14,7 @@ export const GET = publicApi(
     query: z.object({
       ...listQuery,
       status: PublicPaymentSchema.shape.status.optional().describe("Only payments in this state"),
+      locationId: z.string().max(100).optional().describe("Only payments at this location"),
       from: dateQuery("Paid on or after"),
       to: dateQuery("Paid on or before"),
     }),
@@ -22,7 +23,12 @@ export const GET = publicApi(
   async ({ tenantId, query }) => {
     const page = await queryTransactions({
       tenantId,
-      filters: { status: query.status ?? null, from: parseDate(query.from), to: parseDate(query.to) },
+      filters: {
+        status: query.status ?? null,
+        locationId: query.locationId ?? null,
+        from: parseDate(query.from),
+        to: parseDate(query.to),
+      },
       cursor: query.cursor ?? null,
       pageSize: query.limit,
     });

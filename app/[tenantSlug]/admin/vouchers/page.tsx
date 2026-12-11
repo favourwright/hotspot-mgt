@@ -6,6 +6,7 @@ import {
   queryVouchers,
 } from "@/lib/vouchers-list";
 import { VouchersClient } from "@/components/admin/vouchers-client";
+import { getTenantLocations } from "@/lib/firestore-helpers";
 
 export default async function TenantVouchersPage({
   params,
@@ -24,9 +25,11 @@ export default async function TenantVouchersPage({
   // transactions page spells out: reading them here re-runs this route on
   // every keystroke, which is what the client's history.replaceState exists
   // to avoid.
-  const [page, totals] = await Promise.all([
+  // Every location, switched off ones included, as on the transactions page.
+  const [page, totals, locations] = await Promise.all([
     queryVouchers({ tenantId: tenant.id, filters: NO_VOUCHER_FILTERS }),
     getVoucherTotals({ tenantId: tenant.id, filters: NO_VOUCHER_FILTERS }),
+    getTenantLocations(tenant.id),
   ]);
 
   return (
@@ -35,6 +38,7 @@ export default async function TenantVouchersPage({
       initialCursor={page.nextCursor}
       initialTotals={totals}
       pageSize={VOUCHERS_PAGE_SIZE}
+      locations={locations.map((l) => ({ id: l.id, name: l.name }))}
     />
   );
 }

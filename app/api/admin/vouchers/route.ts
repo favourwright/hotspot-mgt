@@ -36,6 +36,8 @@ const paramsSchema = z.object({
     .enum(["active", "expired", "failed", "superseded"])
     .nullable()
     .default(null),
+  /** A location id; the tenant scoping keeps another tenant's id empty. */
+  location: z.string().max(100).nullable().default(null),
   from: z.string().nullable().default(null),
   to: z.string().nullable().default(null),
   cursor: z.string().nullable().default(null),
@@ -69,11 +71,15 @@ export async function GET(request: NextRequest) {
     const url = request.nextUrl.searchParams;
     const parsed = paramsSchema.safeParse({
       status: url.get("status"),
+      location: url.get("location"),
       from: url.get("from"),
       to: url.get("to"),
       cursor: url.get("cursor"),
       lookup: url.get("lookup"),
       view: url.get("view") ?? undefined,
+      // Was missing, so `recount` always parsed as null and the failed
+      // queue's count went stale after a retry on any page but the first.
+      recount: url.get("recount"),
     });
 
     if (!parsed.success) {
@@ -83,7 +89,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { status, from, to, cursor, lookup, view, recount } = parsed.data;
+    const { status, location, from, to, cursor, lookup, view, recount } = parsed.data;
     const isFailedView = view === "failed";
     const pageSize = isFailedView ? FAILED_PAGE_SIZE : VOUCHERS_PAGE_SIZE;
 
@@ -107,6 +113,7 @@ export async function GET(request: NextRequest) {
       // The failed queue is one status by definition; it cannot be widened
       // by a query parameter.
       status: isFailedView ? ("failed" as const) : status,
+      locationId: location,
       // Dates arrive as plain days. The end of a day is inclusive, which a
       // bare `new Date("2026-10-16")` is not - that is the day's midnight,
       // and would exclude everything that happened during it.

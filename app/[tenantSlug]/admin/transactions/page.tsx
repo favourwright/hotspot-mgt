@@ -5,6 +5,7 @@ import {
   TRANSACTIONS_PAGE_SIZE,
 } from "@/lib/transactions";
 import { TransactionsClient } from "@/components/admin/transactions-client";
+import { getTenantLocations } from "@/lib/firestore-helpers";
 
 export default async function TenantTransactionsPage({
   params,
@@ -23,11 +24,14 @@ export default async function TenantTransactionsPage({
   // this route re-runs on every keystroke, which is the thing the client's
   // `history.replaceState` was written to avoid. The client refetches for
   // itself when a filter is actually set.
-  const noFilters = { status: null, from: null, to: null };
+  const noFilters = { status: null, locationId: null, from: null, to: null };
 
-  const [page, totals] = await Promise.all([
+  // Every location, switched off ones included: their past sales are still
+  // in this history and still worth filtering to.
+  const [page, totals, locations] = await Promise.all([
     queryTransactions({ tenantId: tenant.id, filters: noFilters }),
     getTransactionTotals({ tenantId: tenant.id, filters: noFilters }),
+    getTenantLocations(tenant.id),
   ]);
 
   return (
@@ -36,6 +40,7 @@ export default async function TenantTransactionsPage({
       initialCursor={page.nextCursor}
       initialTotals={totals}
       pageSize={TRANSACTIONS_PAGE_SIZE}
+      locations={locations.map((l) => ({ id: l.id, name: l.name }))}
     />
   );
 }

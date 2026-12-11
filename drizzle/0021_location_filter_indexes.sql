@@ -1,0 +1,2 @@
+CREATE INDEX "payments_tenant_id_location_id_created_at_index" ON "app"."payments" USING btree ("tenant_id","location_id","created_at");--> statement-breakpoint
+CREATE INDEX "voucher_batches_tenant_id_location_id_created_at_index" ON "app"."voucher_batches" USING btree ("tenant_id","location_id","created_at");

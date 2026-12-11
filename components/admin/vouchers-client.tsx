@@ -56,6 +56,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { apiClient } from "@/lib/api-client"
+import {
+  LocationFilter,
+  locationFromParam,
+  type LocationOption,
+} from "@/components/admin/location-picker"
 
 const STATUS_OPTIONS = [
   { value: "all", label: "All status" },
@@ -96,6 +101,8 @@ interface VouchersClientProps {
   initialCursor: string | null
   initialTotals: Totals
   pageSize: number
+  /** Every location the tenant has, for the filter. */
+  locations: LocationOption[]
 }
 
 export function VouchersClient({
@@ -103,6 +110,7 @@ export function VouchersClient({
   initialCursor,
   initialTotals,
   pageSize,
+  locations,
 }: VouchersClientProps) {
   const searchParams = useSearchParams()
 
@@ -116,6 +124,9 @@ export function VouchersClient({
   )
   const [soldFrom, setSoldFrom] = useState(() => searchParams.get("from") ?? "")
   const [soldTo, setSoldTo] = useState(() => searchParams.get("to") ?? "")
+  const [locationFilter, setLocationFilter] = useState(() =>
+    locationFromParam(locations, searchParams.get("location"))
+  )
 
   const [vouchers, setVouchers] = useState(initialVouchers)
   const [totals, setTotals] = useState<Totals | null>(initialTotals)
@@ -136,7 +147,7 @@ export function VouchersClient({
   // arrived with a filter - a dashboard card links here for "this month" -
   // in which case the unfiltered page is the wrong one and must be replaced.
   const primed = useRef(
-    !lookupTerm && statusFilter === "all" && !soldFrom && !soldTo
+    !lookupTerm && statusFilter === "all" && !soldFrom && !soldTo && !locationFilter
   )
 
   // Native history.replaceState rather than router.replace: the latter is a
@@ -146,6 +157,7 @@ export function VouchersClient({
     const params = new URLSearchParams()
     if (lookupTerm) params.set("q", lookupTerm)
     if (statusFilter !== "all") params.set("status", statusFilter)
+    if (locationFilter) params.set("location", locationFilter)
     if (soldFrom) params.set("from", soldFrom)
     if (soldTo) params.set("to", soldTo)
 
@@ -155,7 +167,7 @@ export function VouchersClient({
       "",
       query ? `${window.location.pathname}?${query}` : window.location.pathname
     )
-  }, [lookupTerm, statusFilter, soldFrom, soldTo])
+  }, [lookupTerm, statusFilter, locationFilter, soldFrom, soldTo])
 
   const load = useCallback(
     async (cursor: string | null, lookup: string) => {
@@ -166,6 +178,7 @@ export function VouchersClient({
         const response = await apiClient.get("/api/admin/vouchers", {
           params: {
             status: statusFilter === "all" ? undefined : statusFilter,
+            location: locationFilter || undefined,
             from: soldFrom || undefined,
             to: soldTo || undefined,
             cursor: cursor || undefined,
@@ -186,7 +199,7 @@ export function VouchersClient({
         setTotalsLoading(false)
       }
     },
-    [statusFilter, soldFrom, soldTo]
+    [statusFilter, locationFilter, soldFrom, soldTo]
   )
 
   // Any filter change starts the list over: a cursor is a position in one
@@ -200,7 +213,7 @@ export function VouchersClient({
     setCursors([null])
     setPageIndex(0)
     load(null, lookupTerm)
-  }, [statusFilter, soldFrom, soldTo, lookupTerm, load])
+  }, [statusFilter, locationFilter, soldFrom, soldTo, lookupTerm, load])
 
   const goNext = () => {
     if (!nextCursor) return
@@ -225,7 +238,13 @@ export function VouchersClient({
   }
 
   const hasFilters =
-    statusFilter !== "all" || Boolean(soldFrom) || Boolean(soldTo)
+    statusFilter !== "all" ||
+    Boolean(locationFilter) ||
+    Boolean(soldFrom) ||
+    Boolean(soldTo)
+
+  // The Location column says nothing when every row is from one place.
+  const showLocation = locations.length > 1 && !locationFilter
 
   // Numbering is derived rather than stored: with a cursor there is no
   // total page count to count towards, only where this page starts.
@@ -257,6 +276,12 @@ export function VouchersClient({
                 setSoldTo(to)
               }}
               label="Sold"
+            />
+
+            <LocationFilter
+              locations={locations}
+              value={locationFilter}
+              onChange={setLocationFilter}
             />
 
             <DropdownMenu>
@@ -359,6 +384,7 @@ export function VouchersClient({
             )
           ) : (
             <VouchersTable
+              showLocation={showLocation}
               vouchers={vouchers}
               copiedField={copiedField}
               onCopy={copyToClipboard}
@@ -405,10 +431,12 @@ export function VouchersClient({
 
 function VouchersTable({
   vouchers,
+  showLocation,
   copiedField,
   onCopy,
 }: {
   vouchers: Voucher[]
+  showLocation: boolean
   copiedField: string | null
   onCopy: (text: string, field: string) => void
 }) {
@@ -418,7 +446,7 @@ function VouchersTable({
         <TableRow>
           <TableHead>Date</TableHead>
           <TableHead>Customer</TableHead>
-          <TableHead>Location</TableHead>
+          {showLocation && <TableHead>Location</TableHead>}
           <TableHead>Plan</TableHead>
           <TableHead>Username</TableHead>
           <TableHead>Password</TableHead>
@@ -442,7 +470,7 @@ function VouchersTable({
                 <Badge variant="outline">Generated code</Badge>
               )}
             </TableCell>
-            <TableCell>{voucher.locationName}</TableCell>
+            {showLocation && <TableCell>{voucher.locationName}</TableCell>}
             <TableCell>{voucher.planName}</TableCell>
             <TableCell>
               <div className="flex items-center gap-2">

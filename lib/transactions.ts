@@ -30,6 +30,12 @@ export const TRANSACTIONS_PAGE_SIZE = 25;
 
 export interface TransactionFilters {
   status: PaymentStatus | null;
+  /**
+   * One location's payments, or every location's when null. A scope rather
+   * than a view: unlike the dates, the "today" figures follow it too, since
+   * an owner looking at one site wants that site's today.
+   */
+  locationId: string | null;
   /** Inclusive, in the viewer's day terms - the caller resolves the zone. */
   from: Date | null;
   to: Date | null;
@@ -68,6 +74,7 @@ function applyFilters(tenantId: string, filters: TransactionFilters, extra?: SQL
   return and(
     eq(payments.tenantId, tenantId),
     filters.status ? eq(payments.status, filters.status) : undefined,
+    filters.locationId ? eq(payments.locationId, filters.locationId) : undefined,
     filters.from ? gte(payments.createdAt, filters.from) : undefined,
     filters.to ? lte(payments.createdAt, filters.to) : undefined,
     extra
@@ -144,7 +151,9 @@ export interface TransactionTotals {
  * a failed one as money that never will.
  *
  * Today deliberately ignores the date filter: it is a fixed reference point
- * next to the filtered figures, not another view of them. It is also a real
+ * next to the filtered figures, not another view of them. It does follow the
+ * location, which says whose figures these are rather than which window of
+ * them. It is also a real
  * Lagos day rather than the server's UTC one - see
  * `startOfTodayInDisplayZone`.
  */
@@ -181,6 +190,7 @@ export async function getTransactionTotals(params: {
       .where(
         and(
           eq(payments.tenantId, params.tenantId),
+          params.filters.locationId ? eq(payments.locationId, params.filters.locationId) : undefined,
           eq(payments.status, "success"),
           gte(payments.createdAt, todayStart)
         )
