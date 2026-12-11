@@ -295,6 +295,7 @@ One record per honoured voucher sale, written as the last step of fulfilment, so
   days: {
     "26": {
       onlineKobo, cashKobo, vouchersSold,          // tenant: flow, recomputable
+      byLocation?: { [locationId]: { onlineKobo, cashKobo, vouchersSold } }, // tenant: the same flow by location, from 2026-12
       activeVouchers?, failedVouchers?,            // tenant: snapshot, morning after
       commissionKobo, planKobo, addonKobo, creditsKobo,
       salesKobo, vouchersSold, newTenants,         // platform: flow

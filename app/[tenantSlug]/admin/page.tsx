@@ -6,6 +6,7 @@ import {
 import { getTenantStats } from "@/lib/dashboard-stats";
 import { StatsCards } from "@/components/admin/stats-cards";
 import { TenantTrendCharts } from "@/components/admin/trend-charts";
+import { DashboardLocationBreakdown } from "@/components/admin/location-breakdown-card";
 import { RecentPaymentsTable } from "@/components/admin/recent-payments-table";
 import { FailedVouchersSummary } from "@/components/admin/failed-vouchers-summary";
 import { PageHeader } from "@/components/system/page-header";
@@ -85,6 +86,9 @@ export default async function TenantAdminPage({
       <StatsCards stats={stats} tenantSlug={tenantSlug} />
 
       <TenantTrendCharts stats={stats} tenantSlug={tenantSlug} />
+
+      {/* Only with two or more locations; it explains the revenue card. */}
+      <DashboardLocationBreakdown stats={stats} tenantSlug={tenantSlug} />
 
       {/* `items-start` so a card sizes to its content -- grid stretch
           would otherwise make an empty card as tall as the full one

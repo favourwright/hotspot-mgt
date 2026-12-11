@@ -30,11 +30,14 @@ import {
   readPlatformMonth,
   readTenantMonth,
   tenantFlowBetween,
+  tenantFlowsBetween,
   type PlatformDay,
   type PlatformIncome,
   type TenantFlow,
 } from "@/lib/stats-rollup";
 import { withYesterday, type DailyPoint } from "@/lib/dashboard-stats";
+import { monthByLocation, rankLocations, type LocationShare } from "@/lib/location-breakdown";
+import { getTenantLocations } from "@/lib/firestore-helpers";
 
 /** How far back a report reaches: the month picker offers these. */
 export const REPORT_MONTHS = 12;
@@ -77,6 +80,8 @@ export interface TenantReport {
   comparison: { month: MonthKey; totals: TenantFlow; throughKey: string | null } | null;
   /** The twelve months, oldest first. */
   history: Array<MonthTotal<TenantFlow>>;
+  /** The month by location, highest revenue first; null with fewer than two locations. */
+  byLocation: LocationShare[] | null;
 }
 
 export async function getTenantReport(
@@ -87,16 +92,24 @@ export async function getTenantReport(
   const todayKey = displayZoneDateKey(now);
   const current = monthKeyOf(todayKey);
   const months = reportMonths(current);
-  const docs = await Promise.all(months.map((m) => readTenantMonth(tenantId, m)));
+  const [docs, locations] = await Promise.all([
+    Promise.all(months.map((m) => readTenantMonth(tenantId, m))),
+    getTenantLocations(tenantId),
+  ]);
 
   // The current month is stored days plus a live tail, exactly as on the
   // dashboard, so the report's "this month" is the dashboard's to the kobo.
   const currentDocIndex = months.length - 1;
   const { stored, liveFromKey } = splitMonthToDate(TENANT_FLOW_FIELDS, docs[currentDocIndex], todayKey);
-  const [live, todayOnly] = await Promise.all([
-    tenantFlowBetween(tenantId, startOfDisplayZoneDate(liveFromKey)!, null),
+  // Grouped by location, as on the dashboard, so the breakdown reuses it.
+  const [tail, todayOnly] = await Promise.all([
+    tenantFlowsBetween(tenantId, startOfDisplayZoneDate(liveFromKey)!, null),
     liveFromKey === todayKey ? null : tenantFlowBetween(tenantId, startOfDisplayZoneDate(todayKey)!, null),
   ]);
+  const live = tail.total;
+  // Before withYesterday below rewrites the current month's days: the
+  // breakdown is stored days plus this tail, like the totals.
+  const storedCurrent = docs[currentDocIndex];
   const today = todayOnly ?? live;
   const currentTotals = addFigures(TENANT_FLOW_FIELDS, stored, live);
   docs[currentDocIndex] = withYesterday(
@@ -117,6 +130,19 @@ export async function getTenantReport(
 
   const index = months.indexOf(month);
   const isCurrent = month === current;
+
+  const byLocation =
+    locations.length > 1
+      ? rankLocations(
+          await monthByLocation(
+            isCurrent
+              ? { tenantId, month, days: storedCurrent, live: { fromKey: liveFromKey, byLocation: tail.byLocation } }
+              : { tenantId, month, days: docs[index] }
+          ),
+          locations.map((l) => ({ id: l.id, name: l.name }))
+        )
+      : null;
+
   const dayCount = isCurrent ? dayOfMonth(todayKey) : daysInMonth(month);
   const days = Array.from({ length: dayCount }, (_, d) => {
     const dateKey = dateKeyFor(month, d + 1);
@@ -150,6 +176,7 @@ export async function getTenantReport(
     totals: totalsOf(index) ?? addFigures(TENANT_FLOW_FIELDS),
     comparison,
     history: months.map((m, i) => ({ month: m, totals: totalsOf(i) })),
+    byLocation,
   };
 }
 

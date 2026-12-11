@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/system/page-header";
 import { StatCard } from "@/components/system/stat-card";
 import { ChartLegend, ColumnChart, type ChartSeries } from "@/components/system/charts";
 import { TrendCard } from "@/components/system/trend-card";
+import { LocationBreakdownCard } from "@/components/admin/location-breakdown-card";
 import {
   DayTable,
   FactList,
@@ -41,9 +42,11 @@ const SERIES: ChartSeries[] = [
 export function TenantReportView({
   report,
   currentMonth,
+  tenantSlug,
 }: {
   report: TenantReport;
   currentMonth: MonthKey;
+  tenantSlug: string;
 }) {
   const { go, pending } = useReportMonth();
   const { totals, comparison, days, history, isCurrent } = report;
@@ -175,6 +178,16 @@ export function TenantReportView({
           </div>
         </ReportCard>
       </div>
+
+      {report.byLocation && (
+        <LocationBreakdownCard
+          rows={report.byLocation}
+          tenantSlug={tenantSlug}
+          from={days[0]?.dateKey ?? `${report.month}-01`}
+          to={isCurrent ? undefined : days[days.length - 1]?.dateKey}
+          description={`Revenue in ${monthLabel(report.month)}${isCurrent ? " so far" : ""}, by where it was sold`}
+        />
+      )}
 
       <TrendCard
         title="Last 12 months"

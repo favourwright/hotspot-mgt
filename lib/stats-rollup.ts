@@ -44,7 +44,18 @@ export interface TenantSnapshot {
   failedVouchers: number;
 }
 
-export type TenantDay = TenantFlow & Partial<TenantSnapshot>;
+/**
+ * A tenant's flow split by location id, for the "By location" card
+ * (lib/location-breakdown.ts). Keyed by id, not name, so a rename needs no
+ * rewrite; a location with no sales that day is absent rather than zero.
+ */
+export type LocationFlows = Record<string, TenantFlow>;
+
+/**
+ * `byLocation` is missing on days stored before the breakdown existed
+ * (2026-12); readers treat such a day as unknown, never as no sales.
+ */
+export type TenantDay = TenantFlow & Partial<TenantSnapshot> & { byLocation?: LocationFlows };
 
 /** What tenants paid the platform, by source, plus what they sold. */
 export const PLATFORM_INCOME_FIELDS = [
@@ -130,6 +141,57 @@ export async function tenantFlowBetween(
   ]);
 
   return { onlineKobo: online.total, cashKobo: sold.cash, vouchersSold: sold.n };
+}
+
+/**
+ * The same figures as `tenantFlowBetween`, grouped by location, with the
+ * total summed from the groups: the same two queries, so storing the
+ * breakdown costs the nightly job nothing, and the parts always add up to
+ * the whole. Rides the `(tenant_id, location_id, created_at)` indexes.
+ */
+export async function tenantFlowsBetween(
+  tenantId: string,
+  start: Date,
+  end: Date | null
+): Promise<{ total: TenantFlow; byLocation: LocationFlows }> {
+  const [online, sold] = await Promise.all([
+    db()
+      .select({ locationId: payments.locationId, total: sumOf(payments.amount) })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.status, "success"),
+          gte(payments.createdAt, start),
+          end ? lt(payments.createdAt, end) : undefined
+        )
+      )
+      .groupBy(payments.locationId),
+    db()
+      .select({ locationId: vouchers.locationId, cash: sumOf(vouchers.cashSaleKobo), n: count() })
+      .from(vouchers)
+      .where(
+        and(
+          eq(vouchers.tenantId, tenantId),
+          gte(vouchers.createdAt, start),
+          end ? lt(vouchers.createdAt, end) : undefined
+        )
+      )
+      .groupBy(vouchers.locationId),
+  ]);
+
+  const byLocation: LocationFlows = {};
+  const at = (id: string) => (byLocation[id] ??= { onlineKobo: 0, cashKobo: 0, vouchersSold: 0 });
+  for (const row of online) at(row.locationId).onlineKobo += row.total;
+  for (const row of sold) {
+    at(row.locationId).cashKobo += row.cash;
+    at(row.locationId).vouchersSold += row.n;
+  }
+  const total: TenantFlow = { onlineKobo: 0, cashKobo: 0, vouchersSold: 0 };
+  for (const flow of Object.values(byLocation)) {
+    for (const f of TENANT_FLOW_FIELDS) total[f] += flow[f];
+  }
+  return { total, byLocation };
 }
 
 /**
@@ -296,21 +358,21 @@ export async function rollupTenantDays(
   dateKeys: string[],
   snapshotFor: string | null
 ): Promise<TenantFlow[]> {
-  const flows = await Promise.all(
+  const days = await Promise.all(
     dateKeys.map((key) => {
       const { start, end } = dayBounds(key);
-      return tenantFlowBetween(tenantId, start, end);
+      return tenantFlowsBetween(tenantId, start, end);
     })
   );
   const snapshot = snapshotFor && dateKeys.includes(snapshotFor) ? await tenantSnapshot(tenantId) : null;
   await writeTenantDays(
     tenantId,
-    dateKeys.map((dateKey, i) => ({
-      dateKey,
-      figures: dateKey === snapshotFor && snapshot ? { ...flows[i], ...snapshot } : flows[i],
-    }))
+    dateKeys.map((dateKey, i) => {
+      const figures: TenantDay = { ...days[i].total, byLocation: days[i].byLocation };
+      return { dateKey, figures: dateKey === snapshotFor && snapshot ? { ...figures, ...snapshot } : figures };
+    })
   );
-  return flows;
+  return days.map((d) => d.total);
 }
 
 /**

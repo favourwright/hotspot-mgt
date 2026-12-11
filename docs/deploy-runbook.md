@@ -439,6 +439,12 @@ safe for the build still running, so migrate first, then deploy:
 npm run db:migrate -- --target production
 ```
 
+**The "By location" card, once, after the deploy that ships it**: the nightly job
+stores each day's breakdown from then on, and until a month's older days have one the
+card counts that month live (two queries per view, correct either way). To fill them,
+`npm run stats:backfill -- --target production --from=2026-01-01` (a dry run, the
+twelve months Reports offers, to 2026-12), read it, then again with `--apply`. Safe to repeat.
+
 **Location filter indexes (`0021_location_filter_indexes`)**: two plain indexes,
 `(tenant_id, location_id, created_at)` on `payments` and on `voucher_batches`, for the
 location filter on Transactions and the Generate codes list. Nothing breaks without them,

@@ -12,11 +12,13 @@
  * exact whether or not the nightly job has run (lib/stats-period.ts).
  *
  * Queries, per call: tenant 2 month documents + 3 live aggregations
- * (6 before the nightly job has caught up) + 5 counts; platform 2 month
+ * (6 before the nightly job has caught up) + 5 counts, the live tail grouped
+ * by location so the "By location" card costs nothing more (2 more only for
+ * a month stored before the breakdown existed, lib/location-breakdown.ts); platform 2 month
  * documents + 4 live sums (8 before the job) + 7 counts and sums. Not cached:
  * every view reads the database.
  */
-import { count, eq } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { locations, plans, routers } from "@/lib/db-schema";
 import { displayZoneDateKey, startOfDisplayZoneDate } from "@/lib/utils";
@@ -47,12 +49,14 @@ import {
   readPlatformMonth,
   readTenantMonth,
   tenantFlowBetween,
+  tenantFlowsBetween,
   tenantSnapshot,
   type PlatformDay,
   type PlatformIncome,
   type TenantDay,
   type TenantFlow,
 } from "@/lib/stats-rollup";
+import { monthByLocation, rankLocations, type LocationShare } from "@/lib/location-breakdown";
 
 /* ------------------------------------------------------------------ trends */
 
@@ -153,6 +157,11 @@ export interface TenantDashboardStats {
     /** Revenue, online and cash together. */
     pace: PaceSeries;
   };
+  /**
+   * This month by location, highest revenue first. Null for a tenant with
+   * fewer than two locations, where it would only repeat the cards.
+   */
+  byLocation: LocationShare[] | null;
   /** Setup progress - drives the dashboard's next-step action. */
   routerCount: number;
   locationCount: number;
@@ -166,23 +175,44 @@ export async function getTenantStats(
   const todayKey = displayZoneDateKey(now);
   const month = monthKeyOf(todayKey);
 
-  const [thisMonth, lastMonthDays, snapshot, [routerCount], [locationCount], [planCount]] = await Promise.all([
+  const [thisMonth, lastMonthDays, snapshot, [routerCount], tenantLocations, [planCount]] = await Promise.all([
     readTenantMonth(tenantId, month),
     readTenantMonth(tenantId, previousMonthKey(month)),
     tenantSnapshot(tenantId),
     db().select({ n: count() }).from(routers).where(eq(routers.tenantId, tenantId)),
-    db().select({ n: count() }).from(locations).where(eq(locations.tenantId, tenantId)),
+    // The names for the breakdown; their number is the setup count.
+    db()
+      .select({ id: locations.id, name: locations.name })
+      .from(locations)
+      .where(eq(locations.tenantId, tenantId))
+      .orderBy(desc(locations.createdAt)),
     db().select({ n: count() }).from(plans).where(eq(plans.tenantId, tenantId)),
   ]);
 
   const { stored, liveFromKey } = splitMonthToDate(TENANT_FLOW_FIELDS, thisMonth, todayKey);
-  const [live, todayOnly] = await Promise.all([
-    tenantFlowBetween(tenantId, startOfDisplayZoneDate(liveFromKey)!, null),
+  // The live tail grouped by location: the same two queries as the plain
+  // total, and the breakdown below reuses it.
+  const [tail, todayOnly] = await Promise.all([
+    tenantFlowsBetween(tenantId, startOfDisplayZoneDate(liveFromKey)!, null),
     // In steady state the live window *is* today, and one query answers both.
     liveFromKey === todayKey
       ? null
       : tenantFlowBetween(tenantId, startOfDisplayZoneDate(todayKey)!, null),
   ]);
+  const live = tail.total;
+
+  const byLocation =
+    tenantLocations.length > 1
+      ? rankLocations(
+          await monthByLocation({
+            tenantId,
+            month,
+            days: thisMonth,
+            live: { fromKey: liveFromKey, byLocation: tail.byLocation },
+          }),
+          tenantLocations
+        )
+      : null;
 
   const monthFigures = addFigures(TENANT_FLOW_FIELDS, stored, live);
   const todayFigures = todayOnly ?? live;
@@ -210,8 +240,9 @@ export async function getTenantStats(
       }),
       pace: paceSeries(todayKey, filled, lastMonthDays, revenue, revenue(todayFigures), revenue(monthFigures)),
     },
+    byLocation,
     routerCount: routerCount.n,
-    locationCount: locationCount.n,
+    locationCount: tenantLocations.length,
     planCount: planCount.n,
   };
 }

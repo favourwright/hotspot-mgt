@@ -68,12 +68,15 @@ for (const tenantId of tenantIds) {
   for (const month of months) {
     const keys = dateKeys.filter((k) => monthKeyOf(k) === month);
     try {
-      const flows = await Promise.all(
+      // Grouped by location too, so a backfill also fills in the "By
+      // location" breakdown for days stored before it existed.
+      const grouped = await Promise.all(
         keys.map((k) => {
           const { start, end } = rollup.dayBounds(k);
-          return rollup.tenantFlowBetween(tenantId, start, end);
+          return rollup.tenantFlowsBetween(tenantId, start, end);
         })
       );
+      const flows = grouped.map((g) => g.total);
       flows.forEach((flow, i) => {
         const day = sales.get(keys[i])!;
         day.salesKobo += flow.onlineKobo + flow.cashKobo;
@@ -85,7 +88,10 @@ for (const tenantId of tenantIds) {
       if (apply) {
         await rollup.writeTenantDays(
           tenantId,
-          keys.map((dateKey, i) => ({ dateKey, figures: flows[i] }))
+          keys.map((dateKey, i) => ({
+            dateKey,
+            figures: { ...flows[i], byLocation: grouped[i].byLocation },
+          }))
         );
       }
     } catch (error) {
@@ -125,3 +131,5 @@ for (const month of months) {
 }
 
 console.log(apply ? "Done." : "Dry run only. Re-run with --apply to write.");
+// The database pool would otherwise keep the process alive after the work is done.
+process.exit(0);

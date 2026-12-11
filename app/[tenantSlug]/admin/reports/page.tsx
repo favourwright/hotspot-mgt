@@ -26,6 +26,7 @@ export default async function TenantReportsPage({
     <TenantReportView
       report={report}
       currentMonth={monthKeyOf(displayZoneDateKey())}
+      tenantSlug={tenantSlug}
     />
   );
 }
