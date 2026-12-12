@@ -24,7 +24,7 @@ import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, max, min, or
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { authAccount, authSession, authUser, locations, payments, routers, tenants, users } from "@/lib/db-schema";
-import { byteOrder, keysetBefore } from "@/lib/db-rows";
+import { byteOrder } from "@/lib/db-rows";
 import { normalizeRole, type UserRole } from "@/lib/auth-claims";
 import { addDays } from "@/lib/stats-period";
 import { DISPLAY_TIME_ZONE, displayZoneDateKey, startOfDisplayZoneDate } from "@/lib/utils";
@@ -88,20 +88,72 @@ export interface PlatformUserRow {
   lastSeenAt: Date | null;
 }
 
-/* ------------------------------------------------------------- the cursor */
+/* --------------------------------------------------- the sort and cursor */
 
-function encodeCursor(row: PlatformUserRow): string {
-  return `${row.createdAt.getTime()}_${row.uid}`;
+/**
+ * How the list is ordered. Every order ends on the uid, in byte order, so
+ * ties never repeat or skip a row across pages.
+ *
+ * The two "seen" orders put accounts with no visit on record last, whichever
+ * way the rest run: an empty value is not the oldest visit.
+ */
+export const USER_SORTS = ["newest", "oldest", "last-seen", "least-seen"] as const;
+export type UserSort = (typeof USER_SORTS)[number];
+
+/**
+ * A time as the cursor holds it. Postgres keeps microseconds and a JS Date
+ * only milliseconds, so ordering by the raw column would let a cursor land
+ * between two rows of the same millisecond and skip one. Ordering and
+ * comparing at the cursor's own precision cannot.
+ */
+const ms = (column: typeof users.createdAt | typeof users.lastSeenAt) => sql`date_trunc('milliseconds', ${column})`;
+const uidC = sql`${users.uid} collate "C"`;
+
+function orderFor(sort: UserSort): SQL[] {
+  switch (sort) {
+    case "newest":
+      return [sql`${ms(users.createdAt)} desc`, sql`${uidC} desc`];
+    case "oldest":
+      return [sql`${ms(users.createdAt)} asc`, sql`${uidC} asc`];
+    case "last-seen":
+      return [sql`${ms(users.lastSeenAt)} desc nulls last`, sql`${uidC} desc`];
+    case "least-seen":
+      return [sql`${ms(users.lastSeenAt)} asc nulls last`, sql`${uidC} asc`];
+  }
+}
+
+/** Rows after the cursor in `orderFor(sort)`. */
+function after(sort: UserSort, cursor: { at: Date | null; uid: string }): SQL {
+  const id = sql`${cursor.uid} collate "C"`;
+  if (sort === "last-seen" || sort === "least-seen") {
+    const beyond = sort === "last-seen" ? sql`<` : sql`>`;
+    // Past the last dated row, the undated ones follow, by uid alone.
+    if (!cursor.at) return sql`(${users.lastSeenAt} is null and ${uidC} ${beyond} ${id})`;
+    const at = sql`${cursor.at.toISOString()}::timestamptz`;
+    return sql`((${ms(users.lastSeenAt)}, ${uidC}) ${beyond} (${at}, ${id}) or ${users.lastSeenAt} is null)`;
+  }
+  const at = sql`${(cursor.at ?? new Date(0)).toISOString()}::timestamptz`;
+  return sort === "oldest"
+    ? sql`(${ms(users.createdAt)}, ${uidC}) > (${at}, ${id})`
+    : sql`(${ms(users.createdAt)}, ${uidC}) < (${at}, ${id})`;
+}
+
+/** `<millis>_<uid>`, or `n_<uid>` past the last dated row of a "seen" order. */
+function encodeCursor(row: PlatformUserRow, sort: UserSort): string {
+  const at = sort === "last-seen" || sort === "least-seen" ? row.lastSeenAt : row.createdAt;
+  return `${at ? at.getTime() : "n"}_${row.uid}`;
 }
 
 /** Split on the FIRST underscore: a uid may contain one (docs/architecture.md, "two traps"). */
-export function decodeCursor(cursor: string): { createdAt: Date; uid: string } | null {
+export function decodeCursor(cursor: string): { at: Date | null; uid: string } | null {
   const separator = cursor.indexOf("_");
   if (separator <= 0) return null;
-  const millis = Number(cursor.slice(0, separator));
+  const head = cursor.slice(0, separator);
   const uid = cursor.slice(separator + 1);
-  if (!Number.isFinite(millis) || !uid) return null;
-  return { createdAt: new Date(millis), uid };
+  if (!uid) return null;
+  if (head === "n") return { at: null, uid };
+  const millis = Number(head);
+  return Number.isFinite(millis) ? { at: new Date(millis), uid } : null;
 }
 
 /* ------------------------------------------------------------ the filters */
@@ -228,26 +280,23 @@ export interface UserPage {
 
 export async function queryUsers(params: {
   filters: UserFilters;
+  sort?: UserSort;
   cursor?: string | null;
   pageSize?: number;
 }): Promise<UserPage> {
   const pageSize = params.pageSize ?? USERS_PAGE_SIZE;
+  const sort = params.sort ?? "newest";
   const decoded = params.cursor ? decodeCursor(params.cursor) : null;
 
   const rows = (await baseQuery(rowColumns)
-    .where(
-      applyFilters(
-        params.filters,
-        decoded ? keysetBefore(users.createdAt, users.uid, decoded.createdAt, decoded.uid) : undefined,
-      ),
-    )
-    .orderBy(desc(users.createdAt), desc(byteOrder(users.uid)))
+    .where(applyFilters(params.filters, decoded ? after(sort, decoded) : undefined))
+    .orderBy(...orderFor(sort))
     .limit(pageSize + 1)) as unknown as RawRow[];
 
   const page = rows.slice(0, pageSize).map(toRow);
   return {
     users: page,
-    nextCursor: rows.length > pageSize && page.length > 0 ? encodeCursor(page[page.length - 1]) : null,
+    nextCursor: rows.length > pageSize && page.length > 0 ? encodeCursor(page[page.length - 1], sort) : null,
   };
 }
 

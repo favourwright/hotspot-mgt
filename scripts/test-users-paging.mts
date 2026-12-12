@@ -24,6 +24,7 @@ const { countUsers, decodeCursor, getPlatformUser, getUsersOverview, queryUsers,
   "../lib/platform-users"
 );
 type Filters = Parameters<typeof queryUsers>[0]["filters"];
+type Sort = NonNullable<Parameters<typeof queryUsers>[0]["sort"]>;
 
 let failures = 0;
 const fail = (message: string) => {
@@ -34,17 +35,34 @@ const fail = (message: string) => {
 // A small page so even staging's handful of accounts spans several.
 const PAGE = 3;
 
-async function walk(label: string, filters: Filters, expected?: string[]) {
+async function walk(label: string, filters: Filters, expected?: string[], sort: Sort = "newest") {
   const seen: string[] = [];
+  const times: Array<number | null> = [];
   let cursor: string | null = null;
   for (let i = 0; i < 10_000; i++) {
-    const page = await queryUsers({ filters, cursor, pageSize: PAGE });
+    const page = await queryUsers({ filters, sort, cursor, pageSize: PAGE });
     seen.push(...page.users.map((u) => u.uid));
+    const seenSort = sort === "last-seen" || sort === "least-seen";
+    times.push(...page.users.map((u) => (seenSort ? u.lastSeenAt : u.createdAt)?.getTime() ?? null));
     if (!page.nextCursor) break;
     if (!decodeCursor(page.nextCursor)) fail(`${label}: cursor ${page.nextCursor} does not decode`);
     cursor = page.nextCursor;
   }
   if (new Set(seen).size !== seen.length) fail(`${label}: a row appeared on two pages`);
+  // The order itself, independent of any query: dated rows in the sort's
+  // direction, then (the "seen" orders) every undated row after them.
+  for (let i = 1; i < times.length; i++) {
+    const [a, b] = [times[i - 1], times[i]];
+    const bad =
+      sort === "last-seen" ? (a === null && b !== null) || (a !== null && b !== null && b > a)
+      : sort === "least-seen" ? (a === null && b !== null) || (a !== null && b !== null && b < a)
+      : sort === "oldest" ? a! > b!
+      : a! < b!;
+    if (bad) {
+      fail(`${label}: row ${i} is out of ${sort} order`);
+      break;
+    }
+  }
   if (expected && seen.join() !== expected.join()) {
     fail(`${label}: pages gave ${seen.length} rows, the raw read ${expected.length}, or a different order`);
   }
@@ -74,6 +92,14 @@ await walk("customers", { ...none, role: "customer" }, await raw(["customer"]));
 const { isNotNull } = await import("drizzle-orm");
 const via = await db().selectDistinct({ id: users.signupTenantId }).from(users).where(isNotNull(users.signupTenantId));
 for (const { id } of via) await walk(`joined via ${id}`, { ...none, joinedVia: id });
+
+// Every sort pages through the same set of accounts, in its own order.
+const allSet = [...all].sort().join();
+for (const sort of ["oldest", "last-seen", "least-seen"] as const) {
+  const got = await walk(`sort ${sort}`, none, undefined, sort);
+  if ([...got].sort().join() !== allSet) fail(`sort ${sort}: a different set of accounts than newest`);
+}
+await walk("sort last-seen, customers", { ...none, role: "customer" }, undefined, "last-seen");
 
 // Every segment pages cleanly and agrees with its own count.
 for (const segment of USER_SEGMENTS) await walk(`segment ${segment}`, { ...none, segment });

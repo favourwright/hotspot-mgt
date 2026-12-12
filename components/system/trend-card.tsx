@@ -39,6 +39,7 @@ export function TrendCard({
   hrefLabel = "View report",
   empty,
   refreshing,
+  fill,
   className,
 }: {
   title: string;
@@ -51,6 +52,8 @@ export function TrendCard({
   /** When set, the card shows this instead of an empty chart. */
   empty?: { icon: React.ReactNode; title: string; description: string } | null;
   refreshing?: boolean;
+  /** Grow the panel to the card's height, for a card stretched by its row (as `ReportCard`). */
+  fill?: boolean;
   className?: string;
 }) {
   return (
@@ -65,7 +68,7 @@ export function TrendCard({
         <SurfaceCardDescription>{description}</SurfaceCardDescription>
       </SurfaceCardHeader>
       <SurfaceCardContent
-        className={cn("transition-opacity duration-200", refreshing && "opacity-60")}
+        className={cn("transition-opacity duration-200", refreshing && "opacity-60", fill && "flex-1")}
       >
         {empty ? (
           // The chart view's own height (legend row, gap, 244px chart with

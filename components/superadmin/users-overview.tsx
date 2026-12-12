@@ -92,7 +92,9 @@ export function UsersOverview({
         />
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-5">
+      {/* Stretched to one height, as on Config: the grid's default stretch,
+          and each card's panel filling what its row gives it. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
         <SignupsCard signups={signups} className="lg:col-span-3" />
         <FunnelCard funnel={funnel} onSegment={onSegment} className="lg:col-span-2" />
       </div>
@@ -111,6 +113,7 @@ function SignupsCard({ signups, className }: { signups: Overview["signups"]; cla
   return (
     <TrendCard
       className={className}
+      fill
       title="Signups"
       // The totals are the chart's text twin: the readout has every day.
       description={`Last 90 days, by current role: ${plural(customers, "customer")}, ${plural(owners, "business owner")}`}
@@ -173,7 +176,12 @@ function FunnelCard({
   ];
 
   return (
-    <ReportCard title="Business activation" description="How far each business has got since signing up" className={className}>
+    <ReportCard
+      title="Business activation"
+      description="How far each business has got since signing up"
+      className={className}
+      fill
+    >
       {funnel.tenants === 0 ? (
         <Empty>
           <EmptyHeader>

@@ -249,8 +249,14 @@ for an external index, not for loading the collection.
 searches by **prefix**: the start of an email, or a whole uid. It matches
 `lower(email) like 'abc%'`, which `users_email_prefix_idx`
 (`lower(email) text_pattern_ops`) serves; a plain index on `email` cannot
-under a non-C collation. Typed `%` and `_` are escaped. Same shape as
-transactions otherwise, and `npm run test:users-paging -- --target staging`
+under a non-C collation. Typed `%` and `_` are escaped. It also sorts, from
+the Joined and Last seen headers (`components/system/sort-head.tsx`, the
+column-sort control for any table). Each order ends on the uid; the "seen"
+orders put accounts with no visit last either way, with an `n_<uid>` cursor
+once paging reaches them; and ordering and keyset compare
+`date_trunc('milliseconds', ...)`, because Postgres keeps microseconds and a
+cursor's JS Date does not, so a raw comparison could step over a row in the
+same millisecond. Same shape as transactions otherwise, and `npm run test:users-paging -- --target staging`
 walks every page of every filter against a raw read.
 
 ### The UI pieces

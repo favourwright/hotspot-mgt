@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { handleAuthError, verifySuperAdmin } from "@/lib/auth-helpers";
-import { countUsers, queryUsers, USER_ROLE_FILTERS, USER_SEGMENTS, USERS_PAGE_SIZE } from "@/lib/platform-users";
+import { countUsers, queryUsers, USER_ROLE_FILTERS, USER_SEGMENTS, USER_SORTS, USERS_PAGE_SIZE } from "@/lib/platform-users";
 
 const paramsSchema = z.object({
   role: z.enum(USER_ROLE_FILTERS).nullable().default(null),
@@ -17,6 +17,7 @@ const paramsSchema = z.object({
   q: z.string().trim().max(254).nullable().default(null),
   /** A tenant id: accounts made at that business. */
   via: z.string().max(100).nullable().default(null),
+  sort: z.enum(USER_SORTS).nullable().default(null),
   cursor: z.string().max(200).nullable().default(null),
 });
 
@@ -30,17 +31,19 @@ export async function GET(request: NextRequest) {
       segment: url.get("segment"),
       q: url.get("q"),
       via: url.get("via"),
+      sort: url.get("sort"),
       cursor: url.get("cursor"),
     });
     if (!parsed.success) {
       return NextResponse.json({ success: false, error: parsed.error.issues[0].message }, { status: 400 });
     }
 
-    const { role, segment, q, via, cursor } = parsed.data;
+    const { role, segment, q, via, sort, cursor } = parsed.data;
     const filters = { role, segment, joinedVia: via, search: q || null };
 
     const [page, count] = await Promise.all([
-      queryUsers({ filters, cursor }),
+      // A cursor belongs to one sort; the client starts over when it changes.
+      queryUsers({ filters, sort: sort ?? "newest", cursor }),
       // First page only: turning a page does not change the count.
       cursor ? Promise.resolve(null) : countUsers(filters),
     ]);

@@ -16,6 +16,7 @@ import type {
   PlatformUserRow,
   UserRoleFilter,
   UserSegment,
+  UserSort,
   UsersOverview as Overview,
 } from "@/lib/platform-users";
 import { apiClient } from "@/lib/api-client";
@@ -23,6 +24,7 @@ import { cn, formatDay, formatTimeAgo, getAvatarUrl } from "@/lib/utils";
 import { UsersOverview } from "@/components/superadmin/users-overview";
 import { PageHeader } from "@/components/system/page-header";
 import { SearchInput } from "@/components/system/search-input";
+import { SortHead } from "@/components/system/sort-head";
 import { Button } from "@/components/system/button";
 import {
   SurfaceCard,
@@ -69,6 +71,14 @@ const SEGMENT_LABELS = {
   "owner-no-tenant": "Owner with no business",
 } satisfies Record<UserSegment, string>;
 
+/** For the card's description, which says how the list is ordered. */
+const SORT_LABELS = {
+  newest: "newest first",
+  oldest: "oldest first",
+  "last-seen": "most recently seen first",
+  "least-seen": "least recently seen first",
+} satisfies Record<UserSort, string>;
+
 const SEGMENT_GROUPS: Array<{ label: string; segments: UserSegment[] }> = [
   { label: "Activity", segments: ["active", "dormant", "never-seen", "unverified"] },
   { label: "Business activation", segments: ["no-router", "no-location", "no-sale"] },
@@ -83,6 +93,9 @@ const ROLE_BADGE: Record<PlatformUserRow["role"], { label: string; variant: "def
 
 function isRole(value: string | null): value is UserRoleFilter {
   return value !== null && value in ROLE_LABELS;
+}
+function isSort(value: string | null): value is UserSort {
+  return value !== null && value in SORT_LABELS;
 }
 function isSegment(value: string | null): value is UserSegment {
   return value !== null && value in SEGMENT_LABELS;
@@ -122,6 +135,10 @@ export function UsersClient({
     const v = searchParams.get("segment");
     return isSegment(v) ? v : null;
   });
+  const [sort, setSort] = useState<UserSort>(() => {
+    const v = searchParams.get("sort");
+    return isSort(v) ? v : "newest";
+  });
   const [via, setVia] = useState<string | null>(() => {
     const v = searchParams.get("via");
     return v && businesses.some((b) => b.id === v) ? v : null;
@@ -146,7 +163,7 @@ export function UsersClient({
 
   // Page one was rendered unfiltered on the server; refetch only when the
   // URL arrived with a filter.
-  const primed = useRef(!search && !role && !segment && !via);
+  const primed = useRef(!search && !role && !segment && !via && sort === "newest");
   // Drops a slow response that a newer filter has already replaced.
   const requestId = useRef(0);
 
@@ -156,11 +173,12 @@ export function UsersClient({
     if (role) params.set("role", role);
     if (segment) params.set("segment", segment);
     if (via) params.set("via", via);
+    if (sort !== "newest") params.set("sort", sort);
     const query = params.toString();
     // Not router.replace: that is a navigation and would re-run the server
     // component on every keystroke.
     window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
-  }, [search, role, segment, via]);
+  }, [search, role, segment, via, sort]);
 
   const load = useCallback(
     async (cursor: string | null) => {
@@ -175,6 +193,7 @@ export function UsersClient({
             role: role ?? undefined,
             segment: segment ?? undefined,
             via: via ?? undefined,
+            sort: sort === "newest" ? undefined : sort,
             q: query || undefined,
             cursor: cursor ?? undefined,
           },
@@ -189,7 +208,7 @@ export function UsersClient({
         if (id === requestId.current) setLoading(false);
       }
     },
-    [role, segment, via, query],
+    [role, segment, via, sort, query],
   );
 
   // Any filter change starts over: a cursor belongs to one ordered query.
@@ -285,9 +304,7 @@ export function UsersClient({
             <SurfaceCardDescription>
               {count === null
                 ? "Counting..."
-                : filtered
-                  ? `${count.toLocaleString()} matching`
-                  : `${count.toLocaleString()} accounts, newest first`}
+                : `${count.toLocaleString()} ${filtered ? "matching" : "accounts"}, ${SORT_LABELS[sort]}`}
             </SurfaceCardDescription>
           </SurfaceCardHeader>
 
@@ -335,7 +352,7 @@ export function UsersClient({
                 </Empty>
               )
             ) : (
-              <UsersTable rows={rows} />
+              <UsersTable rows={rows} sort={sort} onSort={setSort} />
             )}
           </SurfaceCardContent>
 
@@ -409,7 +426,12 @@ function FilterMenu({
   );
 }
 
-function UsersTable({ rows }: { rows: Row[] }) {
+/**
+ * Joined and Last seen sort from their headers. A first press orders a
+ * column newest or most recent first, the useful way round; a second
+ * reverses it.
+ */
+function UsersTable({ rows, sort, onSort }: { rows: Row[]; sort: UserSort; onSort: (sort: UserSort) => void }) {
   return (
     <Table>
       <TableHeader>
@@ -417,8 +439,16 @@ function UsersTable({ rows }: { rows: Row[] }) {
           <TableHead>Account</TableHead>
           <TableHead>Role</TableHead>
           <TableHead>Email</TableHead>
-          <TableHead>Joined</TableHead>
-          <TableHead>Last seen</TableHead>
+          <SortHead
+            label="Joined"
+            direction={sort === "newest" ? "desc" : sort === "oldest" ? "asc" : null}
+            onSort={() => onSort(sort === "newest" ? "oldest" : "newest")}
+          />
+          <SortHead
+            label="Last seen"
+            direction={sort === "last-seen" ? "desc" : sort === "least-seen" ? "asc" : null}
+            onSort={() => onSort(sort === "last-seen" ? "least-seen" : "last-seen")}
+          />
         </TableRow>
       </TableHeader>
       <TableBody>
