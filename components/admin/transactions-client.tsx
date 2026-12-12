@@ -53,6 +53,10 @@ import {
   Wallet,
 } from "lucide-react"
 import { Refreshing } from "@/components/system/refreshing"
+import { SortHead } from "@/components/system/sort-head"
+import { PlanFilter } from "@/components/admin/plan-filter"
+import { useTableSort, type TableSort } from "@/hooks/use-table-sort"
+import { DEFAULT_TRANSACTION_SORT, TRANSACTION_SORTS } from "@/lib/list-sorts"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiClient } from "@/lib/api-client"
 import {
@@ -123,6 +127,8 @@ export function TransactionsClient({
   const [locationFilter, setLocationFilter] = useState(() =>
     locationFromParam(locations, searchParams.get("location"))
   )
+  // A plan id; plans belong to one location, so a location change clears it.
+  const [planFilter, setPlanFilter] = useState<string | null>(() => searchParams.get("plan")?.slice(0, 100) || null)
 
   const [payments, setPayments] = useState(initialPayments)
   const [totals, setTotals] = useState<Totals | null>(initialTotals)
@@ -136,13 +142,17 @@ export function TransactionsClient({
   const [totalsLoading, setTotalsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLookup, setIsLookup] = useState(false)
+  // Date and Amount sort from their headers, on the server, since the list
+  // is paged (lib/transactions.ts).
+  const sort = useTableSort(TRANSACTION_SORTS, DEFAULT_TRANSACTION_SORT)
+  const sortState = sort.state ?? DEFAULT_TRANSACTION_SORT
 
   // The server already rendered page one unfiltered. Without this, the
   // first effect run would immediately refetch exactly that. Unless the URL
   // arrived with a filter - a dashboard card links here for "this month" -
   // in which case the unfiltered page is the wrong one and must be replaced.
   const primed = useRef(
-    !lookupTerm && statusFilter === "all" && !paidFrom && !paidTo && !locationFilter
+    !lookupTerm && statusFilter === "all" && !paidFrom && !paidTo && !locationFilter && !planFilter && !sort.param
   )
 
   // Native history.replaceState rather than router.replace: the latter is a
@@ -154,8 +164,10 @@ export function TransactionsClient({
     if (lookupTerm) params.set("q", lookupTerm)
     if (statusFilter !== "all") params.set("status", statusFilter)
     if (locationFilter) params.set("location", locationFilter)
+    if (planFilter) params.set("plan", planFilter)
     if (paidFrom) params.set("from", paidFrom)
     if (paidTo) params.set("to", paidTo)
+    if (sort.param) params.set("sort", sort.param)
 
     const query = params.toString()
     window.history.replaceState(
@@ -163,7 +175,7 @@ export function TransactionsClient({
       "",
       query ? `${window.location.pathname}?${query}` : window.location.pathname
     )
-  }, [lookupTerm, statusFilter, locationFilter, paidFrom, paidTo])
+  }, [lookupTerm, statusFilter, locationFilter, planFilter, paidFrom, paidTo, sort.param])
 
   const load = useCallback(
     async (cursor: string | null, lookup: string) => {
@@ -175,10 +187,12 @@ export function TransactionsClient({
           params: {
             status: statusFilter === "all" ? undefined : statusFilter,
             location: locationFilter || undefined,
+            plan: planFilter || undefined,
             from: paidFrom || undefined,
             to: paidTo || undefined,
             cursor: cursor || undefined,
             lookup: lookup || undefined,
+            sort: sort.param || undefined,
           },
         })
         const data = response.data
@@ -195,7 +209,7 @@ export function TransactionsClient({
         setTotalsLoading(false)
       }
     },
-    [statusFilter, locationFilter, paidFrom, paidTo]
+    [statusFilter, locationFilter, planFilter, paidFrom, paidTo, sort.param]
   )
 
   // Any filter change starts the list over: a cursor is a position in one
@@ -209,7 +223,7 @@ export function TransactionsClient({
     setCursors([null])
     setPageIndex(0)
     load(null, lookupTerm)
-  }, [statusFilter, locationFilter, paidFrom, paidTo, lookupTerm, load])
+  }, [statusFilter, locationFilter, planFilter, paidFrom, paidTo, lookupTerm, load])
 
   const goNext = () => {
     if (!nextCursor) return
@@ -228,6 +242,7 @@ export function TransactionsClient({
   const hasFilters =
     statusFilter !== "all" ||
     Boolean(locationFilter) ||
+    Boolean(planFilter) ||
     Boolean(paidFrom) ||
     Boolean(paidTo)
 
@@ -273,7 +288,17 @@ export function TransactionsClient({
             <LocationFilter
               locations={locations}
               value={locationFilter}
-              onChange={setLocationFilter}
+              onChange={(next) => {
+                setLocationFilter(next)
+                setPlanFilter(null)
+              }}
+            />
+
+            <PlanFilter
+              value={planFilter}
+              locationId={locationFilter}
+              locationNames={locationNames}
+              onChange={setPlanFilter}
             />
 
             <DropdownMenu>
@@ -373,7 +398,7 @@ export function TransactionsClient({
           <SurfaceCardDescription>
             {isLookup
               ? "Matched on an exact reference or email address."
-              : "Newest first."}
+              : SORT_LABEL[`${sortState.column}-${sortState.direction}`]}
           </SurfaceCardDescription>
         </SurfaceCardHeader>
         {/* `inset={false}`: a table runs to the card's edges -- the sunken
@@ -403,7 +428,11 @@ export function TransactionsClient({
             )
           ) : (
             <Refreshing busy={loading}>
-              <TransactionsTable payments={payments} locationNames={locationNames} />
+              <TransactionsTable
+                payments={payments}
+                locationNames={locationNames}
+                sort={isLookup ? null : sort}
+              />
             </Refreshing>
           )}
         </SurfaceCardContent>
@@ -449,25 +478,43 @@ export function TransactionsClient({
   )
 }
 
+const SORT_LABEL: Record<string, string> = {
+  "date-desc": "Newest first.",
+  "date-asc": "Oldest first.",
+  "amount-desc": "Largest first.",
+  "amount-asc": "Smallest first.",
+}
+
 function TransactionsTable({
   payments,
   locationNames,
+  sort,
 }: {
   payments: Payment[]
   /** Null hides the Location column. */
   locationNames: Map<string, string> | null
+  /** Null for lookup results, which are a handful of exact matches, not a sortable list. */
+  sort: TableSort<keyof typeof TRANSACTION_SORTS> | null
 }) {
   return (
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>Date</TableHead>
+          {sort ? (
+            <SortHead label="Date" direction={sort.direction("date")} onSort={() => sort.press("date")} />
+          ) : (
+            <TableHead>Date</TableHead>
+          )}
           <TableHead>Customer</TableHead>
           {locationNames && <TableHead>Location</TableHead>}
           <TableHead>Plan</TableHead>
           <TableHead>Reference</TableHead>
           <TableHead>Status</TableHead>
-          <TableHead>Amount</TableHead>
+          {sort ? (
+            <SortHead label="Amount" direction={sort.direction("amount")} onSort={() => sort.press("amount")} />
+          ) : (
+            <TableHead>Amount</TableHead>
+          )}
           <TableHead>Your share</TableHead>
           <TableHead>Platform share</TableHead>
         </TableRow>

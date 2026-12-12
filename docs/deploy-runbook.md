@@ -445,6 +445,14 @@ card counts that month live (two queries per view, correct either way). To fill 
 `npm run stats:backfill -- --target production --from=2026-01-01` (a dry run, the
 twelve months Reports offers, to 2026-12), read it, then again with `--apply`. Safe to repeat.
 
+**Payments amount sort and plan filter (`0024_payments_amount_sort`,
+`0025_payments_plan_filter`)**: one index each on `payments`, (tenant, amount, date) for
+the Amount sort and (tenant, plan, date) for the plan filter on Transactions. Nothing
+reads them by name, so they can go before or after the deploy; without them both are
+only slower. Built with a
+plain `CREATE INDEX`, which blocks writes to `payments` while each builds: seconds at
+today's size, but apply it outside a busy evening.
+
 **Signup origin (`0023_users_signup_origin`)**: three nullable columns on `users` and an
 index, with foreign keys to `tenants` and `locations`. Ships with the same build as 0022;
 apply both, then deploy (signup writes the new columns).

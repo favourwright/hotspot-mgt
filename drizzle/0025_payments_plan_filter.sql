@@ -1,0 +1,1 @@
+CREATE INDEX "payments_tenant_id_plan_id_created_at_index" ON "app"."payments" USING btree ("tenant_id","plan_id","created_at");

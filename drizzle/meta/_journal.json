@@ -169,6 +169,20 @@
       "when": 1797070012483,
       "tag": "0023_users_signup_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797074585674,
+      "tag": "0024_payments_amount_sort",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797074982107,
+      "tag": "0025_payments_plan_filter",
+      "breakpoints": true
     }
   ]
 }

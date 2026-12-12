@@ -19,7 +19,9 @@
 import { and, count, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { payments } from "@/lib/db-schema";
-import { byteOrder, keysetBefore, parseRow } from "@/lib/db-rows";
+import { byteOrder, parseRow } from "@/lib/db-rows";
+import { encodePageCursor, pageAfter, pageOrderBy, type PageOrder } from "@/lib/sorted-page";
+import { DEFAULT_TRANSACTION_SORT, type TransactionSort } from "@/lib/list-sorts";
 import { PaymentSchema } from "@/types/schemas";
 import { startOfTodayInDisplayZone } from "@/lib/utils";
 import { Payment } from "@/types/schemas";
@@ -36,38 +38,30 @@ export interface TransactionFilters {
    * an owner looking at one site wants that site's today.
    */
   locationId: string | null;
+  /**
+   * One plan's sales, by id, so a renamed plan keeps its history and a
+   * deleted one stays reachable. A scope like the location: "today"
+   * follows it too.
+   */
+  planId?: string | null;
   /** Inclusive, in the viewer's day terms - the caller resolves the zone. */
   from: Date | null;
   to: Date | null;
 }
 
 /**
- * A page boundary, as `<millis>_<documentId>`.
+ * How a sort (lib/list-sorts.ts) orders the query. A page boundary is `<millis>_<documentId>` (lib/sorted-page.ts, which puts the
+ * amount in front of it when sorting by amount).
  *
  * The document id is half the cursor on purpose. Ordering by `createdAt`
  * alone has ties - two vouchers bought in the same second are not rare on a
  * busy portal - and a cursor that cannot tell them apart either repeats a
  * row on the next page or skips one.
  */
-function encodeCursor(payment: Payment): string {
-  return `${payment.createdAt.getTime()}_${payment.id}`;
-}
-
-function decodeCursor(
-  cursor: string
-): { createdAt: Date; id: string } | null {
-  // The FIRST underscore, not the last. Payment ids are themselves
-  // `hs_<millis>_<random>`, so splitting from the right put part of the id
-  // into the timestamp, made it NaN, and silently dropped the cursor - the
-  // next page was the first page, for ever.
-  const separator = cursor.indexOf("_");
-  if (separator <= 0) return null;
-
-  const millis = Number(cursor.slice(0, separator));
-  const id = cursor.slice(separator + 1);
-  if (!Number.isFinite(millis) || !id) return null;
-
-  return { createdAt: new Date(millis), id };
+function orderFor(sort: TransactionSort): PageOrder<Payment> {
+  return sort.column === "amount"
+    ? { by: "value", direction: sort.direction, value: sql`${payments.amount}`, read: (p) => p.amount }
+    : { by: "date", direction: sort.direction };
 }
 
 function applyFilters(tenantId: string, filters: TransactionFilters, extra?: SQL): SQL | undefined {
@@ -75,6 +69,7 @@ function applyFilters(tenantId: string, filters: TransactionFilters, extra?: SQL
     eq(payments.tenantId, tenantId),
     filters.status ? eq(payments.status, filters.status) : undefined,
     filters.locationId ? eq(payments.locationId, filters.locationId) : undefined,
+    filters.planId ? eq(payments.planId, filters.planId) : undefined,
     filters.from ? gte(payments.createdAt, filters.from) : undefined,
     filters.to ? lte(payments.createdAt, filters.to) : undefined,
     extra
@@ -94,23 +89,21 @@ export async function queryTransactions(params: {
   filters: TransactionFilters;
   cursor?: string | null;
   pageSize?: number;
+  /** Newest first when omitted, which is what the public API always gets. */
+  sort?: TransactionSort;
 }): Promise<TransactionPage> {
   const pageSize = params.pageSize ?? TRANSACTIONS_PAGE_SIZE;
+  const order = orderFor(params.sort ?? DEFAULT_TRANSACTION_SORT);
 
-  const decoded = params.cursor ? decodeCursor(params.cursor) : null;
   // The id is the tiebreaker the cursor depends on: two payments in the
   // same millisecond would otherwise repeat a row or skip one.
   const rows = await db()
     .select()
     .from(payments)
     .where(
-      applyFilters(
-        params.tenantId,
-        params.filters,
-        decoded ? keysetBefore(payments.createdAt, payments.id, decoded.createdAt, decoded.id) : undefined
-      )
+      applyFilters(params.tenantId, params.filters, pageAfter(payments, order, params.cursor))
     )
-    .orderBy(desc(payments.createdAt), desc(byteOrder(payments.id)))
+    .orderBy(...pageOrderBy(payments, order))
     // One more than asked for, so "is there a next page" is answered
     // without a second query or a count.
     .limit(pageSize + 1);
@@ -121,7 +114,7 @@ export async function queryTransactions(params: {
     payments: page,
     nextCursor:
       hasMore && page.length > 0
-        ? encodeCursor(page[page.length - 1])
+        ? encodePageCursor(order, page[page.length - 1])
         : null,
   };
 }
@@ -191,6 +184,7 @@ export async function getTransactionTotals(params: {
         and(
           eq(payments.tenantId, params.tenantId),
           params.filters.locationId ? eq(payments.locationId, params.filters.locationId) : undefined,
+          params.filters.planId ? eq(payments.planId, params.filters.planId) : undefined,
           eq(payments.status, "success"),
           gte(payments.createdAt, todayStart)
         )
@@ -243,4 +237,49 @@ export async function lookupTransactions(params: {
       return true;
     })
     .map(toPayment);
+}
+
+/** A plan as the plan filter lists it. */
+export interface SoldPlan {
+  id: string;
+  /** The name on its latest sale: the current one, or the last it had if deleted. */
+  name: string;
+  locationId: string;
+  sales: number;
+}
+
+export const SOLD_PLAN_RESULTS = 20;
+
+/**
+ * The plans the Transactions plan filter offers: every plan with a sale,
+ * read from the payments rather than the plans table, because a deleted
+ * plan's sales are still history. Most sales first; with a term, names
+ * containing it. With `id`, that plan alone, to name a `?plan=` link.
+ *
+ * Grouped by plan over the tenant's payments (the tenant, plan, date
+ * index), so it runs when the filter opens, never on a page load.
+ */
+export async function searchSoldPlans(
+  tenantId: string,
+  options: { term?: string | null; locationId?: string | null; id?: string | null } = {}
+): Promise<SoldPlan[]> {
+  const latestName = sql<string>`(array_agg(${payments.planName} order by ${payments.createdAt} desc))[1]`;
+  const latestLocation = sql<string>`(array_agg(${payments.locationId} order by ${payments.createdAt} desc))[1]`;
+  const q = options.term?.trim().toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  const rows = await db()
+    .select({ id: payments.planId, name: latestName, locationId: latestLocation, sales: count() })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.tenantId, tenantId),
+        options.id ? eq(payments.planId, options.id) : undefined,
+        options.locationId ? eq(payments.locationId, options.locationId) : undefined
+      )
+    )
+    .groupBy(payments.planId)
+    .having(like ? sql`lower(${latestName}) like ${like}` : undefined)
+    .orderBy(desc(count()), latestName)
+    .limit(SOLD_PLAN_RESULTS);
+  return rows.map((r) => ({ ...r, name: r.name ?? "" }));
 }

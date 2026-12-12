@@ -30,6 +30,8 @@ import {
   lookupVouchers,
   queryVouchers,
 } from "@/lib/vouchers-list";
+import { DEFAULT_FAILED_VOUCHER_SORT, FAILED_VOUCHER_SORTS } from "@/lib/list-sorts";
+import { parseSort } from "@/lib/table-sort";
 
 const paramsSchema = z.object({
   status: z
@@ -125,7 +127,16 @@ export async function GET(request: NextRequest) {
     };
 
     const [page, totals] = await Promise.all([
-      queryVouchers({ tenantId, filters, cursor, pageSize }),
+      queryVouchers({
+        tenantId,
+        filters,
+        cursor,
+        pageSize,
+        // Only the failed queue sorts from its headers.
+        sort: isFailedView
+          ? (parseSort(url.get("sort"), FAILED_VOUCHER_SORTS, DEFAULT_FAILED_VOUCHER_SORT) ?? undefined)
+          : undefined,
+      }),
       // Only on the first page, or when the caller says the set itself
       // changed. Turning a page does not change the totals, and recounting
       // per click is reads nobody asked for.

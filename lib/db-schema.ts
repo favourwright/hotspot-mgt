@@ -404,6 +404,10 @@ export const payments = app.table(
     index().on(t.tenantId, t.status, t.createdAt),
     // The location filter on Transactions and /v1/payments (lib/transactions.ts).
     index().on(t.tenantId, t.locationId, t.createdAt),
+    // The Amount sort on Transactions (lib/sorted-page.ts).
+    index().on(t.tenantId, t.amount, t.createdAt),
+    // The plan filter on Transactions, and its list of sold plans.
+    index().on(t.tenantId, t.planId, t.createdAt),
     index().on(t.tenantId, t.voucherId),
     index().on(t.userId, t.createdAt),
     index().on(t.userEmail, t.createdAt),

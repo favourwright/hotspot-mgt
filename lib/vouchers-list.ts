@@ -19,10 +19,12 @@
  * it: it is where a tenant goes when a customer has paid and got nothing.
  */
 
-import { and, count, desc, eq, gte, lte, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { vouchers } from "@/lib/db-schema";
-import { byteOrder, keysetBefore, parseRow } from "@/lib/db-rows";
+import { byteOrder, parseRow } from "@/lib/db-rows";
+import { encodePageCursor, epochMillis, pageAfter, pageOrderBy, type PageOrder } from "@/lib/sorted-page";
+import { DEFAULT_FAILED_VOUCHER_SORT, type FailedVoucherSort } from "@/lib/list-sorts";
 import { VoucherSchema } from "@/types/schemas";
 import { startOfTodayInDisplayZone } from "@/lib/utils";
 import { Voucher } from "@/types/schemas";
@@ -56,28 +58,31 @@ export const NO_VOUCHER_FILTERS: VoucherFilters = {
 };
 
 /**
- * A page boundary, as `<millis>_<documentId>`.
+ * A page boundary, as `<millis>_<documentId>` (lib/sorted-page.ts builds
+ * it, with the value in front when sorting by retries or last retry).
  *
  * Same two traps as the transactions cursor, and the second one is not
  * theoretical here either: voucher ids are Firestore auto-ids, which contain
  * no underscore today, but splitting on the **first** one is what makes this
  * hold regardless of what ids look like later. See docs/architecture.md.
+ *
+ * The sorts are offered by the failed queue's headers (lib/list-sorts.ts);
+ * the history is always newest first.
  */
-function encodeCursor(voucher: Voucher): string {
-  return `${voucher.createdAt.getTime()}_${voucher.id}`;
-}
-
-function decodeCursor(
-  cursor: string
-): { createdAt: Date; id: string } | null {
-  const separator = cursor.indexOf("_");
-  if (separator <= 0) return null;
-
-  const millis = Number(cursor.slice(0, separator));
-  const id = cursor.slice(separator + 1);
-  if (!Number.isFinite(millis) || !id) return null;
-
-  return { createdAt: new Date(millis), id };
+function orderFor(sort: FailedVoucherSort): PageOrder<Voucher> {
+  switch (sort.column) {
+    case "retries":
+      return { by: "value", direction: sort.direction, value: sql`${vouchers.retryCount}`, read: (v) => v.retryCount };
+    case "last-retry":
+      return {
+        by: "value",
+        direction: sort.direction,
+        value: epochMillis(vouchers.lastRetryAt),
+        read: (v) => v.lastRetryAt?.getTime() ?? null,
+      };
+    default:
+      return { by: "date", direction: sort.direction };
+  }
 }
 
 function applyFilters(tenantId: string, filters: VoucherFilters, extra?: SQL): SQL | undefined {
@@ -109,10 +114,12 @@ export async function queryVouchers(params: {
   filters: VoucherFilters;
   cursor?: string | null;
   pageSize?: number;
+  /** Newest first when omitted. */
+  sort?: FailedVoucherSort;
 }): Promise<VoucherPage> {
   const pageSize = params.pageSize ?? VOUCHERS_PAGE_SIZE;
+  const order = orderFor(params.sort ?? DEFAULT_FAILED_VOUCHER_SORT);
 
-  const decoded = params.cursor ? decodeCursor(params.cursor) : null;
   // The id is the tiebreaker the cursor depends on. Two vouchers bought in
   // the same second is ordinary on a busy portal, and without it a cursor
   // that cannot break the tie repeats a row or skips one.
@@ -120,13 +127,9 @@ export async function queryVouchers(params: {
     .select()
     .from(vouchers)
     .where(
-      applyFilters(
-        params.tenantId,
-        params.filters,
-        decoded ? keysetBefore(vouchers.createdAt, vouchers.id, decoded.createdAt, decoded.id) : undefined
-      )
+      applyFilters(params.tenantId, params.filters, pageAfter(vouchers, order, params.cursor))
     )
-    .orderBy(desc(vouchers.createdAt), desc(byteOrder(vouchers.id)))
+    .orderBy(...pageOrderBy(vouchers, order))
     .limit(pageSize + 1);
   const page = rows.slice(0, pageSize).map(toVoucher);
   const hasMore = rows.length > pageSize;
@@ -135,7 +138,7 @@ export async function queryVouchers(params: {
     vouchers: page,
     nextCursor:
       hasMore && page.length > 0
-        ? encodeCursor(page[page.length - 1])
+        ? encodePageCursor(order, page[page.length - 1])
         : null,
   };
 }

@@ -40,6 +40,9 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Refreshing } from "@/components/system/refreshing";
+import { SortHead } from "@/components/system/sort-head";
+import { useTableSort } from "@/hooks/use-table-sort";
+import { DEFAULT_FAILED_VOUCHER_SORT, FAILED_VOUCHER_SORTS } from "@/lib/list-sorts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/system/page-header";
 import { apiClient } from "@/lib/api-client";
@@ -59,6 +62,15 @@ interface FailedVouchersClientProps {
   locations: LocationOption[];
 }
 
+const SORT_LABEL: Record<string, string> = {
+  "date-desc": "Newest first.",
+  "date-asc": "Oldest first.",
+  "retries-desc": "Most retried first.",
+  "retries-asc": "Least retried first.",
+  "last-retry-desc": "Latest retry first.",
+  "last-retry-asc": "Earliest retry first.",
+};
+
 export function FailedVouchersClient({
   initialVouchers,
   initialCursor,
@@ -77,6 +89,10 @@ export function FailedVouchersClient({
     locationFromParam(locations, searchParams.get("location"))
   );
   const locationName = locations.find((l) => l.id === locationFilter)?.name ?? null;
+  // Date, Retries and Last retry sort from their headers, on the server,
+  // since the queue is paged (lib/vouchers-list.ts).
+  const sort = useTableSort(FAILED_VOUCHER_SORTS, DEFAULT_FAILED_VOUCHER_SORT);
+  const sortState = sort.state ?? DEFAULT_FAILED_VOUCHER_SORT;
 
   const [vouchers, setVouchers] = useState(initialVouchers);
   const [total, setTotal] = useState(initialTotal);
@@ -105,6 +121,7 @@ export function FailedVouchersClient({
             view: "failed",
             location: locationFilter || undefined,
             cursor: cursor || undefined,
+            sort: sort.param || undefined,
             // Page one always carries the count; deeper pages only ask for
             // it when a retry has actually changed the queue.
             recount: recount && cursor ? "1" : undefined,
@@ -125,16 +142,18 @@ export function FailedVouchersClient({
         setLoading(false);
       }
     },
-    [locationFilter]
+    [locationFilter, sort.param]
   );
 
   // The server rendered page one of the whole queue. A location in the URL
   // means that page is the wrong one; otherwise the first run is skipped.
-  const primed = useRef(!locationFilter);
+  const primed = useRef(!locationFilter && !sort.param);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (locationFilter) params.set("location", locationFilter);
     else params.delete("location");
+    if (sort.param) params.set("sort", sort.param);
+    else params.delete("sort");
     const query = params.toString();
     window.history.replaceState(
       null,
@@ -150,7 +169,7 @@ export function FailedVouchersClient({
     setPageIndex(0);
     setMessage(null);
     load(null);
-  }, [locationFilter, load]);
+  }, [locationFilter, sort.param, load]);
 
   /**
    * After a retry the queue has changed underneath us: the voucher that
@@ -306,7 +325,7 @@ export function FailedVouchersClient({
           <SurfaceCardHeader>
             <SurfaceCardTitle>Failed queue</SurfaceCardTitle>
             <SurfaceCardDescription>
-              Vouchers that failed MikroTik generation. Newest first.
+              Vouchers that failed MikroTik generation. {SORT_LABEL[`${sortState.column}-${sortState.direction}`]}
             </SurfaceCardDescription>
           </SurfaceCardHeader>
           <SurfaceCardContent inset={false}>
@@ -317,13 +336,21 @@ export function FailedVouchersClient({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Date</TableHead>
+                      <SortHead label="Date" direction={sort.direction("date")} onSort={() => sort.press("date")} />
                       <TableHead>Customer</TableHead>
                       {!locationFilter && locations.length > 1 && <TableHead>Location</TableHead>}
                       <TableHead>Plan</TableHead>
                       <TableHead>Failure reason</TableHead>
-                      <TableHead>Retries</TableHead>
-                      <TableHead>Last retry</TableHead>
+                      <SortHead
+                        label="Retries"
+                        direction={sort.direction("retries")}
+                        onSort={() => sort.press("retries")}
+                      />
+                      <SortHead
+                        label="Last retry"
+                        direction={sort.direction("last-retry")}
+                        onSort={() => sort.press("last-retry")}
+                      />
                       {!isSuperAdmin && <TableHead>Actions</TableHead>}
                     </TableRow>
                   </TableHeader>

@@ -259,17 +259,49 @@ cursor's JS Date does not, so a raw comparison could step over a row in the
 same millisecond. Its "joined via" filter is a search, not a list: any
 filter whose options grow without bound should be one. Use `SearchFilter`
 (`components/system/search-filter.tsx`), a pill that opens a search the
-server answers, so no page loads every option. Its two users: "joined via"
-over `/api/superadmin/businesses`, and the Generate codes batch filter over
-`/api/admin/voucher-batches/options`, which reaches every batch where the old
-dropdown offered only the thirty the page had loaded (a picked older batch
-fetches its codes by id). Same shape as transactions otherwise, and `npm run test:users-paging -- --target staging`
+server answers, so no page loads every option. Its users:
+
+- "joined via" over `/api/superadmin/businesses`;
+- the Generate codes batch filter over `/api/admin/voucher-batches/options`,
+  which reaches every batch where the old dropdown offered only the thirty
+  the page had loaded (a picked older batch fetches its codes by id);
+- the Transactions plan filter over `/api/admin/transactions/plans`. Its
+  options are the plans with sales, grouped from `payments` rather than read
+  from `plans`, because a deleted plan's sales are still history; each takes
+  the name of its latest sale. It filters by plan id, so a renamed plan keeps
+  its history, and "today" follows it, as it follows the location. Same shape as transactions otherwise, and `npm run test:users-paging -- --target staging`
 walks every page of every filter against a raw read.
 
 A filter, sort or page turn on any of these lists keeps the current rows on
 screen, dimmed by `Refreshing` (`components/system/refreshing.tsx`), until
 the new ones arrive, as the overview's cards do on a refresh. Skeleton rows
 are only for the first load, when there is nothing to hold.
+
+### Sorting from column headers
+
+A sortable column's header is a `SortHead`; what a press does is shared, so
+every table behaves the same. `lib/table-sort.ts` holds the rules: a column
+starts in its natural direction (latest, largest, soonest) and a second press
+reverses it, the sort sits in `?sort=` and is left out at the default, and
+blank values come last either way. `hooks/use-table-sort.ts` gives a page
+that state; the page writes `param` into the URL in its existing effect.
+
+- **A list the page holds whole** (hotspot users, active sessions) sorts in
+  the browser with `sortRows`.
+- **A paged list** (Transactions: Date, Amount; the failed queue: Date,
+  Retries, Last retry) sorts on the server. Declare the columns in
+  `lib/list-sorts.ts` (no server imports, so the page and the route read the
+  same object), map each to a `PageOrder` in the list's lib, and build the
+  query with `pageOrderBy` and `pageAfter` from `lib/sorted-page.ts`. By a
+  value it orders by the value, then newest first, with the value in front
+  of the usual cursor; a cursor from another order reads as page one. A
+  column with no index behind it is fine for a tenant-scoped list, but add
+  one for anything that grows with sales (payments has `0024`).
+- Lookup results are exact matches, not a list, and show plain headers.
+
+`npm run test:sorted-paging -- --target staging` checks the rules and walks
+every sort of every paged list against a raw read. Add a new sort there.
+The superadmin users list predates all this and keeps its own named sorts.
 
 ### The UI pieces
 

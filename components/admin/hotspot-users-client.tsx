@@ -81,6 +81,10 @@ import {
 import { LiveToggle, useLivePreference } from "@/components/admin/live-toggle"
 import type { MergedHotspotUser, UserStatus } from "@/lib/hotspot-users"
 import type { ActiveSession } from "@/lib/mikrotik"
+import { parseMikrotikDuration } from "@/lib/mikrotik-duration"
+import { sortRows, type SortColumns, type SortValue } from "@/lib/table-sort"
+import { useTableSort, type TableSort } from "@/hooks/use-table-sort"
+import { SortHead } from "@/components/system/sort-head"
 import { LocationPicker } from "@/components/admin/location-picker"
 
 interface HotspotUsersClientProps {
@@ -103,6 +107,41 @@ const STATUS_LABEL: Record<UserStatus, string> = {
   expired: "Expired",
   disabled: "Disabled",
   "missing-on-router": "Not on router",
+}
+
+/**
+ * Header sorts (lib/table-sort.ts). Expires starts soonest-first, the
+ * question this page exists for; the session figures start with the most.
+ * Status sorts in the order the labels read worst-last, so one press puts
+ * the healthy users on top and a second puts the ones to look at there.
+ */
+const USER_SORTS = { username: "asc", status: "asc", plan: "asc", expires: "asc" } as const satisfies SortColumns<
+  "username" | "status" | "plan" | "expires"
+>
+type UserSortColumn = keyof typeof USER_SORTS
+const STATUS_RANK: Record<UserStatus, number> = { active: 0, disabled: 1, expired: 2, "missing-on-router": 3 }
+const USER_SORT_VALUES: Record<UserSortColumn, (u: MergedHotspotUser) => SortValue> = {
+  username: (u) => u.username,
+  status: (u) => STATUS_RANK[u.status],
+  plan: (u) => u.planName,
+  expires: (u) => (u.expiresAt ? new Date(u.expiresAt).getTime() : null),
+}
+
+const SESSION_SORTS = { user: "asc", uptime: "desc", downloaded: "desc", uploaded: "desc" } as const satisfies SortColumns<
+  "user" | "uptime" | "downloaded" | "uploaded"
+>
+type SessionSortColumn = keyof typeof SESSION_SORTS
+const counterValue = (value: string | undefined) => {
+  const n = Number(value)
+  return value && Number.isFinite(n) ? n : null
+}
+const SESSION_SORT_VALUES: Record<SessionSortColumn, (s: ActiveSession) => SortValue> = {
+  user: (s) => s.user,
+  uptime: (s) => parseMikrotikDuration(s.uptime),
+  // The router counts from its own side: what it sent out is what the
+  // user downloaded, as the columns already show.
+  downloaded: (s) => counterValue(s["bytes-out"]),
+  uploaded: (s) => counterValue(s["bytes-in"]),
 }
 
 const STATUS_VARIANT: Record<
@@ -241,6 +280,11 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
   const [live, setLive] = useLivePreference(true)
   const tabVisible = useTabVisible()
 
+  // Each tab its own sort, both read from `?sort=`: a value meant for the
+  // other tab is not one of this tab's columns, so it falls back.
+  const userSort = useTableSort<UserSortColumn>(USER_SORTS, null)
+  const sessionSort = useTableSort<SessionSortColumn>(SESSION_SORTS, null)
+
   const users = useHotspotUsers(locationId)
   const sessions = useActiveSessions(locationId, live && tab === "active")
   const disconnect = useDisconnectSession(locationId)
@@ -257,6 +301,8 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
     if (statusFilter !== "all") params.set("status", statusFilter)
     if (expiresFrom) params.set("from", expiresFrom)
     if (expiresTo) params.set("to", expiresTo)
+    const sortParam = tab === "users" ? userSort.param : sessionSort.param
+    if (sortParam) params.set("sort", sortParam)
 
     const query = params.toString()
     window.history.replaceState(
@@ -264,7 +310,7 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
       "",
       query ? `${window.location.pathname}?${query}` : window.location.pathname
     )
-  }, [tab, locationId, searchTerm, statusFilter, expiresFrom, expiresTo])
+  }, [tab, locationId, searchTerm, statusFilter, expiresFrom, expiresTo, userSort.param, sessionSort.param])
 
   const data = users.data
   const sessionData = sessions.data
@@ -306,8 +352,13 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
       })
     }
 
-    return filtered
-  }, [data?.users, searchTerm, statusFilter, expiresFrom, expiresTo])
+    return sortRows(filtered, userSort.state, USER_SORT_VALUES)
+  }, [data?.users, searchTerm, statusFilter, expiresFrom, expiresTo, userSort.state])
+
+  const sortedSessions = useMemo(
+    () => sortRows(sessionData?.sessions ?? [], sessionSort.state, SESSION_SORT_VALUES),
+    [sessionData?.sessions, sessionSort.state]
+  )
 
   const hasDateRange = Boolean(expiresFrom || expiresTo)
   const isFiltered =
@@ -664,6 +715,7 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
                       )}
                       <UsersTable
                         users={filteredUsers}
+                        sort={userSort}
                         isFiltered={isFiltered}
                         onInspect={setDetailUsername}
                       />
@@ -770,7 +822,8 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
                   </Empty>
                 ) : (
                   <SessionsTable
-                    sessions={sessionData.sessions}
+                    sessions={sortedSessions}
+                    sort={sessionSort}
                     disconnectMode={disconnectMode}
                     onDisconnect={setSessionToDisconnect}
                   />
@@ -835,10 +888,12 @@ export function HotspotUsersClient({ locations, initialLocationId }: HotspotUser
 
 function UsersTable({
   users,
+  sort,
   isFiltered,
   onInspect,
 }: {
   users: MergedHotspotUser[]
+  sort: TableSort<UserSortColumn>
   isFiltered: boolean
   onInspect: (username: string) => void
 }) {
@@ -857,12 +912,12 @@ function UsersTable({
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>Username</TableHead>
+          <SortHead label="Username" direction={sort.direction("username")} onSort={() => sort.press("username")} />
           <TableHead>Source</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Plan</TableHead>
+          <SortHead label="Status" direction={sort.direction("status")} onSort={() => sort.press("status")} />
+          <SortHead label="Plan" direction={sort.direction("plan")} onSort={() => sort.press("plan")} />
           <TableHead>Profile</TableHead>
-          <TableHead>Expires</TableHead>
+          <SortHead label="Expires" direction={sort.direction("expires")} onSort={() => sort.press("expires")} />
           <TableHead>Customer</TableHead>
           <TableHead className="w-12">
             <span className="sr-only">View details</span>
@@ -940,10 +995,12 @@ const DISCONNECT_COLUMN =
 
 function SessionsTable({
   sessions,
+  sort,
   disconnectMode,
   onDisconnect,
 }: {
   sessions: ActiveSession[]
+  sort: TableSort<SessionSortColumn>
   disconnectMode: boolean
   onDisconnect: (session: ActiveSession) => void
 }) {
@@ -956,12 +1013,12 @@ function SessionsTable({
               <span className="sr-only">Disconnect</span>
             </div>
           </TableHead>
-          <TableHead>User</TableHead>
+          <SortHead label="User" direction={sort.direction("user")} onSort={() => sort.press("user")} />
           <TableHead>IP address</TableHead>
           <TableHead>MAC</TableHead>
-          <TableHead>Uptime</TableHead>
-          <TableHead>Downloaded</TableHead>
-          <TableHead>Uploaded</TableHead>
+          <SortHead label="Uptime" direction={sort.direction("uptime")} onSort={() => sort.press("uptime")} />
+          <SortHead label="Downloaded" direction={sort.direction("downloaded")} onSort={() => sort.press("downloaded")} />
+          <SortHead label="Uploaded" direction={sort.direction("uploaded")} onSort={() => sort.press("uploaded")} />
         </TableRow>
       </TableHeader>
       <TableBody>
