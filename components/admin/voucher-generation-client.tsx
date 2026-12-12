@@ -20,7 +20,7 @@ import {
   Ticket,
 } from "lucide-react"
 
-import type { BatchDetail, GenerationQuotaView } from "@/lib/voucher-generation"
+import type { BatchDetail, BatchOption, GenerationQuotaView } from "@/lib/voucher-generation"
 import type { GeneratedCodeFormat } from "@/types/schemas"
 import { codeSpaceBits } from "@/lib/generated-code-alphabets"
 import { apiClient } from "@/lib/api-client"
@@ -80,6 +80,8 @@ import {
 import { toast } from "@/components/ui/toast"
 import { rememberAdminLocation } from "@/lib/location-cookie"
 import { LocationFilter } from "@/components/admin/location-picker"
+import { SearchFilter } from "@/components/system/search-filter"
+import { Skeleton } from "@/components/ui/skeleton"
 
 interface PlanOption {
   id: string
@@ -159,8 +161,15 @@ function newRequestId(): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function batchLabel(batch: BatchDetail): string {
-  return `${batch.planName}, ${batch.locationName}, ${formatDate(batch.createdAt)} (${batch.count})`
+/** A loaded batch as the batch filter's option. */
+function optionOf(batch: BatchDetail): BatchOption {
+  return {
+    id: batch.id,
+    planName: batch.planName,
+    locationName: batch.locationName,
+    count: batch.count,
+    createdAt: batch.createdAt,
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -372,15 +381,41 @@ export function VoucherGenerationClient({
 
   /* ------------------------------------------------------------- rows */
 
-  const selectedBatch = batches.find((b) => b.id === batchFilter) ?? null
+  // A batch picked from the search that is not among the newest thirty the
+  // page holds: its codes are fetched on their own (the effect below).
+  const [picked, setPicked] = useState<BatchDetail | null>(null)
+  const [pickedFailed, setPickedFailed] = useState<string | null>(null)
+  const selectedBatch =
+    batches.find((b) => b.id === batchFilter) ?? (picked?.id === batchFilter ? picked : null)
+  // Picked, and its codes are still on the way: the list shows nothing
+  // rather than every batch's codes under that batch's name.
+  const batchLoading = batchFilter !== "all" && !selectedBatch && pickedFailed !== batchFilter
   const rows = useMemo<CodeRow[]>(() => {
+    if (batchFilter !== "all" && !selectedBatch) return []
     const scope = selectedBatch ? [selectedBatch] : batches
     return scope.flatMap((batch) =>
       batch.codes
         .filter((c) => statusFilter === "all" || c.status === statusFilter)
         .map((c) => ({ username: c.username, password: c.password, status: c.status, error: c.error, batch }))
     )
-  }, [batches, selectedBatch, statusFilter])
+  }, [batches, batchFilter, selectedBatch, statusFilter])
+
+  useEffect(() => {
+    if (batchFilter === "all" || batches.some((b) => b.id === batchFilter) || picked?.id === batchFilter) return
+    let cancelled = false
+    ;(apiClient.get(`/api/admin/voucher-batches/${encodeURIComponent(batchFilter)}`) as unknown as Promise<{
+      data: BatchDetail
+    }>)
+      .then((response) => {
+        if (!cancelled) setPicked(response.data)
+      })
+      .catch(() => {
+        if (!cancelled) setPickedFailed(batchFilter)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [batchFilter, batches, picked?.id])
   const pageRows = rows.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
   const unusedRows = rows.filter((r) => r.status === "unused")
   const minting = batches.filter((b) => b.state === "minting")
@@ -539,11 +574,6 @@ export function VoucherGenerationClient({
     return `${format.prefix}${chars.repeat(4).slice(0, format.length)}`
   }, [format])
 
-  const batchOptions = [
-    { value: "all", label: "All batches" },
-    ...batches.map((b) => ({ value: b.id, label: batchLabel(b) })),
-  ]
-
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -561,32 +591,41 @@ export function VoucherGenerationClient({
               }}
             />
 
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<SystemButton tone="raised" scale="sm" />}
-                className="w-56 shrink-0 justify-between"
-              >
-                <span className="truncate">
-                  {batchOptions.find((o) => o.value === batchFilter)?.label ?? "All batches"}
+            {/* A search, not a list: batches only accumulate, and the
+                page loads just the newest thirty. Any batch can be found
+                and opened here. */}
+            <SearchFilter<BatchOption>
+              allLabel="All batches"
+              placeholder="Search by plan or location"
+              emptyText="No batch matches that."
+              triggerClassName="w-56"
+              contentClassName="w-80"
+              selected={selectedBatch ? optionOf(selectedBatch) : null}
+              selectedLabel={(b) => `${b.planName}, ${formatDate(b.createdAt)}`}
+              naming={batchFilter !== "all" && !selectedBatch}
+              label={batchFilter !== "all" && !selectedBatch && pickedFailed === batchFilter ? "Batch not found" : undefined}
+              load={async (q) => {
+                const response = (await apiClient.get("/api/admin/voucher-batches/options", {
+                  params: { q: q || undefined, location: codesLocation || undefined },
+                })) as unknown as { data: BatchOption[] }
+                return response.data
+              }}
+              loadKey={codesLocation ?? ""}
+              itemKey={(b) => b.id}
+              itemLabel={(b) => `${b.planName}, ${b.locationName}, ${formatDate(b.createdAt)}`}
+              renderItem={(b) => (
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{b.planName}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {b.locationName}, {formatDate(b.createdAt)}, {b.count} {b.count === 1 ? "code" : "codes"}
+                  </span>
                 </span>
-                <ChevronDown />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-72">
-                <DropdownMenuRadioGroup
-                  value={batchFilter}
-                  onValueChange={(value) => {
-                    setBatchFilter(value || "all")
-                    setPageIndex(0)
-                  }}
-                >
-                  {batchOptions.map((o) => (
-                    <DropdownMenuRadioItem key={o.value} value={o.value}>
-                      {o.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              )}
+              onSelect={(b) => {
+                setBatchFilter(b?.id ?? "all")
+                setPageIndex(0)
+              }}
+            />
 
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -788,7 +827,13 @@ export function VoucherGenerationClient({
               can leave this page; it carries on.
             </div>
           )}
-          {rows.length === 0 ? (
+          {batchLoading ? (
+            <div className="flex flex-col gap-2 p-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Skeleton key={i} className="h-12 w-full" />
+              ))}
+            </div>
+          ) : rows.length === 0 ? (
             batches.length === 0 ? (
               <Empty>
                 <EmptyHeader>

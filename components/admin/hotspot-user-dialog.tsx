@@ -23,7 +23,7 @@ import {
   SurfaceCardTitle,
 } from "@/components/system/surface-card"
 import { CopyButton } from "@/components/shared/copy-button"
-import { formatNaira, cn } from "@/lib/utils"
+import { formatNaira } from "@/lib/utils"
 import { Meter } from "@/components/system/meter"
 import { useHotspotUserDetail } from "@/hooks/use-hotspot-user-detail"
 import type { HotspotUserPurchase } from "@/lib/hotspot-user-detail"
@@ -31,6 +31,7 @@ import { HOTSPOT_USERS_QUERY_KEY } from "@/hooks/use-hotspot-users"
 import { hotspotService } from "@/services/admin-service"
 import { blockersFrom } from "@/lib/api-client"
 import { toast } from "@/components/ui/toast"
+import { Field, FieldGrid } from "@/components/system/field-grid"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -106,32 +107,6 @@ function formatDateTime(iso: string | null): string {
 }
 
 /**
- * Label above value, in a two-column grid.
- *
- * The earlier label-left / value-right rows forced long values (emails,
- * references, MAC addresses) to wrap against a ragged right edge and made
- * the dialog much taller than it needed to be. Stacked pairs put every
- * value on a common left edge, so the panel scans down one line instead of
- * zig-zagging.
- */
-function Field({
-  label,
-  children,
-  wide,
-}: {
-  label: string
-  children: React.ReactNode
-  wide?: boolean
-}) {
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-0.5", wide && "col-span-2")}>
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-sm break-words">{children}</span>
-    </div>
-  )
-}
-
-/**
  * Each group of fields is a standard SurfaceCard: raised body, default
  * title, and the inset panel the component paints by default -- which is
  * what gives the content its padding and its own fill.
@@ -160,7 +135,7 @@ function Section({
       </SurfaceCardHeader>
       <SurfaceCardContent>
         {grid ? (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-3">{children}</div>
+          <FieldGrid>{children}</FieldGrid>
         ) : (
           children
         )}
@@ -405,12 +380,12 @@ export function HotspotUserDialog({
                     total={data.limitBytesTotal}
                     format={formatBytes}
                   />
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                  <FieldGrid>
                     <Field label="Downloaded">
                       {formatBytes(data.bytesOut)}
                     </Field>
                     <Field label="Uploaded">{formatBytes(data.bytesIn)}</Field>
-                  </div>
+                  </FieldGrid>
                 </div>
               </Section>
 

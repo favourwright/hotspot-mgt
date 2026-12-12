@@ -256,11 +256,14 @@ orders put accounts with no visit last either way, with an `n_<uid>` cursor
 once paging reaches them; and ordering and keyset compare
 `date_trunc('milliseconds', ...)`, because Postgres keeps microseconds and a
 cursor's JS Date does not, so a raw comparison could step over a row in the
-same millisecond. Its "joined via" filter is a search, not a list
-(`components/superadmin/joined-via-picker.tsx` over
-`/api/superadmin/businesses`): any filter whose options grow with the
-platform should be one, built on `ui/combobox` as the bank picker is, so no
-page loads every option. Same shape as transactions otherwise, and `npm run test:users-paging -- --target staging`
+same millisecond. Its "joined via" filter is a search, not a list: any
+filter whose options grow without bound should be one. Use `SearchFilter`
+(`components/system/search-filter.tsx`), a pill that opens a search the
+server answers, so no page loads every option. Its two users: "joined via"
+over `/api/superadmin/businesses`, and the Generate codes batch filter over
+`/api/admin/voucher-batches/options`, which reaches every batch where the old
+dropdown offered only the thirty the page had loaded (a picked older batch
+fetches its codes by id). Same shape as transactions otherwise, and `npm run test:users-paging -- --target staging`
 walks every page of every filter against a raw read.
 
 ### The UI pieces

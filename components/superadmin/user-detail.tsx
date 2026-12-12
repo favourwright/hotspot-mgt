@@ -1,14 +1,14 @@
 import Link from "next/link";
-import { AlertCircle, ArrowLeft, ExternalLink, Receipt } from "lucide-react";
+import { AlertCircle, ArrowLeft, Receipt } from "lucide-react";
 
 import type { PlatformUserDetail } from "@/lib/platform-users";
 import { tenantUrl } from "@/lib/tenant-url";
 import { formatDate, formatDay, formatNaira, formatTimeAgo, getAvatarUrl } from "@/lib/utils";
 import { PageHeader } from "@/components/system/page-header";
 import { Button } from "@/components/system/button";
-import { FactList, ReportCard } from "@/components/system/report-parts";
+import { ReportCard } from "@/components/system/report-parts";
+import { Field, FieldGrid } from "@/components/system/field-grid";
 import {
-  Panel,
   SurfaceCard,
   SurfaceCardContent,
   SurfaceCardDescription,
@@ -109,35 +109,38 @@ export function UserDetail({ user }: { user: PlatformUserDetail }) {
       )}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
-        <ReportCard title="Account" description="Identity and sign-in">
-          <FactList
-            facts={[
-              { label: "Joined", value: formatDay(user.createdAt) },
-              { label: "Joined via", value: describeJoinedVia(user.joinedVia) },
-              {
-                label: "First bought at",
-                value: user.firstPurchase
+        {/* Pinned below the nav on wide screens, so who this is stays in
+            view while the purchases beside it scroll. */}
+        <SurfaceCard className="lg:sticky lg:top-28">
+          <SurfaceCardHeader>
+            <SurfaceCardTitle>Account</SurfaceCardTitle>
+            <SurfaceCardDescription>Identity and sign-in</SurfaceCardDescription>
+          </SurfaceCardHeader>
+          <SurfaceCardContent>
+            <FieldGrid>
+              <Field label="Joined">{formatDay(user.createdAt)}</Field>
+              <Field label="Last seen">{user.lastSeenAt ? formatTimeAgo(user.lastSeenAt) : "Not on record"}</Field>
+              <Field label="Joined via" wide>
+                {describeJoinedVia(user.joinedVia)}
+              </Field>
+              <Field label="First bought at" wide>
+                {user.firstPurchase
                   ? `${user.firstPurchase.businessName ?? "A deleted business"}, ${formatDay(user.firstPurchase.at)}`
-                  : "Never bought",
-              },
-              {
-                label: "Last seen",
-                value: user.lastSeenAt ? formatTimeAgo(user.lastSeenAt) : "Not on record",
-              },
-              { label: "Last sign-in", value: user.lastSignInAt ? formatDate(user.lastSignInAt) : "Not on record" },
-              { label: "Signed in on", value: `${user.activeSessions} ${user.activeSessions === 1 ? "device" : "devices"} now` },
-              {
-                label: "Signs in with",
-                value: user.signInMethods.length
-                  ? user.signInMethods.map((m) => METHOD_LABEL[m] ?? m).join(", ")
-                  : "None",
-              },
-            ]}
-          />
-          <p className="mt-4 text-xs text-muted-foreground">
-            User ID <span className="select-all font-mono text-foreground">{user.uid}</span>
-          </p>
-        </ReportCard>
+                  : "Never bought"}
+              </Field>
+              <Field label="Last sign-in">{user.lastSignInAt ? formatDate(user.lastSignInAt) : "Not on record"}</Field>
+              <Field label="Signed in on">
+                {user.activeSessions} {user.activeSessions === 1 ? "device" : "devices"} now
+              </Field>
+              <Field label="Signs in with" wide>
+                {user.signInMethods.length ? user.signInMethods.map((m) => METHOD_LABEL[m] ?? m).join(", ") : "None"}
+              </Field>
+              <Field label="User ID" wide>
+                <code className="select-all font-mono text-xs">{user.uid}</code>
+              </Field>
+            </FieldGrid>
+          </SurfaceCardContent>
+        </SurfaceCard>
 
         <div className="flex flex-col gap-6 lg:col-span-2">
           {tenant && <BusinessCard tenant={tenant} />}
@@ -148,41 +151,44 @@ export function UserDetail({ user }: { user: PlatformUserDetail }) {
   );
 }
 
+/** Status badges as the tenants table draws them. */
+const TENANT_STATUS: Record<string, "default" | "secondary" | "destructive"> = {
+  active: "default",
+  suspended: "destructive",
+  pending: "secondary",
+};
+
+/**
+ * Their business, laid out like the Account card beside it (label above
+ * value), with status and plan as the tenants table shows them and the way
+ * into their dashboard as the card's quiet action.
+ */
 function BusinessCard({ tenant }: { tenant: NonNullable<PlatformUserDetail["tenant"]> }) {
-  const figures = [
-    { label: "Routers", value: tenant.routers.toLocaleString() },
-    { label: "Locations", value: tenant.locations.toLocaleString() },
-    { label: "Online sales", value: tenant.sales.toLocaleString() },
-    { label: "Sold", value: formatNaira(tenant.salesKobo) },
-  ];
   return (
-    <ReportCard title={tenant.businessName} description={`Their business, since ${formatDay(tenant.createdAt)}`}>
-      <div className="flex flex-col gap-4">
-        <Figures figures={figures} />
-        <FactList
-          facts={[
-            { label: "Address", value: `/${tenant.slug}` },
-            { label: "Status", value: tenant.status },
-            { label: "Plan", value: tenant.planName || "-" },
-            { label: "Last sale", value: tenant.lastSaleAt ? formatTimeAgo(tenant.lastSaleAt) : "None yet" },
-          ]}
-        />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            tone="raised"
-            scale="sm"
-            nativeButton={false}
-            render={<a href={tenantUrl(tenant.slug, "/admin")} target="_blank" rel="noreferrer" />}
-          >
-            View their dashboard
-            <ExternalLink />
-          </Button>
-          <Button tone="ghost" scale="sm" nativeButton={false} render={<Link href="/superadmin/tenants" />}>
-            Tenants
-          </Button>
-        </div>
-      </div>
-    </ReportCard>
+    <SurfaceCard action={{ label: "View dashboard", href: tenantUrl(tenant.slug, "/admin"), stretch: false }}>
+      <SurfaceCardHeader>
+        <SurfaceCardTitle>{tenant.businessName}</SurfaceCardTitle>
+        <SurfaceCardDescription>Their business, since {formatDay(tenant.createdAt)}</SurfaceCardDescription>
+      </SurfaceCardHeader>
+      <SurfaceCardContent>
+        <FieldGrid className="sm:grid-cols-4">
+          <Field label="Address">
+            <span className="font-mono">/{tenant.slug}</span>
+          </Field>
+          <Field label="Status">
+            <Badge variant={TENANT_STATUS[tenant.status] ?? "secondary"}>{tenant.status}</Badge>
+          </Field>
+          <Field label="Plan">
+            <Badge variant="outline">{tenant.planName || "-"}</Badge>
+          </Field>
+          <Field label="Last sale">{tenant.lastSaleAt ? formatTimeAgo(tenant.lastSaleAt) : "None yet"}</Field>
+          <Field label="Routers">{tenant.routers.toLocaleString()}</Field>
+          <Field label="Locations">{tenant.locations.toLocaleString()}</Field>
+          <Field label="Online sales">{tenant.sales.toLocaleString()}</Field>
+          <Field label="Sold">{formatNaira(tenant.salesKobo)}</Field>
+        </FieldGrid>
+      </SurfaceCardContent>
+    </SurfaceCard>
   );
 }
 
@@ -290,19 +296,5 @@ function Purchases({ purchases }: { purchases: PlatformUserDetail["purchases"] }
         </SurfaceCardContent>
       </SurfaceCard>
     </>
-  );
-}
-
-/** A row of small figures on raised tiles, shared by the business and purchases cards. */
-function Figures({ figures }: { figures: Array<{ label: string; value: string }> }) {
-  return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {figures.map((f) => (
-        <Panel key={f.label} tone="raised" className="flex min-w-0 flex-col gap-1 p-3">
-          <span className="text-xs text-muted-foreground">{f.label}</span>
-          <span className="truncate text-xl font-semibold tabular-nums">{f.value}</span>
-        </Panel>
-      ))}
-    </div>
   );
 }

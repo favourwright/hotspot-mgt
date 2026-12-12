@@ -715,6 +715,52 @@ export async function listBatchDetails(
   return rows.map(parseBatch).map(detailOf);
 }
 
+/** A batch as the batch filter lists it: no codes, so a search stays light. */
+export interface BatchOption {
+  id: string;
+  planName: string;
+  locationName: string;
+  count: number;
+  createdAt: string;
+}
+
+export const BATCH_OPTION_RESULTS = 20;
+
+/**
+ * Batches for the codes list's filter, newest first, across every batch
+ * rather than only the ones the page loaded. With a term: plan or location
+ * name containing it. Reads no `codes`, which is most of a batch row.
+ */
+export async function searchBatchOptions(
+  tenantId: string,
+  options: { term?: string | null; locationId?: string | null } = {}
+): Promise<BatchOption[]> {
+  const planName = sql<string>`${voucherBatches.plan}->>'name'`;
+  const q = options.term?.trim().toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  const rows = await db()
+    .select({
+      id: voucherBatches.id,
+      planName,
+      locationName: voucherBatches.locationName,
+      count: voucherBatches.count,
+      createdAt: voucherBatches.createdAt,
+    })
+    .from(voucherBatches)
+    .where(
+      and(
+        eq(voucherBatches.tenantId, tenantId),
+        options.locationId ? eq(voucherBatches.locationId, options.locationId) : undefined,
+        like
+          ? sql`(lower(${planName}) like ${like} or lower(${voucherBatches.locationName}) like ${like})`
+          : undefined
+      )
+    )
+    .orderBy(desc(voucherBatches.createdAt), desc(byteOrder(voucherBatches.id)))
+    .limit(BATCH_OPTION_RESULTS);
+  return rows.map((r) => ({ ...r, planName: r.planName ?? "", createdAt: r.createdAt.toISOString() }));
+}
+
 function detailOf(batch: VoucherBatch): BatchDetail {
   return {
     ...summarise(batch),
