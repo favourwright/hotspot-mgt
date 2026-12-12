@@ -22,6 +22,7 @@ import type {
 import { apiClient } from "@/lib/api-client";
 import { cn, formatDay, formatTimeAgo, getAvatarUrl } from "@/lib/utils";
 import { UsersOverview } from "@/components/superadmin/users-overview";
+import { JoinedViaPicker } from "@/components/superadmin/joined-via-picker";
 import { PageHeader } from "@/components/system/page-header";
 import { SearchInput } from "@/components/system/search-input";
 import { SortHead } from "@/components/system/sort-head";
@@ -113,15 +114,12 @@ export function UsersClient({
   initialCursor,
   initialCount,
   pageSize,
-  businesses,
 }: {
   overview: Overview;
   initialUsers: Row[];
   initialCursor: string | null;
   initialCount: number;
   pageSize: number;
-  /** For the "joined via" filter. */
-  businesses: Array<{ id: string; name: string }>;
 }) {
   const searchParams = useSearchParams();
 
@@ -139,10 +137,9 @@ export function UsersClient({
     const v = searchParams.get("sort");
     return isSort(v) ? v : "newest";
   });
-  const [via, setVia] = useState<string | null>(() => {
-    const v = searchParams.get("via");
-    return v && businesses.some((b) => b.id === v) ? v : null;
-  });
+  // A business id. Not checked here: an unknown one simply matches nothing,
+  // and the picker shows "Joined anywhere" when it cannot name it.
+  const [via, setVia] = useState<string | null>(() => searchParams.get("via") || null);
 
   const [rows, setRows] = useState(initialUsers);
   const [count, setCount] = useState<number | null>(initialCount);
@@ -271,17 +268,7 @@ export function UsersClient({
             onChange={(v) => setRole(isRole(v) ? v : null)}
             groups={[{ options: [["all", "All roles"], ...Object.entries(ROLE_LABELS)] }]}
           />
-          <FilterMenu
-            label={via ? `Via ${businesses.find((b) => b.id === via)?.name ?? "a business"}` : "Joined anywhere"}
-            value={via ?? "all"}
-            onChange={(v) => setVia(v === "all" ? null : v)}
-            triggerClassName="w-48"
-            contentClassName="max-h-80 w-60 overflow-y-auto"
-            groups={[
-              { options: [["all", "Joined anywhere"]] },
-              { label: "Signed up at", options: businesses.map((b) => [b.id, b.name] as [string, string]) },
-            ]}
-          />
+          <JoinedViaPicker value={via} onChange={setVia} />
           <FilterMenu
             label={segment ? SEGMENT_LABELS[segment] : "Everyone"}
             value={segment ?? "all"}

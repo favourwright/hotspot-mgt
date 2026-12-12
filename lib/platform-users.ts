@@ -652,10 +652,50 @@ async function getTenantSummary(tenantId: string): Promise<PlatformUserDetail["t
   };
 }
 
-/** Businesses for the "joined via" filter, by name. */
-export async function getJoinedViaOptions(): Promise<Array<{ id: string; name: string }>> {
-  return db()
-    .select({ id: tenants.id, name: tenants.businessName })
+/* ------------------------------------------------- the "joined via" picker */
+
+export interface JoinedViaOption {
+  id: string;
+  name: string;
+  slug: string;
+  /** Accounts recorded as made at this business. */
+  signups: number;
+}
+
+export const JOINED_VIA_RESULTS = 20;
+
+/**
+ * Businesses for the "joined via" picker, searched on the server so the page
+ * never loads them all.
+ *
+ * With no term: the businesses with the most recorded signups, the ones
+ * picked most. With one: a name containing it anywhere ("wifi" finds "Gex
+ * WiFi"), or a slug starting with it. A contains match cannot use an index,
+ * which is fine for `tenants`: it grows by businesses, not by customers.
+ */
+export async function searchJoinedVia(term: string | null): Promise<JoinedViaOption[]> {
+  const signups = sql<number>`(select count(*) from ${users} where ${users.signupTenantId} = ${tenants.id})`.mapWith(Number);
+  const q = term?.trim().toLowerCase();
+  const base = db()
+    .select({ id: tenants.id, name: tenants.businessName, slug: tenants.slug, signups })
+    .from(tenants);
+
+  if (!q) {
+    return base.orderBy(desc(signups), tenants.businessName).limit(10);
+  }
+  const like = escapeLike(q);
+  return base
+    .where(or(sql`lower(${tenants.businessName}) like ${`%${like}%`}`, sql`lower(${tenants.slug}) like ${`${like}%`}`))
+    .orderBy(tenants.businessName)
+    .limit(JOINED_VIA_RESULTS);
+}
+
+/** One business by id, for a `?via=` that arrived in a link. */
+export async function getJoinedViaOption(id: string): Promise<JoinedViaOption | null> {
+  const signups = sql<number>`(select count(*) from ${users} where ${users.signupTenantId} = ${tenants.id})`.mapWith(Number);
+  const [row] = await db()
+    .select({ id: tenants.id, name: tenants.businessName, slug: tenants.slug, signups })
     .from(tenants)
-    .orderBy(tenants.businessName);
+    .where(eq(tenants.id, id));
+  return row ?? null;
 }
