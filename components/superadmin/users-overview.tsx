@@ -6,25 +6,31 @@ import {
   Building2,
   ChartColumn,
   ChevronRight,
-  KeyRound,
   MailWarning,
   ShieldCheck,
   UserPlus,
-  UserRoundX,
   Users,
-  type LucideIcon,
 } from "lucide-react";
 
 import type { HealthAccount, UserSegment, UsersOverview as Overview } from "@/lib/platform-users";
 import { percentChange, shortDate, weekdayDate } from "@/lib/stats-period";
-import { cn, formatDay, getAvatarUrl } from "@/lib/utils";
+import { formatDay, getAvatarUrl } from "@/lib/utils";
 import { StatCard } from "@/components/system/stat-card";
 import { TrendCard } from "@/components/system/trend-card";
 import { ChartLegend, ColumnChart, type ChartSeries } from "@/components/system/charts";
 import { MeterBar } from "@/components/system/meter";
 import { ReportCard } from "@/components/system/report-parts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/system/empty-state";
-import { Panel } from "@/components/system/surface-card";
+import {
+  SurfaceCard,
+  SurfaceCardContent,
+  SurfaceCardDescription,
+  SurfaceCardHeader,
+  SurfaceCardTitle,
+} from "@/components/system/surface-card";
+import { Button } from "@/components/system/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 const SIGNUP_SERIES: ChartSeries[] = [
@@ -91,7 +97,7 @@ export function UsersOverview({
         <FunnelCard funnel={funnel} onSegment={onSegment} className="lg:col-span-2" />
       </div>
 
-      <HealthCard overview={overview} onSegment={onSegment} />
+      <HealthCard overview={overview} />
     </div>
   );
 }
@@ -215,136 +221,106 @@ function FunnelCard({
 }
 
 /**
- * Accounts missing one of their halves. Profile and login are deliberately
- * not linked by a foreign key (lib/db-schema.ts), so nothing else notices.
+ * Accounts missing one of their halves, as a table card like Recent
+ * tenants. Profile and login are deliberately not linked by a foreign key
+ * (lib/db-schema.ts), so nothing else notices.
  *
- * One block per kind of gap that actually has accounts in it, with those
- * accounts listed right there, each opening its own page. With none, one
- * quiet line says so.
+ * The newest HEALTH_SAMPLE of each kind, newest first. Profile-based kinds
+ * past that are one segment filter away in the list below; logins without a
+ * profile are only ever here, since the list reads profiles.
  */
-function HealthCard({ overview, onSegment }: { overview: Overview; onSegment: (segment: UserSegment) => void }) {
+function HealthCard({ overview }: { overview: Overview }) {
   const { summary, health } = overview;
 
-  const issues: HealthIssue[] = [
-    {
-      icon: KeyRound,
-      title: "Profile with no login",
-      count: summary.missingLogin,
-      accounts: health.missingLogin,
-      severe: true,
-      detail: "Cannot sign in at all. Usually a login that never came across from Firebase.",
-      showAll: () => onSegment("missing-login"),
-    },
-    {
-      icon: Building2,
-      title: "Owner with no business",
-      count: summary.ownerNoTenant,
-      accounts: health.ownerNoTenant,
-      severe: true,
-      detail: "Holds the owner role, but the business it pointed at no longer exists.",
-      showAll: () => onSegment("owner-no-tenant"),
-    },
-    {
-      icon: UserRoundX,
-      title: "Login with no profile",
-      count: summary.loginsWithoutProfile,
-      accounts: health.loginsWithoutProfile,
-      detail: "Fixes itself: their next sign-in makes them a customer.",
-    },
-  ];
-  const open = issues.filter((issue) => issue.count > 0);
+  const rows: Array<HealthAccount & { problem: HealthProblem }> = [
+    ...health.missingLogin.map((a) => ({ ...a, problem: PROBLEMS.missingLogin })),
+    ...health.ownerNoTenant.map((a) => ({ ...a, problem: PROBLEMS.ownerNoTenant })),
+    ...health.loginsWithoutProfile.map((a) => ({ ...a, problem: PROBLEMS.loginsWithoutProfile })),
+  ].sort((x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime());
+
+  const total = summary.missingLogin + summary.ownerNoTenant + summary.loginsWithoutProfile;
 
   return (
-    <ReportCard
-      title="Account health"
-      description="Every account should have a profile and a login, and every owner a business"
-    >
-      {open.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShieldCheck />
-            </EmptyMedia>
-            <EmptyTitle>All clear</EmptyTitle>
-            <EmptyDescription>Every account has a profile and a login, and every owner has a business.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <div className={cn("grid gap-3", open.length > 1 && "lg:grid-cols-2")}>
-          {open.map((issue) => (
-            <HealthBlock key={issue.title} {...issue} />
-          ))}
-        </div>
-      )}
-    </ReportCard>
-  );
-}
-
-interface HealthIssue {
-  icon: LucideIcon;
-  title: string;
-  count: number;
-  /** The newest few; `count` is how many in all. */
-  accounts: HealthAccount[];
-  detail: string;
-  /** Blocks the person (cannot sign in, cannot run their business), not merely untidy. */
-  severe?: boolean;
-  /** Opens every one in the list below. Absent where the list cannot show them. */
-  showAll?: () => void;
-}
-
-function HealthBlock({ icon: Icon, title, count, accounts, detail, severe, showAll }: HealthIssue) {
-  const more = count - accounts.length;
-  return (
-    <Panel tone="raised" className="flex flex-col gap-3 p-3">
-      <div className="flex items-start gap-3">
-        <span
-          className={cn(
-            "flex size-9 shrink-0 items-center justify-center rounded-lg bg-sunken",
-            severe ? "text-destructive" : "text-muted-foreground"
-          )}
-        >
-          <Icon className="size-4" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="text-sm font-medium">
-            {title} <span className="tabular-nums text-muted-foreground">({count.toLocaleString()})</span>
-          </span>
-          <span className="text-xs text-muted-foreground">{detail}</span>
-        </div>
-      </div>
-
-      <ul className="flex flex-col">
-        {accounts.map((account) => (
-          <li key={account.uid}>
-            <Link
-              href={`/superadmin/users/${encodeURIComponent(account.uid)}`}
-              className="group flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-none"
-            >
-              <Avatar className="size-6">
-                <AvatarImage src={getAvatarUrl(account.uid)} alt="" />
-                <AvatarFallback className="text-[10px]">{account.email.slice(0, 1).toUpperCase()}</AvatarFallback>
-              </Avatar>
-              <span className="min-w-0 flex-1 truncate">{account.email}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">since {formatDay(account.createdAt)}</span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-            </Link>
-          </li>
-        ))}
-      </ul>
-
-      {more > 0 &&
-        (showAll ? (
-          <button
-            type="button"
-            onClick={showAll}
-            className="self-start px-2 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
-          >
-            Show all {count.toLocaleString()} in the list
-          </button>
+    <SurfaceCard>
+      <SurfaceCardHeader>
+        <SurfaceCardTitle>Account health</SurfaceCardTitle>
+        <SurfaceCardDescription>
+          {total === 0
+            ? "Accounts missing their profile, their login or their business"
+            : rows.length < total
+              ? `The newest ${rows.length} of ${total.toLocaleString()} accounts missing their profile, login or business`
+              : `${plural(total, "account")} missing their profile, login or business`}
+        </SurfaceCardDescription>
+      </SurfaceCardHeader>
+      <SurfaceCardContent>
+        {rows.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ShieldCheck />
+              </EmptyMedia>
+              <EmptyTitle>All clear</EmptyTitle>
+              <EmptyDescription>Every account has a profile and a login, and every owner has a business.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : (
-          <span className="px-2 text-xs text-muted-foreground">and {more.toLocaleString()} more</span>
-        ))}
-    </Panel>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Account</TableHead>
+                <TableHead>Problem</TableHead>
+                <TableHead>What it means</TableHead>
+                <TableHead>Since</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow key={`${row.problem.label}-${row.uid}`}>
+                  <TableCell>
+                    <span className="flex items-center gap-3">
+                      <Avatar className="size-8">
+                        <AvatarImage src={getAvatarUrl(row.uid)} alt="" />
+                        <AvatarFallback>{row.email.slice(0, 1).toUpperCase()}</AvatarFallback>
+                      </Avatar>
+                      <span className="max-w-[18rem] truncate font-medium">{row.email}</span>
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={row.problem.severe ? "destructive" : "secondary"}>{row.problem.label}</Badge>
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">{row.problem.meaning}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{formatDay(row.createdAt)}</TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      tone="ghost"
+                      scale="icon-sm"
+                      nativeButton={false}
+                      render={<Link href={`/superadmin/users/${encodeURIComponent(row.uid)}`} />}
+                      aria-label={`Open ${row.email}`}
+                    >
+                      <ChevronRight />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </SurfaceCardContent>
+    </SurfaceCard>
   );
 }
+
+interface HealthProblem {
+  label: string;
+  meaning: string;
+  /** Blocks the person (cannot sign in, cannot run their business), not merely untidy. */
+  severe: boolean;
+}
+
+const PROBLEMS = {
+  missingLogin: { label: "No login", meaning: "Cannot sign in at all", severe: true },
+  ownerNoTenant: { label: "No business", meaning: "Owner whose business no longer exists", severe: true },
+  loginsWithoutProfile: { label: "No profile", meaning: "Becomes a customer at next sign-in", severe: false },
+} satisfies Record<string, HealthProblem>;
