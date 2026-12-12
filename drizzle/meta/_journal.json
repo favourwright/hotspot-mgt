@@ -162,6 +162,13 @@
       "when": 1797067340497,
       "tag": "0022_users_last_seen",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797070012483,
+      "tag": "0023_users_signup_origin",
+      "breakpoints": true
     }
   ]
 }

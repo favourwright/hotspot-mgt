@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, Users } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Users,
+} from "lucide-react";
 
 import type {
   PlatformUserRow,
@@ -12,7 +18,7 @@ import type {
   UsersOverview as Overview,
 } from "@/lib/platform-users";
 import { apiClient } from "@/lib/api-client";
-import { formatDay, formatTimeAgo, getAvatarUrl } from "@/lib/utils";
+import { cn, formatDay, formatTimeAgo, getAvatarUrl } from "@/lib/utils";
 import { UsersOverview } from "@/components/superadmin/users-overview";
 import { PageHeader } from "@/components/system/page-header";
 import { SearchInput } from "@/components/system/search-input";
@@ -93,12 +99,15 @@ export function UsersClient({
   initialCursor,
   initialCount,
   pageSize,
+  businesses,
 }: {
   overview: Overview;
   initialUsers: Row[];
   initialCursor: string | null;
   initialCount: number;
   pageSize: number;
+  /** For the "joined via" filter. */
+  businesses: Array<{ id: string; name: string }>;
 }) {
   const searchParams = useSearchParams();
 
@@ -111,6 +120,10 @@ export function UsersClient({
   const [segment, setSegment] = useState<UserSegment | null>(() => {
     const v = searchParams.get("segment");
     return isSegment(v) ? v : null;
+  });
+  const [via, setVia] = useState<string | null>(() => {
+    const v = searchParams.get("via");
+    return v && businesses.some((b) => b.id === v) ? v : null;
   });
 
   const [rows, setRows] = useState(initialUsers);
@@ -132,7 +145,7 @@ export function UsersClient({
 
   // Page one was rendered unfiltered on the server; refetch only when the
   // URL arrived with a filter.
-  const primed = useRef(!search && !role && !segment);
+  const primed = useRef(!search && !role && !segment && !via);
   // Drops a slow response that a newer filter has already replaced.
   const requestId = useRef(0);
 
@@ -141,11 +154,12 @@ export function UsersClient({
     if (search) params.set("q", search);
     if (role) params.set("role", role);
     if (segment) params.set("segment", segment);
+    if (via) params.set("via", via);
     const query = params.toString();
     // Not router.replace: that is a navigation and would re-run the server
     // component on every keystroke.
     window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
-  }, [search, role, segment]);
+  }, [search, role, segment, via]);
 
   const load = useCallback(
     async (cursor: string | null) => {
@@ -159,6 +173,7 @@ export function UsersClient({
           params: {
             role: role ?? undefined,
             segment: segment ?? undefined,
+            via: via ?? undefined,
             q: query || undefined,
             cursor: cursor ?? undefined,
           },
@@ -173,7 +188,7 @@ export function UsersClient({
         if (id === requestId.current) setLoading(false);
       }
     },
-    [role, segment, query],
+    [role, segment, via, query],
   );
 
   // Any filter change starts over: a cursor belongs to one ordered query.
@@ -203,12 +218,13 @@ export function UsersClient({
   const showSegment = (next: UserSegment) => {
     setSegment(next);
     setRole(null);
+    setVia(null);
     setSearch("");
     setQuery("");
     listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const filtered = Boolean(query || role || segment);
+  const filtered = Boolean(query || role || segment || via);
   const firstRow = rows.length === 0 ? 0 : pageIndex * pageSize + 1;
   const lastRow = firstRow === 0 ? 0 : firstRow + rows.length - 1;
 
@@ -234,6 +250,17 @@ export function UsersClient({
             value={role ?? "all"}
             onChange={(v) => setRole(isRole(v) ? v : null)}
             groups={[{ options: [["all", "All roles"], ...Object.entries(ROLE_LABELS)] }]}
+          />
+          <FilterMenu
+            label={via ? `Via ${businesses.find((b) => b.id === via)?.name ?? "a business"}` : "Joined anywhere"}
+            value={via ?? "all"}
+            onChange={(v) => setVia(v === "all" ? null : v)}
+            triggerClassName="w-48"
+            contentClassName="max-h-80 w-60 overflow-y-auto"
+            groups={[
+              { options: [["all", "Joined anywhere"]] },
+              { label: "Signed up at", options: businesses.map((b) => [b.id, b.name] as [string, string]) },
+            ]}
           />
           <FilterMenu
             label={segment ? SEGMENT_LABELS[segment] : "Everyone"}
@@ -377,7 +404,6 @@ function UsersTable({ rows }: { rows: Row[] }) {
         <TableRow>
           <TableHead>Account</TableHead>
           <TableHead>Role</TableHead>
-          <TableHead>Business</TableHead>
           <TableHead>Email</TableHead>
           <TableHead>Joined</TableHead>
           <TableHead>Last seen</TableHead>
@@ -386,6 +412,7 @@ function UsersTable({ rows }: { rows: Row[] }) {
       <TableBody>
         {rows.map((row) => {
           const href = `/superadmin/users/${encodeURIComponent(row.uid)}`;
+          const sub = subline(row);
           return (
             <TableRow key={row.uid} className="relative">
               <TableCell>
@@ -398,29 +425,34 @@ function UsersTable({ rows }: { rows: Row[] }) {
                     <AvatarFallback>{row.email.slice(0, 1).toUpperCase()}</AvatarFallback>
                   </Avatar>
                   <span className="flex min-w-0 flex-col">
-                    <span className="max-w-[16rem] truncate font-medium">{row.email}</span>
-                    {row.name && <span className="max-w-[16rem] truncate text-xs text-muted-foreground">{row.name}</span>}
+                    <span className="max-w-[18rem] truncate font-medium">{row.email}</span>
+                    {/* The business, for the few accounts that own one: a
+                        column of its own was a column of dashes. */}
+                    {sub && (
+                      <span className={cn("max-w-[18rem] truncate text-xs", sub.missing ? "text-destructive" : "text-muted-foreground")}>
+                        {sub.text}
+                      </span>
+                    )}
                   </span>
                 </Link>
               </TableCell>
               <TableCell>
                 <Badge variant={ROLE_BADGE[row.role].variant}>{ROLE_BADGE[row.role].label}</Badge>
               </TableCell>
-              <TableCell className="text-muted-foreground">
-                {row.tenantName ?? (row.role === "owner" ? <span className="text-destructive">Missing</span> : "-")}
-              </TableCell>
               <TableCell>
+                {/* All three are badges, so they share a shape and padding;
+                    only "Verified", the usual case, goes without a border. */}
                 {row.emailVerified === null ? (
                   <Badge variant="destructive">No login</Badge>
                 ) : row.emailVerified ? (
-                  <span className="text-sm text-muted-foreground">Verified</span>
+                  <Badge variant="ghost" className="text-muted-foreground">Verified</Badge>
                 ) : (
                   <Badge variant="outline">Unverified</Badge>
                 )}
               </TableCell>
               <TableCell className="whitespace-nowrap text-muted-foreground">{formatDay(row.createdAt)}</TableCell>
               <TableCell className="whitespace-nowrap text-muted-foreground" title={row.lastSeenAt ? formatDay(row.lastSeenAt) : undefined}>
-                {row.lastSeenAt ? formatTimeAgo(row.lastSeenAt) : "Not on record"}
+                {row.lastSeenAt ? formatTimeAgo(row.lastSeenAt) : "-"}
               </TableCell>
             </TableRow>
           );
@@ -428,4 +460,16 @@ function UsersTable({ rows }: { rows: Row[] }) {
       </TableBody>
     </Table>
   );
+}
+
+/**
+ * The line under the email: an owner's business; otherwise where the
+ * account signed up, when that was recorded, else the name they gave.
+ */
+function subline(row: Row): { text: string; missing?: boolean } | null {
+  if (row.role === "owner") {
+    return row.tenantName ? { text: row.tenantName } : { text: "Business missing", missing: true };
+  }
+  if (row.joinedViaName) return { text: `Joined via ${row.joinedViaName}` };
+  return row.name ? { text: row.name } : null;
 }

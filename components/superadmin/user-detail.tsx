@@ -26,6 +26,19 @@ const ROLE_LABEL = { owner: "Business owner", customer: "Customer", superadmin: 
 /** Better Auth's provider ids, as a person would say them. */
 const METHOD_LABEL: Record<string, string> = { credential: "Email and password", google: "Google" };
 
+const CHANNEL_LABEL: Record<string, string> = {
+  portal: "captive portal",
+  storefront: "storefront",
+};
+
+/** "Gex WiFi, captive portal at Lekki", or why there is nothing to say. */
+function describeJoinedVia(via: PlatformUserDetail["joinedVia"]): string {
+  if (!via) return "Not recorded";
+  if (via.channel === "platform" || !via.businessName) return "The main site";
+  const how = CHANNEL_LABEL[via.channel] ?? via.channel;
+  return `${via.businessName}, ${how}${via.locationName ? ` at ${via.locationName}` : ""}`;
+}
+
 const PAYMENT_STATUS: Record<string, { label: string; variant: "default" | "secondary" | "destructive" }> = {
   success: { label: "Successful", variant: "default" },
   pending: { label: "Pending", variant: "secondary" },
@@ -100,6 +113,13 @@ export function UserDetail({ user }: { user: PlatformUserDetail }) {
           <FactList
             facts={[
               { label: "Joined", value: formatDay(user.createdAt) },
+              { label: "Joined via", value: describeJoinedVia(user.joinedVia) },
+              {
+                label: "First bought at",
+                value: user.firstPurchase
+                  ? `${user.firstPurchase.businessName ?? "A deleted business"}, ${formatDay(user.firstPurchase.at)}`
+                  : "Never bought",
+              },
               {
                 label: "Last seen",
                 value: user.lastSeenAt ? formatTimeAgo(user.lastSeenAt) : "Not on record",

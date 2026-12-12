@@ -15,6 +15,8 @@ const paramsSchema = z.object({
   role: z.enum(USER_ROLE_FILTERS).nullable().default(null),
   segment: z.enum(USER_SEGMENTS).nullable().default(null),
   q: z.string().trim().max(254).nullable().default(null),
+  /** A tenant id: accounts made at that business. */
+  via: z.string().max(100).nullable().default(null),
   cursor: z.string().max(200).nullable().default(null),
 });
 
@@ -27,14 +29,15 @@ export async function GET(request: NextRequest) {
       role: url.get("role"),
       segment: url.get("segment"),
       q: url.get("q"),
+      via: url.get("via"),
       cursor: url.get("cursor"),
     });
     if (!parsed.success) {
       return NextResponse.json({ success: false, error: parsed.error.issues[0].message }, { status: 400 });
     }
 
-    const { role, segment, q, cursor } = parsed.data;
-    const filters = { role, segment, search: q || null };
+    const { role, segment, q, via, cursor } = parsed.data;
+    const filters = { role, segment, joinedVia: via, search: q || null };
 
     const [page, count] = await Promise.all([
       queryUsers({ filters, cursor }),

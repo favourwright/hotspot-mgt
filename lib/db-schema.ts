@@ -70,14 +70,27 @@ export const users = app.table(
      * The last request this account made, to the hour: lib/session.ts
      * writes it at most once an hour per account. Not taken from
      * auth_session, which loses its row on sign-out and expiry. Null for an
-     * account not seen since the column was added (0022 seeded it from the
-     * sessions that existed then).
+     * account not seen since the column was added (0022 seeded it from
+     * surviving sessions and each account's latest payment).
      */
     lastSeenAt: ts(),
+    /**
+     * Where the account was made, recorded once by /api/auth/signup and
+     * never changed (lib/signup-origin.ts). Attribution only: a customer is
+     * still the platform's, not this business's, and nothing that bills or
+     * counts customers reads these. Null for accounts made before they
+     * existed; those are never filled by guesswork.
+     */
+    signupTenantId: text().references(() => tenants.id, { onDelete: "set null" }),
+    /** The venue, when the signup came through its captive portal. */
+    signupLocationId: text().references(() => locations.id, { onDelete: "set null" }),
+    /** "portal" | "storefront" | "platform". */
+    signupChannel: text(),
   },
   (t) => [
     index().on(t.email),
     index().on(t.tenantId),
+    index().on(t.signupTenantId),
     // Prefix search on /superadmin/users. A plain index on `email` cannot
     // serve `like 'abc%'` under a non-C collation; text_pattern_ops can.
     index("users_email_prefix_idx").on(sql`lower(${t.email}) text_pattern_ops`),

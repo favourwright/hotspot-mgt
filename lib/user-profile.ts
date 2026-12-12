@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { users } from "@/lib/db-schema";
 import { notifyCustomerWelcome } from "@/lib/notifications";
+import type { SignupOrigin } from "@/lib/signup-origin";
 
 /**
  * Creates the profile row for a new customer, then the welcome email.
@@ -16,17 +17,30 @@ import { notifyCustomerWelcome } from "@/lib/notifications";
  * email. The other gets "exists" and does nothing, because the winner
  * already did it.
  *
+ * `origin` is where the account was made, and only /api/auth/signup knows
+ * it: the other callers make a profile for a login made earlier, somewhere
+ * else, so they pass nothing rather than the wrong place.
+ *
  * Only ever a customer. Owner and superadmin are reached from a customer
  * profile by onboarding and by the superadmin check at sign-in, both of which
  * check what they grant; a profile made here grants nothing.
  */
 export async function createCustomerProfile(
   uid: string,
-  email: string
+  email: string,
+  origin?: SignupOrigin
 ): Promise<"created" | "exists"> {
   const made = await db()
     .insert(users)
-    .values({ uid, email, role: "customer", tenantId: null })
+    .values({
+      uid,
+      email,
+      role: "customer",
+      tenantId: null,
+      signupTenantId: origin?.tenantId ?? null,
+      signupLocationId: origin?.locationId ?? null,
+      signupChannel: origin?.channel ?? null,
+    })
     .onConflictDoNothing()
     .returning({ uid: users.uid });
   if (made.length === 0) return "exists";

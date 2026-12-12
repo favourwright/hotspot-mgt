@@ -445,8 +445,12 @@ card counts that month live (two queries per view, correct either way). To fill 
 `npm run stats:backfill -- --target production --from=2026-01-01` (a dry run, the
 twelve months Reports offers, to 2026-12), read it, then again with `--apply`. Safe to repeat.
 
+**Signup origin (`0023_users_signup_origin`)**: three nullable columns on `users` and an
+index, with foreign keys to `tenants` and `locations`. Ships with the same build as 0022;
+apply both, then deploy (signup writes the new columns).
+
 **Users last seen (`0022_users_last_seen`)**: adds `users.last_seen_at`, two indexes, and
-seeds the column from current sessions. Required by the build that ships `/superadmin/users`:
+seeds the column from current sessions and each account's latest payment. Required by the build that ships `/superadmin/users`:
 every request reads the column, so migrate first, then deploy, or nobody can sign in. The
 indexes are on `users`, which is small; the write lock is momentary.
 

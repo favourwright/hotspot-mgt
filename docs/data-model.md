@@ -33,9 +33,11 @@ This is what actually makes multi-tenancy work at the data layer: a query agains
 
 ### `User`
 ```ts
-{ uid, email, role: "superadmin"|"owner"|"customer", tenantId: string|null, createdAt, lastSeenAt }
+{ uid, email, role: "superadmin"|"owner"|"customer", tenantId: string|null, createdAt, lastSeenAt,
+  signupTenantId, signupLocationId, signupChannel }
 ```
-`lastSeenAt` (Postgres only, `users.last_seen_at`) is the account's last request, to the hour: `lib/session.ts` writes it after the response, at most once an hour. It is what `/superadmin/users` means by "active" and "last seen". Migration 0022 seeded it from the sessions that existed then, so an account that has not visited since reads "not on record", not "never".
+`signup*` (Postgres only) say where the account was made: the business, the venue when it came through that venue's captive portal, and `"portal" | "storefront" | "platform"`. Written once by `/api/auth/signup` (`lib/signup-origin.ts`), from the request's host and the form's `?next=`, and never changed. **Attribution only**: a customer is still usable at every business, and the customer limit and overflow count from `customers` (purchases), never from these. Null for accounts made before migration 0023 and never backfilled; `/superadmin/users` shows "first bought at", derived from payments, beside it instead.
+`lastSeenAt` (Postgres only, `users.last_seen_at`) is the account's last request, to the hour: `lib/session.ts` writes it after the response, at most once an hour. It is what `/superadmin/users` means by "active" and "last seen". Migration 0022 seeded it from the newest surviving session and the newest payment attempt (checkout needs a signed-in account), so an account with neither and no visit since shows no value, which means "not on record", not "never".
 One document per Firebase Auth account, keyed by `uid`. `role` is assigned once, at registration (see `docs/auth-and-security.md` for exactly how). `tenantId` is only ever non-null for an `owner` - it's how an owner's own API requests get scoped to their tenant.
 
 There's a legacy `"admin"` role value some old accounts might still have in Firestore from before the three-role system existed; every place that reads `role` treats `"admin"` as equivalent to `"owner"` on read, rather than migrating the stored data. Deliberate - never touch old data, just translate it every time it's read.

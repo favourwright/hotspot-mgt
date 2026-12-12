@@ -31,13 +31,15 @@ const SIGNUP_WAITS_MS = [1_000, 3_000];
  * connection this runs on drops requests often enough that one try is not
  * enough.
  */
-async function requestSignup(email: string, password: string): Promise<SignupAnswer> {
+async function requestSignup(email: string, password: string, next: string | null): Promise<SignupAnswer> {
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        // `next` is where this page returns to, for the account's signup
+        // origin only (lib/signup-origin.ts); the host comes with the request.
+        body: JSON.stringify({ email, password, next }),
       });
       const body = await response.json().catch(() => null);
       // The session cookie came with this answer: the browser is signed in.
@@ -95,7 +97,11 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
       // request (app/api/auth/signup/route.ts), so there is no moment where
       // this browser is signed in to an account with no profile. Doing it in
       // two steps is what left five gex buyers unable to buy on 2026-11-29.
-      const signup = await requestSignup(email, password);
+      const signup = await requestSignup(
+        email,
+        password,
+        searchParams.get("next") ?? searchParams.get("redirect")
+      );
 
       let userRole: string = "customer";
       let tenantSlug: string | null = null;

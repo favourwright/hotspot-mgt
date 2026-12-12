@@ -28,6 +28,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { authUser } from "@/lib/db-schema";
 import { createCustomerProfile } from "@/lib/user-profile";
+import { resolveSignupOrigin } from "@/lib/signup-origin";
 import { clientIp } from "@/lib/client-ip";
 import { rateLimit } from "@/lib/rate-limit";
 
@@ -35,6 +36,8 @@ const signupSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   // Firebase's minimum, kept (lib/auth.ts). The upper bound only stops a megabyte body.
   password: z.string().min(6).max(128),
+  /** The page the form returns to: attribution only (lib/signup-origin.ts). Bad values are dropped, never refused. */
+  next: z.string().max(2048).nullish().catch(null),
 });
 
 /**
@@ -65,7 +68,7 @@ export async function POST(request: NextRequest) {
       ? refuse(400, "WEAK_PASSWORD", "Password must be at least 6 characters")
       : refuse(400, "INVALID_EMAIL", "Invalid email address");
   }
-  const { email, password } = parsed.data;
+  const { email, password, next } = parsed.data;
 
   for (const [key, limit] of [
     [`signup:ip:${clientIp(request.headers)}`, PER_ADDRESS],
@@ -96,7 +99,8 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    await createCustomerProfile(uid, email);
+    const origin = await resolveSignupOrigin({ host: request.headers.get("host"), next: next ?? null });
+    await createCustomerProfile(uid, email, origin);
   } catch (error) {
     // No half-made account: take the login back out (its session goes with
     // it), so a second try starts clean rather than finding an email that

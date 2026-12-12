@@ -20,7 +20,8 @@
  * Nothing here selects a password, token, IP or user agent.
  */
 
-import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, max, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, max, min, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { authAccount, authSession, authUser, locations, payments, routers, tenants, users } from "@/lib/db-schema";
 import { byteOrder, keysetBefore } from "@/lib/db-rows";
@@ -63,6 +64,8 @@ const DORMANT_DAYS = 30;
 export interface UserFilters {
   role: UserRoleFilter | null;
   segment: UserSegment | null;
+  /** Accounts made at this business (users.signup_tenant_id). */
+  joinedVia?: string | null;
   /** The start of an email address, or a whole uid. */
   search: string | null;
 }
@@ -76,6 +79,8 @@ export interface PlatformUserRow {
   tenantId: string | null;
   tenantSlug: string | null;
   tenantName: string | null;
+  /** The business the account was made at, when that was recorded. */
+  joinedViaName: string | null;
   /** Null when there is no login behind the profile. */
   emailVerified: boolean | null;
   hasLogin: boolean;
@@ -108,6 +113,9 @@ const hasLocation = sql`exists (select 1 from ${locations} where ${locations.ten
 const hasSale = sql`exists (select 1 from ${payments} where ${payments.tenantId} = ${tenants.id} and ${payments.status} = 'success')`;
 
 const isOwner = inArray(users.role, OWNER_ROLES);
+
+/** The signup business, joined under its own name beside the owner's `tenants`. */
+const signupTenant = alias(tenants, "signup_tenant");
 
 function segmentWhere(segment: UserSegment): SQL | undefined {
   switch (segment) {
@@ -142,6 +150,7 @@ function applyFilters(filters: UserFilters, extra?: SQL): SQL | undefined {
   return and(
     filters.role === "owner" ? isOwner : filters.role ? eq(users.role, filters.role) : undefined,
     filters.segment ? segmentWhere(filters.segment) : undefined,
+    filters.joinedVia ? eq(users.signupTenantId, filters.joinedVia) : undefined,
     term
       ? or(
           // Matches users_email_prefix_idx exactly: lower(email) text_pattern_ops.
@@ -161,6 +170,7 @@ const rowColumns = {
   tenantId: users.tenantId,
   tenantSlug: tenants.slug,
   tenantName: tenants.businessName,
+  joinedViaName: signupTenant.businessName,
   emailVerified: authUser.emailVerified,
   loginId: authUser.id,
   createdAt: users.createdAt,
@@ -172,7 +182,8 @@ function baseQuery<T extends Record<string, unknown>>(columns: T) {
     .select(columns as never)
     .from(users)
     .leftJoin(authUser, eq(authUser.id, users.uid))
-    .leftJoin(tenants, eq(tenants.id, users.tenantId));
+    .leftJoin(tenants, eq(tenants.id, users.tenantId))
+    .leftJoin(signupTenant, eq(signupTenant.id, users.signupTenantId));
 }
 
 type RawRow = {
@@ -183,6 +194,7 @@ type RawRow = {
   tenantId: string | null;
   tenantSlug: string | null;
   tenantName: string | null;
+  joinedViaName: string | null;
   emailVerified: boolean | null;
   loginId: string | null;
   createdAt: Date;
@@ -198,6 +210,7 @@ function toRow(r: RawRow): PlatformUserRow {
     tenantId: r.tenantId,
     tenantSlug: r.tenantSlug,
     tenantName: r.tenantName,
+    joinedViaName: r.joinedViaName,
     emailVerified: r.loginId ? Boolean(r.emailVerified) : null,
     hasLogin: Boolean(r.loginId),
     createdAt: r.createdAt,
@@ -404,6 +417,14 @@ export interface PlatformUserDetail {
   signInMethods: string[];
   activeSessions: number;
   lastSignInAt: Date | null;
+  /** Recorded at signup; null for accounts made before it was. */
+  joinedVia: {
+    channel: string;
+    businessName: string | null;
+    locationName: string | null;
+  } | null;
+  /** Derived, never stored: the business of their earliest successful payment. */
+  firstPurchase: { businessName: string | null; at: Date } | null;
   tenant: {
     id: string;
     slug: string;
@@ -426,6 +447,7 @@ export interface PlatformUserDetail {
       businessName: string | null;
       count: number;
       spentKobo: number;
+      firstAt: Date;
       lastAt: Date;
     }>;
     recent: Array<{
@@ -450,8 +472,13 @@ export async function getPlatformUser(uid: string): Promise<PlatformUserDetail |
         tenantId: users.tenantId,
         createdAt: users.createdAt,
         lastSeenAt: users.lastSeenAt,
+        signupChannel: users.signupChannel,
+        signupBusiness: signupTenant.businessName,
+        signupLocation: locations.name,
       })
       .from(users)
+      .leftJoin(signupTenant, eq(signupTenant.id, users.signupTenantId))
+      .leftJoin(locations, eq(locations.id, users.signupLocationId))
       .where(eq(users.uid, uid)),
     db()
       .select({
@@ -477,6 +504,7 @@ export async function getPlatformUser(uid: string): Promise<PlatformUserDetail |
         businessName: tenants.businessName,
         count: count(),
         spentKobo: n(sql`coalesce(sum(${payments.amount}), 0)`),
+        firstAt: min(payments.createdAt),
         lastAt: max(payments.createdAt),
       })
       .from(payments)
@@ -504,6 +532,10 @@ export async function getPlatformUser(uid: string): Promise<PlatformUserDetail |
   if (!profile && !login) return null;
 
   const tenant = profile?.tenantId ? await getTenantSummary(profile.tenantId) : null;
+  const earliest = byTenant.reduce<(typeof byTenant)[number] | null>(
+    (first, t) => (!first || (t.firstAt && first.firstAt && t.firstAt < first.firstAt) ? t : first),
+    null,
+  );
 
   return {
     uid,
@@ -518,11 +550,19 @@ export async function getPlatformUser(uid: string): Promise<PlatformUserDetail |
     signInMethods: [...new Set(accounts.map((a) => a.providerId))],
     activeSessions: sessions?.active ?? 0,
     lastSignInAt: sessions?.lastSignInAt ?? null,
+    joinedVia: profile?.signupChannel
+      ? {
+          channel: profile.signupChannel,
+          businessName: profile.signupBusiness,
+          locationName: profile.signupLocation,
+        }
+      : null,
+    firstPurchase: earliest?.firstAt ? { businessName: earliest.businessName, at: earliest.firstAt } : null,
     tenant,
     purchases: {
       count: byTenant.reduce((s, t) => s + t.count, 0),
       spentKobo: byTenant.reduce((s, t) => s + t.spentKobo, 0),
-      byTenant: byTenant.map((t) => ({ ...t, lastAt: t.lastAt! })),
+      byTenant: byTenant.map((t) => ({ ...t, firstAt: t.firstAt!, lastAt: t.lastAt! })),
       recent,
     },
   };
@@ -561,4 +601,12 @@ async function getTenantSummary(tenantId: string): Promise<PlatformUserDetail["t
     salesKobo: sales.total,
     lastSaleAt: sales.last,
   };
+}
+
+/** Businesses for the "joined via" filter, by name. */
+export async function getJoinedViaOptions(): Promise<Array<{ id: string; name: string }>> {
+  return db()
+    .select({ id: tenants.id, name: tenants.businessName })
+    .from(tenants)
+    .orderBy(tenants.businessName);
 }

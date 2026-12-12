@@ -70,6 +70,11 @@ const all = await walk("all", none, await raw());
 await walk("owners", { ...none, role: "owner" }, await raw(["owner", "admin"]));
 await walk("customers", { ...none, role: "customer" }, await raw(["customer"]));
 
+// "Joined via" pages cleanly for every business that has signups recorded.
+const { isNotNull } = await import("drizzle-orm");
+const via = await db().selectDistinct({ id: users.signupTenantId }).from(users).where(isNotNull(users.signupTenantId));
+for (const { id } of via) await walk(`joined via ${id}`, { ...none, joinedVia: id });
+
 // Every segment pages cleanly and agrees with its own count.
 for (const segment of USER_SEGMENTS) await walk(`segment ${segment}`, { ...none, segment });
 
