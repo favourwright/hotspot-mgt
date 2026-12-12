@@ -33,8 +33,9 @@ This is what actually makes multi-tenancy work at the data layer: a query agains
 
 ### `User`
 ```ts
-{ uid, email, role: "superadmin"|"owner"|"customer", tenantId: string|null, createdAt }
+{ uid, email, role: "superadmin"|"owner"|"customer", tenantId: string|null, createdAt, lastSeenAt }
 ```
+`lastSeenAt` (Postgres only, `users.last_seen_at`) is the account's last request, to the hour: `lib/session.ts` writes it after the response, at most once an hour. It is what `/superadmin/users` means by "active" and "last seen". Migration 0022 seeded it from the sessions that existed then, so an account that has not visited since reads "not on record", not "never".
 One document per Firebase Auth account, keyed by `uid`. `role` is assigned once, at registration (see `docs/auth-and-security.md` for exactly how). `tenantId` is only ever non-null for an `owner` - it's how an owner's own API requests get scoped to their tenant.
 
 There's a legacy `"admin"` role value some old accounts might still have in Firestore from before the three-role system existed; every place that reads `role` treats `"admin"` as equivalent to `"owner"` on read, rather than migrating the stored data. Deliberate - never touch old data, just translate it every time it's read.

@@ -98,6 +98,25 @@ export function formatDay(date: DateLike | null | undefined): string {
   });
 }
 
+/**
+ * How long ago, in the largest whole unit: "just now", "5 min ago",
+ * "3 h ago", "yesterday", "12 days ago", then the date itself past 60 days,
+ * where a count of days stops meaning much.
+ */
+export function formatTimeAgo(date: DateLike | null | undefined, now: Date = new Date()): string {
+  const value = toDateObject(date);
+  if (!value) return "-";
+  const minutes = Math.floor((now.getTime() - value.getTime()) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "yesterday";
+  if (days < 60) return `${days} days ago`;
+  return formatDay(value);
+}
+
 // Calculate expiry date from createdAt + duration string
 export function calculateExpiry(createdAt: Date, duration: string): Date {
   const date = new Date(createdAt);

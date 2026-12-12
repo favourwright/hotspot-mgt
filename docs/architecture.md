@@ -66,7 +66,7 @@ app/
     my-vouchers/, voucher/           Customer's own purchase history / a single voucher's detail
     admin/                          Owner-only area (superadmin can view) - routers, locations,
                                      plans, vouchers, failed queue, settings, dashboard
-  superadmin/                       Superadmin-only area - tenants, billing, billing plans, config
+  superadmin/                       Superadmin-only area - tenants, users, billing, billing plans, config
                                      (WireGuard, payment fee defaults, unpaid-fee grace window)
   api/
     auth/                           signup, register, session (cookie mint/clear), check-slug
@@ -244,6 +244,14 @@ because those results are not a page of anything.
 
 If a list genuinely needs fuzzy search over everything, that is an argument
 for an external index, not for loading the collection.
+
+`/superadmin/users` (`lib/platform-users.ts`) is the one list on Postgres that
+searches by **prefix**: the start of an email, or a whole uid. It matches
+`lower(email) like 'abc%'`, which `users_email_prefix_idx`
+(`lower(email) text_pattern_ops`) serves; a plain index on `email` cannot
+under a non-C collation. Typed `%` and `_` are escaped. Same shape as
+transactions otherwise, and `npm run test:users-paging -- --target staging`
+walks every page of every filter against a raw read.
 
 ### The UI pieces
 

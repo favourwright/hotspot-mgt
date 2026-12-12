@@ -445,6 +445,11 @@ card counts that month live (two queries per view, correct either way). To fill 
 `npm run stats:backfill -- --target production --from=2026-01-01` (a dry run, the
 twelve months Reports offers, to 2026-12), read it, then again with `--apply`. Safe to repeat.
 
+**Users last seen (`0022_users_last_seen`)**: adds `users.last_seen_at`, two indexes, and
+seeds the column from current sessions. Required by the build that ships `/superadmin/users`:
+every request reads the column, so migrate first, then deploy, or nobody can sign in. The
+indexes are on `users`, which is small; the write lock is momentary.
+
 **Location filter indexes (`0021_location_filter_indexes`)**: two plain indexes,
 `(tenant_id, location_id, created_at)` on `payments` and on `voucher_batches`, for the
 location filter on Transactions and the Generate codes list. Nothing breaks without them,

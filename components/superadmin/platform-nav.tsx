@@ -1,6 +1,6 @@
 "use client";
 
-import { Blocks, Building2, ChartColumn, CircleAlert, CreditCard, LayoutDashboard, Mail, MessageSquareText, Router, Settings, Tags, Ticket, Users } from "lucide-react";
+import { Blocks, Building2, ChartColumn, CircleAlert, CreditCard, LayoutDashboard, Mail, MessageSquareText, Router, Settings, Tags, Ticket, Users, UsersRound } from "lucide-react";
 
 import { useAuth } from "@/providers/auth-provider";
 import { LogoMark } from "@/components/system/logo-mark";
@@ -17,14 +17,17 @@ export function SuperAdminNav() {
   const items: NavItem[] = [
     { label: "Overview", href: "/superadmin", icon: LayoutDashboard, exact: true },
     { label: "Tenants", href: "/superadmin/tenants", icon: Building2 },
+    { label: "Users", href: "/superadmin/users", icon: UsersRound },
     { label: "Billing", href: "/superadmin/billing", icon: CreditCard },
-    { label: "Plans", href: "/superadmin/billing-plans", icon: Tags },
     { label: "Reports", href: "/superadmin/reports", icon: ChartColumn },
   ];
 
   // Set up once and revisited rarely. Same arrangement the customer nav
   // already uses for Help.
+  // Plans moved here when Users took its place: plans are configured,
+  // accounts are looked up daily.
   const overflow: NavItem[] = [
+    { label: "Plans", href: "/superadmin/billing-plans", icon: Tags },
     { label: "Routers", href: "/superadmin/routers", icon: Router },
     { label: "Payment reviews", href: "/superadmin/payment-reviews", icon: CircleAlert },
     { label: "Overflow billing", href: "/superadmin/overflow", icon: Users },

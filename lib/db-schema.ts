@@ -66,8 +66,23 @@ export const users = app.table(
     tenantId: text().references(() => tenants.id),
     createdAt: createdAt(),
     updatedAt: ts(),
+    /**
+     * The last request this account made, to the hour: lib/session.ts
+     * writes it at most once an hour per account. Not taken from
+     * auth_session, which loses its row on sign-out and expiry. Null for an
+     * account not seen since the column was added (0022 seeded it from the
+     * sessions that existed then).
+     */
+    lastSeenAt: ts(),
   },
-  (t) => [index().on(t.email), index().on(t.tenantId)],
+  (t) => [
+    index().on(t.email),
+    index().on(t.tenantId),
+    // Prefix search on /superadmin/users. A plain index on `email` cannot
+    // serve `like 'abc%'` under a non-C collation; text_pattern_ops can.
+    index("users_email_prefix_idx").on(sql`lower(${t.email}) text_pattern_ops`),
+    index().on(t.lastSeenAt),
+  ],
 );
 
 /* -------------------------------------------------------- Better Auth */

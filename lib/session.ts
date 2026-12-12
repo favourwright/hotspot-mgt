@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
-import { eq } from "drizzle-orm";
+import { after } from "next/server";
+import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { authUser, users } from "@/lib/db-schema";
@@ -84,7 +85,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   if (!identity) return null;
 
   const [profile] = await db()
-    .select({ role: users.role, tenantId: users.tenantId })
+    .select({ role: users.role, tenantId: users.tenantId, lastSeenAt: users.lastSeenAt })
     .from(users)
     .where(eq(users.uid, identity.uid));
 
@@ -98,9 +99,48 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
     return { ...identity, role: "customer", tenantId: null };
   }
 
+  if (!profile.lastSeenAt || Date.now() - profile.lastSeenAt.getTime() > LAST_SEEN_RESOLUTION_MS) {
+    recordLastSeen(identity.uid);
+  }
+
   return {
     ...identity,
     role: normalizeRole(profile.role) ?? "customer",
     tenantId: profile.tenantId || null,
   };
 });
+
+/**
+ * How fresh `users.last_seen_at` is kept. An hour is all /superadmin/users
+ * needs ("active in the last 7 days") and keeps the write to about one per
+ * account per hour, not one per request.
+ */
+const LAST_SEEN_RESOLUTION_MS = 60 * 60 * 1000;
+
+/**
+ * Stamps the account as seen, after the response: never on the request's
+ * path, and a failure only logs. The read above already decided it is
+ * stale; the `where` repeats that so concurrent requests in the same hour
+ * write once.
+ */
+function recordLastSeen(uid: string): void {
+  try {
+    after(async () => {
+      try {
+        await db()
+          .update(users)
+          .set({ lastSeenAt: sql`now()` })
+          .where(
+            and(
+              eq(users.uid, uid),
+              or(isNull(users.lastSeenAt), lt(users.lastSeenAt, sql`now() - interval '1 hour'`)),
+            ),
+          );
+      } catch (error) {
+        console.warn(`[auth] could not record last seen for ${uid}: ${String(error)}`);
+      }
+    });
+  } catch {
+    // Outside a request (a script): there is no visit to record.
+  }
+}
