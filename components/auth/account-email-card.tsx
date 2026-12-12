@@ -7,6 +7,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Button as SystemButton } from "@/components/system/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -287,9 +288,8 @@ export function AccountEmailCard({
 
                 <div className="space-y-1.5">
                   <Label htmlFor="current-password">Your password</Label>
-                  <Input
+                  <PasswordInput
                     id="current-password"
-                    type="password"
                     autoComplete="current-password"
                     placeholder="Enter your password"
                     value={password}

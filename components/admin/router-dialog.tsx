@@ -14,6 +14,7 @@ import { StepIndicator } from "@/components/system/step-indicator";
 import { useErrorState } from "@/components/system/use-error-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -432,9 +433,8 @@ export function RouterDialog({
 
                   <div className="space-y-2">
                     <Label htmlFor="wg-details-pass">Router Password</Label>
-                    <Input
+                    <PasswordInput
                       id="wg-details-pass"
-                      type="password"
                       placeholder="Password"
                       value={routerPass}
                       onChange={(e) => setRouterPass(e.target.value)}
@@ -854,9 +854,8 @@ export function RouterDialog({
 
                 <div className="space-y-2">
                   <Label htmlFor="routerPass">Router Password</Label>
-                  <Input
+                  <PasswordInput
                     id="routerPass"
-                    type="password"
                     placeholder="Password"
                     value={routerPass}
                     onChange={(e) => setRouterPass(e.target.value)}

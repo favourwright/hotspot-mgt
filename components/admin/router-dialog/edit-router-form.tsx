@@ -14,6 +14,7 @@ import {
 import { useErrorState } from "@/components/system/use-error-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
@@ -140,9 +141,8 @@ export function EditRouterForm({
 
           <div className="space-y-2">
             <Label htmlFor="edit-pass">Router password</Label>
-            <Input
+            <PasswordInput
               id="edit-pass"
-              type="password"
               placeholder="Leave blank to keep unchanged"
               value={routerPass}
               onChange={(e) => setRouterPass(e.target.value)}

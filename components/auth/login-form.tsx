@@ -8,6 +8,7 @@ import { goToPostLoginDestination } from "@/lib/post-login-destination";
 import { safeRedirect } from "@/lib/safe-redirect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
@@ -102,9 +103,8 @@ export function LoginForm({
             </button>
           )}
         </div>
-        <Input
+        <PasswordInput
           id="login-password"
-          type="password"
           placeholder="Enter your password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
