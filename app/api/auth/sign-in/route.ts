@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, eq, like } from "drizzle-orm";
-import { APIError } from "better-auth/api";
+import { isAPIError } from "better-auth/api";
 import { hashPassword } from "better-auth/crypto";
 
 import { auth } from "@/lib/auth";
@@ -75,7 +75,9 @@ export async function POST(request: NextRequest) {
   try {
     signedIn = await auth().api.signInEmail({ body: { email, password }, headers: request.headers });
   } catch (error) {
-    if (error instanceof APIError && (error.statusCode === 401 || error.statusCode === 400)) {
+    // isAPIError, not instanceof: the production bundle can hold a second copy
+    // of the class, and every wrong password came back as a 500 (2026-12-12).
+    if (isAPIError(error) && (error.statusCode === 401 || error.statusCode === 400)) {
       return refuse(401, "Invalid email or password");
     }
     console.error("[sign-in] failed:", error instanceof Error ? error.message : error);

@@ -22,7 +22,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
-import { APIError } from "better-auth/api";
+import { isAPIError } from "better-auth/api";
 
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -82,7 +82,8 @@ export async function POST(request: NextRequest) {
     // Signs the browser in too (autoSignIn): the session cookie is on this answer.
     uid = (await auth().api.signUpEmail({ body: { email, password, name: "" }, headers: request.headers })).user.id;
   } catch (error) {
-    if (error instanceof APIError) {
+    // isAPIError, not instanceof: see app/api/auth/sign-in/route.ts.
+    if (isAPIError(error)) {
       const code = (error.body as { code?: string } | undefined)?.code ?? "";
       if (code.includes("ALREADY_EXISTS")) {
         return refuse(409, "EMAIL_EXISTS", "An account with this email already exists");
