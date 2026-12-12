@@ -104,8 +104,10 @@ export interface MixPart {
   /**
    * The share printed inside the part: white on the deep hues (magenta,
    * blue), near-black on the light ones (aqua, yellow), where white fails.
+   * "theme" follows the page's text colour, for --series-muted, which is
+   * light in light mode and dark in dark mode.
    */
-  ink?: "light" | "dark";
+  ink?: "light" | "dark" | "theme";
   /**
    * Makes the part's row in the list a button, e.g. to list what it counts.
    * The row keeps its look, with a chevron to say it opens something.
@@ -160,7 +162,7 @@ export function MixBar({
                   <span
                     className={cn(
                       "text-xs font-semibold tabular-nums",
-                      p.ink === "dark" ? "text-neutral-900" : "text-white"
+                      p.ink === "dark" ? "text-neutral-900" : p.ink === "theme" ? "text-foreground" : "text-white"
                     )}
                   >
                     {pct}%
@@ -177,11 +179,11 @@ export function MixBar({
         {parts.map((p) => {
           const row = (
             <>
-              <span className="flex items-center gap-2 text-muted-foreground">
-                <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: p.color }} />
-                {p.label}
+              <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: p.color }} />
+                <span className="truncate">{p.label}</span>
               </span>
-              <span className="flex items-center tabular-nums">
+              <span className="flex shrink-0 items-center tabular-nums">
                 {format(p.value)}
                 {total > 0 && (
                   <span className="ml-2 inline-block w-10 text-right text-muted-foreground">
