@@ -18,8 +18,7 @@ import { formatDay, getAvatarUrl } from "@/lib/utils";
 import { StatCard } from "@/components/system/stat-card";
 import { TrendCard } from "@/components/system/trend-card";
 import { ChartLegend, ColumnChart, type ChartSeries } from "@/components/system/charts";
-import { MeterBar } from "@/components/system/meter";
-import { ReportCard } from "@/components/system/report-parts";
+import { MixBar, ReportCard } from "@/components/system/report-parts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/system/empty-state";
 import {
   SurfaceCard,
@@ -156,29 +155,27 @@ function FunnelCard({
   onSegment: (segment: UserSegment) => void;
   className?: string;
 }) {
-  const steps: Array<{ label: string; value: number; stalled?: { count: number; segment: UserSegment; label: string } }> = [
-    {
-      label: "Business created",
-      value: funnel.tenants,
-      stalled: { count: funnel.tenants - funnel.withRouter, segment: "no-router", label: "no router yet" },
-    },
-    {
-      label: "Router added",
-      value: funnel.withRouter,
-      stalled: { count: funnel.withRouter - funnel.withLocation, segment: "no-location", label: "no location yet" },
-    },
-    {
-      label: "Location set up",
-      value: funnel.withLocation,
-      stalled: { count: funnel.withLocation - funnel.withSale, segment: "no-sale", label: "no sale yet" },
-    },
-    { label: "First online sale", value: funnel.withSale },
+  // Furthest stage first, so the bar reads from "made it" to "stuck at the
+  // start". The series colours in their fixed order, with the ink each
+  // takes, as Reports' Income mix uses them.
+  const stages: Array<{
+    key: string;
+    label: string;
+    value: number;
+    color: string;
+    ink: "light" | "dark";
+    segment?: UserSegment;
+  }> = [
+    { key: "selling", label: "Selling", value: funnel.selling, color: "var(--series-1)", ink: "light" },
+    { key: "no-sale", label: "Set up, no sale yet", value: funnel.noSale, color: "var(--series-2)", ink: "light", segment: "no-sale" },
+    { key: "no-location", label: "Router, no location", value: funnel.noLocation, color: "var(--series-3)", ink: "dark", segment: "no-location" },
+    { key: "no-router", label: "No router yet", value: funnel.noRouter, color: "var(--series-4)", ink: "dark", segment: "no-router" },
   ];
 
   return (
     <ReportCard
       title="Business activation"
-      description="How far each business has got since signing up"
+      description={`Where each of the ${funnel.tenants.toLocaleString()} businesses has got to`}
       className={className}
       fill
     >
@@ -193,36 +190,25 @@ function FunnelCard({
           </EmptyHeader>
         </Empty>
       ) : (
-        <ol className="flex flex-col gap-4">
-          {steps.map((step) => {
-            const share = Math.round((step.value / funnel.tenants) * 100);
-            return (
-              <li key={step.label} className="flex flex-col gap-1.5">
-                <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span className="font-medium">{step.label}</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    <span className="font-medium text-foreground">{step.value.toLocaleString()}</span> {share}%
-                  </span>
-                </div>
-                <MeterBar
-                  ratio={step.value / funnel.tenants}
-                  aria-label={`${step.label}: ${step.value} of ${funnel.tenants} businesses`}
-                  aria-valuenow={step.value}
-                  aria-valuemax={funnel.tenants}
-                />
-                {step.stalled && step.stalled.count > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onSegment(step.stalled!.segment)}
-                    className="self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
-                  >
-                    {plural(step.stalled.count, "business", "businesses")} stopped here, {step.stalled.label}
-                  </button>
-                )}
-              </li>
-            );
+        <MixBar
+          format={(v) => v.toLocaleString()}
+          parts={stages.map((st) => {
+            const segment = st.segment;
+            return {
+              key: st.key,
+              label: st.label,
+              value: st.value,
+              color: st.color,
+              ink: st.ink,
+              ...(segment && st.value > 0
+                ? {
+                    onSelect: () => onSegment(segment),
+                    selectLabel: `Show the ${plural(st.value, "business", "businesses")}: ${st.label.toLowerCase()}`,
+                  }
+                : {}),
+            };
           })}
-        </ol>
+        />
       )}
     </ReportCard>
   );

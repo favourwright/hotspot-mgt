@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CalendarDays, ChevronDown } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { monthName, type MonthKey } from "@/lib/stats-period";
@@ -106,6 +106,13 @@ export interface MixPart {
    * blue), near-black on the light ones (aqua, yellow), where white fails.
    */
   ink?: "light" | "dark";
+  /**
+   * Makes the part's row in the list a button, e.g. to list what it counts.
+   * The row keeps its look, with a chevron to say it opens something.
+   */
+  onSelect?: () => void;
+  /** What pressing the row does, for a screen reader: "Show the 3 with no router". */
+  selectLabel?: string;
 }
 
 /**
@@ -123,6 +130,9 @@ export function MixBar({
 }) {
   const total = parts.reduce((s, p) => s + Math.max(0, p.value), 0);
   const shown = parts.filter((p) => p.value > 0);
+  // Rows that open something get a chevron; the others keep its space, so
+  // the figures stay in one column.
+  const onAnySelect = parts.some((p) => p.onSelect);
 
   return (
     <div className="flex flex-col gap-4">
@@ -163,23 +173,46 @@ export function MixBar({
           <div className="h-full w-full rounded-[4px] bg-muted" />
         )}
       </div>
-      <ul className="flex flex-col gap-2">
-        {parts.map((p) => (
-          <li key={p.key} className="flex items-center justify-between gap-3 text-sm">
-            <span className="flex items-center gap-2 text-muted-foreground">
-              <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: p.color }} />
-              {p.label}
-            </span>
-            <span className="tabular-nums">
-              {format(p.value)}
-              {total > 0 && (
-                <span className="ml-2 inline-block w-10 text-right text-muted-foreground">
-                  {Math.round((p.value / total) * 100)}%
-                </span>
+      <ul className={cn("flex flex-col", onAnySelect ? "gap-0.5" : "gap-2")}>
+        {parts.map((p) => {
+          const row = (
+            <>
+              <span className="flex items-center gap-2 text-muted-foreground">
+                <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: p.color }} />
+                {p.label}
+              </span>
+              <span className="flex items-center tabular-nums">
+                {format(p.value)}
+                {total > 0 && (
+                  <span className="ml-2 inline-block w-10 text-right text-muted-foreground">
+                    {Math.round((p.value / total) * 100)}%
+                  </span>
+                )}
+                {onAnySelect && (
+                  <ChevronRight aria-hidden className={cn("ml-1 size-4 text-muted-foreground", !p.onSelect && "invisible")} />
+                )}
+              </span>
+            </>
+          );
+          return (
+            <li key={p.key} className="text-sm">
+              {p.onSelect ? (
+                // Pulled out by its own padding, so the text lines up with
+                // the rows that are not buttons.
+                <button
+                  type="button"
+                  onClick={p.onSelect}
+                  aria-label={p.selectLabel}
+                  className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 py-1 text-left transition-colors hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-none"
+                >
+                  {row}
+                </button>
+              ) : (
+                <div className={cn("flex items-center justify-between gap-3", onAnySelect && "py-1")}>{row}</div>
               )}
-            </span>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

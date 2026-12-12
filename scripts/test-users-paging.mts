@@ -126,9 +126,16 @@ const { summary, funnel, signups } = overview;
 if (summary.total !== all.length) fail(`summary total ${summary.total}, list ${all.length}`);
 if (summary.owners + summary.customers + summary.superadmins !== summary.total) fail("roles do not add up to the total");
 if (signups.length !== 90) fail(`expected 90 signup days, got ${signups.length}`);
-if (!(funnel.tenants >= funnel.withRouter && funnel.withRouter >= funnel.withLocation)) fail("the funnel grows between steps");
+if (funnel.noRouter + funnel.noLocation + funnel.noSale + funnel.selling !== funnel.tenants) {
+  fail("the setup stages do not add up to every business");
+}
+// Each stage's "show" lists that stage's owners: one owner per business.
+for (const [segment, n] of [["no-router", funnel.noRouter], ["no-location", funnel.noLocation], ["no-sale", funnel.noSale]] as const) {
+  const listed = await countUsers({ role: null, segment, search: "" });
+  if (listed !== n) fail(`stage ${segment}: card says ${n}, the list shows ${listed}`);
+}
 console.log(
-  `ok  overview: ${summary.total} accounts, funnel ${funnel.tenants}/${funnel.withRouter}/${funnel.withLocation}/${funnel.withSale}`,
+  `ok  overview: ${summary.total} accounts, businesses ${funnel.tenants}: ${funnel.selling} selling, ${funnel.noSale}/${funnel.noLocation}/${funnel.noRouter} stalled`,
 );
 
 console.log(failures ? `\n${failures} failure(s)` : "\nAll checks passed.");

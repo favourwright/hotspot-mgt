@@ -166,6 +166,16 @@ const hasSale = sql`exists (select 1 from ${payments} where ${payments.tenantId}
 
 const isOwner = inArray(users.role, OWNER_ROLES);
 
+/**
+ * Where a business is in setup, as one stage each: the furthest it has got,
+ * so the stages add up to every business and a business that somehow sold
+ * before adding a location counts as selling, not as stuck. The segments of
+ * the same names use these, so "show" lists exactly the count beside it.
+ */
+const stageNoSale = sql`(${hasLocation} and not ${hasSale})`;
+const stageNoLocation = sql`(${hasRouter} and not ${hasLocation} and not ${hasSale})`;
+const stageNoRouter = sql`(not ${hasRouter} and not ${hasLocation} and not ${hasSale})`;
+
 /** The signup business, joined under its own name beside the owner's `tenants`. */
 const signupTenant = alias(tenants, "signup_tenant");
 
@@ -180,11 +190,11 @@ function segmentWhere(segment: UserSegment): SQL | undefined {
     case "unverified":
       return eq(authUser.emailVerified, false);
     case "no-router":
-      return and(isOwner, isNotNull(tenants.id), sql`not ${hasRouter}`);
+      return and(isOwner, isNotNull(tenants.id), stageNoRouter);
     case "no-location":
-      return and(isOwner, hasRouter, sql`not ${hasLocation}`);
+      return and(isOwner, stageNoLocation);
     case "no-sale":
-      return and(isOwner, hasLocation, sql`not ${hasSale}`);
+      return and(isOwner, stageNoSale);
     case "missing-login":
       return isNull(authUser.id);
     case "owner-no-tenant":
@@ -326,11 +336,13 @@ export interface UsersSummary {
   loginsWithoutProfile: number;
 }
 
+/** Every business, by its setup stage (see `stageNoRouter`); the four add up to `tenants`. */
 export interface ActivationFunnel {
   tenants: number;
-  withRouter: number;
-  withLocation: number;
-  withSale: number;
+  noRouter: number;
+  noLocation: number;
+  noSale: number;
+  selling: number;
 }
 
 export interface SignupDay {
@@ -416,9 +428,10 @@ export async function getUsersOverview(): Promise<UsersOverview> {
     db()
       .select({
         tenants: count(),
-        withRouter: n(sql`count(*) filter (where ${hasRouter})`),
-        withLocation: n(sql`count(*) filter (where ${hasLocation})`),
-        withSale: n(sql`count(*) filter (where ${hasSale})`),
+        noRouter: n(sql`count(*) filter (where ${stageNoRouter})`),
+        noLocation: n(sql`count(*) filter (where ${stageNoLocation})`),
+        noSale: n(sql`count(*) filter (where ${stageNoSale})`),
+        selling: n(sql`count(*) filter (where ${hasSale})`),
       })
       .from(tenants),
     db()
