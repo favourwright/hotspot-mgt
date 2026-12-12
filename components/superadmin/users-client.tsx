@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  SearchX,
   Users,
 } from "lucide-react";
 
@@ -299,7 +300,10 @@ export function UsersClient({
             </div>
           )}
 
-          <SurfaceCardContent inset={false}>
+          {/* A table runs to the card's edges; an empty state sits in the
+              inset panel, as on the overview, which its raised tile is
+              drawn against. */}
+          <SurfaceCardContent inset={!loading && rows.length === 0}>
             {loading ? (
               <div className="flex flex-col gap-2 p-2">
                 {Array.from({ length: Math.max(rows.length, 5) }).map((_, i) => (
@@ -308,9 +312,17 @@ export function UsersClient({
               </div>
             ) : rows.length === 0 ? (
               filtered ? (
-                <p className="p-8 text-center text-sm text-muted-foreground">
-                  No accounts match. Search matches the start of an email address, or a whole user id.
-                </p>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <SearchX />
+                    </EmptyMedia>
+                    <EmptyTitle>No accounts match</EmptyTitle>
+                    <EmptyDescription>
+                      Search matches the start of an email address, or a whole user id.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               ) : (
                 <Empty>
                   <EmptyHeader>

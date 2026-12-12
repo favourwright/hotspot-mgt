@@ -23,6 +23,7 @@ import { TrendCard } from "@/components/system/trend-card";
 import { ChartLegend, ColumnChart, type ChartSeries } from "@/components/system/charts";
 import { MeterBar } from "@/components/system/meter";
 import { ReportCard } from "@/components/system/report-parts";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/system/empty-state";
 import { Panel } from "@/components/system/surface-card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
@@ -168,7 +169,15 @@ function FunnelCard({
   return (
     <ReportCard title="Business activation" description="How far each business has got since signing up" className={className}>
       {funnel.tenants === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">No businesses yet.</p>
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Building2 />
+            </EmptyMedia>
+            <EmptyTitle>No businesses yet</EmptyTitle>
+            <EmptyDescription>Each step fills in as businesses sign up and set up.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <ol className="flex flex-col gap-4">
           {steps.map((step) => {
@@ -251,10 +260,15 @@ function HealthCard({ overview, onSegment }: { overview: Overview; onSegment: (s
       description="Every account should have a profile and a login, and every owner a business"
     >
       {open.length === 0 ? (
-        <div className="flex items-center gap-3 px-1 text-sm text-muted-foreground">
-          <ShieldCheck className="size-4 shrink-0" />
-          All clear. Nothing is missing.
-        </div>
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ShieldCheck />
+            </EmptyMedia>
+            <EmptyTitle>All clear</EmptyTitle>
+            <EmptyDescription>Every account has a profile and a login, and every owner has a business.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <div className={cn("grid gap-3", open.length > 1 && "lg:grid-cols-2")}>
           {open.map((issue) => (
