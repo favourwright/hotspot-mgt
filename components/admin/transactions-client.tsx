@@ -52,6 +52,7 @@ import {
   Receipt,
   Wallet,
 } from "lucide-react"
+import { Refreshing } from "@/components/system/refreshing"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiClient } from "@/lib/api-client"
 import {
@@ -378,8 +379,8 @@ export function TransactionsClient({
         {/* `inset={false}`: a table runs to the card's edges -- the sunken
             panel is for blocks, not rows. */}
         <SurfaceCardContent inset={false}>
-          {loading ? (
-            <TableSkeleton rows={Math.max(payments.length, 5)} />
+          {loading && payments.length === 0 ? (
+            <TableSkeleton rows={5} />
           ) : payments.length === 0 ? (
             isLookup || hasFilters ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
@@ -401,7 +402,9 @@ export function TransactionsClient({
               </Empty>
             )
           ) : (
-            <TransactionsTable payments={payments} locationNames={locationNames} />
+            <Refreshing busy={loading}>
+              <TransactionsTable payments={payments} locationNames={locationNames} />
+            </Refreshing>
           )}
         </SurfaceCardContent>
 

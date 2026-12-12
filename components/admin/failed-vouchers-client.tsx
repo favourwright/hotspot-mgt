@@ -39,6 +39,7 @@ import {
   CircleCheck,
   RefreshCw,
 } from "lucide-react";
+import { Refreshing } from "@/components/system/refreshing";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/system/page-header";
 import { apiClient } from "@/lib/api-client";
@@ -309,91 +310,93 @@ export function FailedVouchersClient({
             </SurfaceCardDescription>
           </SurfaceCardHeader>
           <SurfaceCardContent inset={false}>
-            {loading ? (
-              <TableSkeleton rows={Math.max(vouchers.length, 3)} />
+            {loading && vouchers.length === 0 ? (
+              <TableSkeleton rows={3} />
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Customer</TableHead>
-                    {!locationFilter && locations.length > 1 && <TableHead>Location</TableHead>}
-                    <TableHead>Plan</TableHead>
-                    <TableHead>Failure reason</TableHead>
-                    <TableHead>Retries</TableHead>
-                    <TableHead>Last retry</TableHead>
-                    {!isSuperAdmin && <TableHead>Actions</TableHead>}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {vouchers.map((voucher) => (
-                    <TableRow key={voucher.id}>
-                      {/* The shared formatter, which pins Africa/Lagos -
-                          this table used to carry its own, so a failure
-                          read an hour earlier here than on the dashboard. */}
-                      <TableCell className="text-sm text-muted-foreground">
-                        {formatDate(voucher.createdAt)}
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        {voucher.userEmail ?? "Generated code"}
-                      </TableCell>
-                      {!locationFilter && locations.length > 1 && (
-                        <TableCell>{voucher.locationName}</TableCell>
-                      )}
-                      <TableCell>{voucher.planName}</TableCell>
-                      <TableCell className="max-w-xs">
-                        <div className="flex items-start gap-2">
-                          {(voucher.retryCount || 0) >= 3 && (
-                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-                          )}
-                          <span className="line-clamp-2 text-sm text-muted-foreground">
-                            {voucher.failureReason || "Unknown error"}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            (voucher.retryCount || 0) >= 3
-                              ? "destructive"
-                              : "secondary"
-                          }
-                        >
-                          {voucher.retryCount || 0}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {voucher.lastRetryAt
-                          ? formatDate(voucher.lastRetryAt)
-                          : "Never"}
-                      </TableCell>
-                      {!isSuperAdmin && (
-                        <TableCell>
-                          <Button
-                            tone="sunken"
-                            scale="sm"
-                            onClick={() => handleRetry(voucher.id)}
-                            disabled={busy}
-                          >
-                            <RefreshCw
-                              className={
-                                retryVoucher.isPending &&
-                                retryVoucher.variables === voucher.id
-                                  ? "animate-spin"
-                                  : undefined
-                              }
-                            />
-                            {retryVoucher.isPending &&
-                            retryVoucher.variables === voucher.id
-                              ? "Retrying..."
-                              : "Retry"}
-                          </Button>
-                        </TableCell>
-                      )}
+              <Refreshing busy={loading}>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Customer</TableHead>
+                      {!locationFilter && locations.length > 1 && <TableHead>Location</TableHead>}
+                      <TableHead>Plan</TableHead>
+                      <TableHead>Failure reason</TableHead>
+                      <TableHead>Retries</TableHead>
+                      <TableHead>Last retry</TableHead>
+                      {!isSuperAdmin && <TableHead>Actions</TableHead>}
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {vouchers.map((voucher) => (
+                      <TableRow key={voucher.id}>
+                        {/* The shared formatter, which pins Africa/Lagos -
+                            this table used to carry its own, so a failure
+                            read an hour earlier here than on the dashboard. */}
+                        <TableCell className="text-sm text-muted-foreground">
+                          {formatDate(voucher.createdAt)}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {voucher.userEmail ?? "Generated code"}
+                        </TableCell>
+                        {!locationFilter && locations.length > 1 && (
+                          <TableCell>{voucher.locationName}</TableCell>
+                        )}
+                        <TableCell>{voucher.planName}</TableCell>
+                        <TableCell className="max-w-xs">
+                          <div className="flex items-start gap-2">
+                            {(voucher.retryCount || 0) >= 3 && (
+                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                            )}
+                            <span className="line-clamp-2 text-sm text-muted-foreground">
+                              {voucher.failureReason || "Unknown error"}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              (voucher.retryCount || 0) >= 3
+                                ? "destructive"
+                                : "secondary"
+                            }
+                          >
+                            {voucher.retryCount || 0}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {voucher.lastRetryAt
+                            ? formatDate(voucher.lastRetryAt)
+                            : "Never"}
+                        </TableCell>
+                        {!isSuperAdmin && (
+                          <TableCell>
+                            <Button
+                              tone="sunken"
+                              scale="sm"
+                              onClick={() => handleRetry(voucher.id)}
+                              disabled={busy}
+                            >
+                              <RefreshCw
+                                className={
+                                  retryVoucher.isPending &&
+                                  retryVoucher.variables === voucher.id
+                                    ? "animate-spin"
+                                    : undefined
+                                }
+                              />
+                              {retryVoucher.isPending &&
+                              retryVoucher.variables === voucher.id
+                                ? "Retrying..."
+                                : "Retry"}
+                            </Button>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Refreshing>
             )}
           </SurfaceCardContent>
 

@@ -266,6 +266,11 @@ dropdown offered only the thirty the page had loaded (a picked older batch
 fetches its codes by id). Same shape as transactions otherwise, and `npm run test:users-paging -- --target staging`
 walks every page of every filter against a raw read.
 
+A filter, sort or page turn on any of these lists keeps the current rows on
+screen, dimmed by `Refreshing` (`components/system/refreshing.tsx`), until
+the new ones arrive, as the overview's cards do on a refresh. Skeleton rows
+are only for the first load, when there is nothing to hold.
+
 ### The UI pieces
 
 `SurfaceCardFooter` takes `variant="toolbar"`, which aligns it with

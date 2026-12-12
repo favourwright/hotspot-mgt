@@ -53,6 +53,7 @@ import {
   TicketIcon,
   Wifi,
 } from "lucide-react"
+import { Refreshing } from "@/components/system/refreshing"
 import { Skeleton } from "@/components/ui/skeleton"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { apiClient } from "@/lib/api-client"
@@ -360,8 +361,8 @@ export function VouchersClient({
         {/* `inset={false}`: a table runs to the card's edges - the sunken
             panel is for blocks, not rows. */}
         <SurfaceCardContent inset={false}>
-          {loading ? (
-            <TableSkeleton rows={Math.max(vouchers.length, 5)} />
+          {loading && vouchers.length === 0 ? (
+            <TableSkeleton rows={5} />
           ) : vouchers.length === 0 ? (
             isLookup || hasFilters ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
@@ -383,12 +384,14 @@ export function VouchersClient({
               </Empty>
             )
           ) : (
-            <VouchersTable
-              showLocation={showLocation}
-              vouchers={vouchers}
-              copiedField={copiedField}
-              onCopy={copyToClipboard}
-            />
+            <Refreshing busy={loading}>
+              <VouchersTable
+                showLocation={showLocation}
+                vouchers={vouchers}
+                copiedField={copiedField}
+                onCopy={copyToClipboard}
+              />
+            </Refreshing>
           )}
         </SurfaceCardContent>
 

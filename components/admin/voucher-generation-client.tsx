@@ -81,7 +81,7 @@ import { toast } from "@/components/ui/toast"
 import { rememberAdminLocation } from "@/lib/location-cookie"
 import { LocationFilter } from "@/components/admin/location-picker"
 import { SearchFilter } from "@/components/system/search-filter"
-import { Skeleton } from "@/components/ui/skeleton"
+import { Refreshing } from "@/components/system/refreshing"
 
 interface PlanOption {
   id: string
@@ -387,18 +387,23 @@ export function VoucherGenerationClient({
   const [pickedFailed, setPickedFailed] = useState<string | null>(null)
   const selectedBatch =
     batches.find((b) => b.id === batchFilter) ?? (picked?.id === batchFilter ? picked : null)
-  // Picked, and its codes are still on the way: the list shows nothing
-  // rather than every batch's codes under that batch's name.
+  // Picked, and its codes are still on the way.
   const batchLoading = batchFilter !== "all" && !selectedBatch && pickedFailed !== batchFilter
+  // What the table shows meanwhile: the batch it showed before the pick,
+  // dimmed, rather than blanking, as every list does on a filter change.
+  const [heldFilter, setHeldFilter] = useState("all")
+  const viewFilter = batchLoading ? heldFilter : batchFilter
+  const viewBatch =
+    batches.find((b) => b.id === viewFilter) ?? (picked?.id === viewFilter ? picked : null)
   const rows = useMemo<CodeRow[]>(() => {
-    if (batchFilter !== "all" && !selectedBatch) return []
-    const scope = selectedBatch ? [selectedBatch] : batches
+    if (viewFilter !== "all" && !viewBatch) return []
+    const scope = viewBatch ? [viewBatch] : batches
     return scope.flatMap((batch) =>
       batch.codes
         .filter((c) => statusFilter === "all" || c.status === statusFilter)
         .map((c) => ({ username: c.username, password: c.password, status: c.status, error: c.error, batch }))
     )
-  }, [batches, batchFilter, selectedBatch, statusFilter])
+  }, [batches, viewFilter, viewBatch, statusFilter])
 
   useEffect(() => {
     if (batchFilter === "all" || batches.some((b) => b.id === batchFilter) || picked?.id === batchFilter) return
@@ -622,6 +627,7 @@ export function VoucherGenerationClient({
                 </span>
               )}
               onSelect={(b) => {
+                setHeldFilter(viewFilter)
                 setBatchFilter(b?.id ?? "all")
                 setPageIndex(0)
               }}
@@ -827,13 +833,7 @@ export function VoucherGenerationClient({
               can leave this page; it carries on.
             </div>
           )}
-          {batchLoading ? (
-            <div className="flex flex-col gap-2 p-2">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-12 w-full" />
-              ))}
-            </div>
-          ) : rows.length === 0 ? (
+          {rows.length === 0 && !batchLoading ? (
             batches.length === 0 ? (
               <Empty>
                 <EmptyHeader>
@@ -850,88 +850,90 @@ export function VoucherGenerationClient({
               </div>
             )
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Generated</TableHead>
-                  <TableHead>Plan</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Username</TableHead>
-                  <TableHead>Password</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pageRows.map((row) => (
-                  <TableRow key={`${row.batch.id}:${row.username}`}>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {formatDate(row.batch.createdAt)}
-                    </TableCell>
-                    <TableCell>{row.batch.planName}</TableCell>
-                    <TableCell>{row.batch.locationName}</TableCell>
-                    <TableCell>
-                      <code className="text-xs">{row.username}</code>
-                    </TableCell>
-                    <TableCell>
-                      <code className="text-xs">{row.password}</code>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          row.status === "failed"
-                            ? "destructive"
-                            : row.status === "unused"
-                              ? "default"
-                              : "secondary"
-                        }
-                      >
-                        {CODE_STATUS_LABEL[row.status]}
-                      </Badge>
-                      {row.error && <span className="ml-2 text-xs text-muted-foreground">{row.error}</span>}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {/* Failed, void and waiting codes are not logins:
-                          nothing to copy, share or withdraw. */}
-                      {(row.status === "unused" || row.status === "active") && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <SystemButton tone="ghost" scale="icon-sm">
-                                <MoreHorizontal />
-                                <span className="sr-only">Open menu</span>
-                              </SystemButton>
-                            }
-                          />
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => copyCode(row, businessName)}>
-                              <Copy className="mr-2 h-4 w-4" />
-                              Copy code
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => shareOnWhatsApp(row, businessName)}>
-                              <MessageCircle className="mr-2 h-4 w-4" />
-                              Share on WhatsApp
-                            </DropdownMenuItem>
-                            {canEdit && row.status === "unused" && row.batch.state !== "minting" && (
-                              <>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onClick={() => setVoidTarget({ kind: "code", row })}
-                                >
-                                  <Ban className="mr-2 h-4 w-4" />
-                                  Void code
-                                </DropdownMenuItem>
-                              </>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
-                    </TableCell>
+            <Refreshing busy={batchLoading}>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Generated</TableHead>
+                    <TableHead>Plan</TableHead>
+                    <TableHead>Location</TableHead>
+                    <TableHead>Username</TableHead>
+                    <TableHead>Password</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {pageRows.map((row) => (
+                    <TableRow key={`${row.batch.id}:${row.username}`}>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {formatDate(row.batch.createdAt)}
+                      </TableCell>
+                      <TableCell>{row.batch.planName}</TableCell>
+                      <TableCell>{row.batch.locationName}</TableCell>
+                      <TableCell>
+                        <code className="text-xs">{row.username}</code>
+                      </TableCell>
+                      <TableCell>
+                        <code className="text-xs">{row.password}</code>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            row.status === "failed"
+                              ? "destructive"
+                              : row.status === "unused"
+                                ? "default"
+                                : "secondary"
+                          }
+                        >
+                          {CODE_STATUS_LABEL[row.status]}
+                        </Badge>
+                        {row.error && <span className="ml-2 text-xs text-muted-foreground">{row.error}</span>}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {/* Failed, void and waiting codes are not logins:
+                            nothing to copy, share or withdraw. */}
+                        {(row.status === "unused" || row.status === "active") && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <SystemButton tone="ghost" scale="icon-sm">
+                                  <MoreHorizontal />
+                                  <span className="sr-only">Open menu</span>
+                                </SystemButton>
+                              }
+                            />
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={() => copyCode(row, businessName)}>
+                                <Copy className="mr-2 h-4 w-4" />
+                                Copy code
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => shareOnWhatsApp(row, businessName)}>
+                                <MessageCircle className="mr-2 h-4 w-4" />
+                                Share on WhatsApp
+                              </DropdownMenuItem>
+                              {canEdit && row.status === "unused" && row.batch.state !== "minting" && (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() => setVoidTarget({ kind: "code", row })}
+                                  >
+                                    <Ban className="mr-2 h-4 w-4" />
+                                    Void code
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Refreshing>
           )}
         </SurfaceCardContent>
 

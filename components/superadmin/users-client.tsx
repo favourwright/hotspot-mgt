@@ -50,6 +50,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Refreshing } from "@/components/system/refreshing";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Kept here rather than imported from lib/platform-users, which pulls in the
@@ -307,8 +308,10 @@ export function UsersClient({
           {/* A table runs to the card's edges; an empty state sits in the
               inset panel, as on the overview, which its raised tile is
               drawn against. */}
+          {/* A filter, sort or page turn keeps the current rows up, dimmed,
+              until the new ones land; skeletons only when there are none. */}
           <SurfaceCardContent inset={!loading && rows.length === 0}>
-            {loading ? (
+            {loading && rows.length === 0 ? (
               <div className="flex flex-col gap-2 p-2">
                 {Array.from({ length: Math.max(rows.length, 5) }).map((_, i) => (
                   <Skeleton key={i} className="h-14 w-full" />
@@ -339,7 +342,9 @@ export function UsersClient({
                 </Empty>
               )
             ) : (
-              <UsersTable rows={rows} sort={sort} onSort={setSort} />
+              <Refreshing busy={loading}>
+                <UsersTable rows={rows} sort={sort} onSort={setSort} />
+              </Refreshing>
             )}
           </SurfaceCardContent>
 
